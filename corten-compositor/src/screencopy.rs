@@ -460,10 +460,18 @@ pub fn fulfill_pending_captures<E>(
                                         "Saved native compositor screenshot to {}",
                                         path.display()
                                     );
+                                    let lang = crate::current_language();
+                                    let title = lang
+                                        .tr_en("Screenshot Saved", "Ekran Görüntüsü Kaydedildi");
+                                    let body = if lang == corten_i18n::Language::Tr {
+                                        format!("Görüntü kaydedildi:\n{}", path.display())
+                                    } else {
+                                        format!("Image saved to:\n{}", path.display())
+                                    };
                                     let _ = Command::new("notify-send")
                                         .args([
-                                            "Ekran Görüntüsü Kaydedildi",
-                                            &format!("Görüntü kaydedildi:\n{}", path.display()),
+                                            title,
+                                            &body,
                                             "-i",
                                             &path.to_string_lossy(),
                                             "-a",

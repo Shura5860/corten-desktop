@@ -26,8 +26,8 @@ impl GreetdClient {
         });
         match tokio::time::timeout(Duration::from_secs(15), handle).await {
             Ok(Ok(res)) => res,
-            Ok(Err(err)) => Err(format!("Oturum açma görevi kesildi: {err}")),
-            Err(_) => Err("greetd yanıt vermedi (zaman aşımı). Tekrar deneyin.".into()),
+            Ok(Err(err)) => Err(format!("Login task interrupted: {err}")),
+            Err(_) => Err("greetd did not respond (timed out). Please try again.".into()),
         }
     }
 
@@ -39,11 +39,11 @@ impl GreetdClient {
         is_wayland: bool,
     ) -> Result<(), String> {
         let sock_path = env::var("GREETD_SOCK").map_err(|_| {
-            "GREETD_SOCK ortam değişkeni tanımlı değil (greetd altında çalışmıyor).".to_string()
+            "GREETD_SOCK environment variable is not set (not running under greetd).".to_string()
         })?;
 
         let mut stream = UnixStream::connect(&sock_path)
-            .map_err(|e| format!("greetd soketine bağlanılamadı ('{}'): {}", sock_path, e))?;
+            .map_err(|e| format!("Failed to connect to greetd socket ('{sock_path}'): {e}"))?;
         let _ = stream.set_read_timeout(Some(GREETD_IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(GREETD_IO_TIMEOUT));
 
@@ -52,12 +52,12 @@ impl GreetdClient {
             username: username.to_string(),
         }
         .write_to(&mut stream)
-        .map_err(|e| format!("CreateSession gönderilemedi: {e:?}"))?;
+        .map_err(|e| format!("Failed to send CreateSession: {e:?}"))?;
 
         let mut password_sent = false;
         for _ in 0..MAX_AUTH_ROUNDS {
             let resp = Response::read_from(&mut stream)
-                .map_err(|e| format!("greetd yanıtı okunamadı: {e:?}"))?;
+                .map_err(|e| format!("Failed to read greetd response: {e:?}"))?;
 
             match resp {
                 Response::Success => {
@@ -72,7 +72,7 @@ impl GreetdClient {
                         AuthMessageType::Secret => {
                             if password_sent {
                                 Self::cancel_session(&mut stream);
-                                return Err("Hatalı parola, lütfen tekrar deneyin.".into());
+                                return Err("Wrong password, please try again.".into());
                             }
                             password_sent = true;
                             Some(password.to_string())
@@ -88,11 +88,11 @@ impl GreetdClient {
                         response: response_payload,
                     }
                     .write_to(&mut stream)
-                    .map_err(|e| format!("Kimlik yanıtı gönderilemedi: {e:?}"))?;
+                    .map_err(|e| format!("Failed to send auth response: {e:?}"))?;
                 }
                 Response::Error { description, .. } => {
                     Self::cancel_session(&mut stream);
-                    return Err(format!("Kimlik doğrulama başarısız: {description}"));
+                    return Err(format!("Authentication failed: {description}"));
                 }
             }
         }
@@ -109,10 +109,10 @@ impl GreetdClient {
             env: session_env,
         }
         .write_to(&mut stream)
-        .map_err(|e| format!("StartSession gönderilemedi: {e:?}"))?;
+        .map_err(|e| format!("Failed to send StartSession: {e:?}"))?;
 
         let start_resp = Response::read_from(&mut stream)
-            .map_err(|e| format!("Oturum başlatma yanıtı okunamadı: {e:?}"))?;
+            .map_err(|e| format!("Failed to read StartSession response: {e:?}"))?;
 
         match start_resp {
             Response::Success => {
@@ -122,11 +122,11 @@ impl GreetdClient {
             Response::Error { description, .. } => {
                 error!("greetd: Failed to start session: {}", description);
                 Self::cancel_session(&mut stream);
-                Err(format!("Oturum başlatılamadı: {description}"))
+                Err(format!("Failed to start session: {description}"))
             }
             _ => {
                 Self::cancel_session(&mut stream);
-                Err("Bilinmeyen oturum başlatma hatası".into())
+                Err("Unknown error while starting session".into())
             }
         }
     }

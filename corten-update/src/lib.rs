@@ -56,19 +56,19 @@ impl CortenUpdater {
             ])
             .output()
             .await
-            .map_err(|e| format!("curl çalıştırılamadı: {}", e))?;
+            .map_err(|e| format!("Failed to execute curl: {}", e))?;
 
         if !output.status.success() {
-            return Err("GitHub API sunucusuna bağlanılamadı".into());
+            return Err("Failed to connect to GitHub API server".into());
         }
 
         let body = String::from_utf8_lossy(&output.stdout);
         if body.contains("\"message\": \"Not Found\"") {
-            return Err("Henüz bir GitHub Release yayınlanmamış".into());
+            return Err("No GitHub release has been published yet".into());
         }
 
         let release: GitHubReleaseResponse = serde_json::from_str(&body)
-            .map_err(|e| format!("Release JSON ayrıştırma hatası: {}", e))?;
+            .map_err(|e| format!("Failed to parse release JSON: {}", e))?;
 
         let latest_tag = release.tag_name.trim_start_matches('v').to_string();
         let current_ver = CURRENT_VERSION.trim_start_matches('v');
@@ -102,10 +102,10 @@ impl CortenUpdater {
             has_update,
             release_notes: release
                 .body
-                .unwrap_or_else(|| "Düzenli bakım ve performans iyileştirmeleri.".into()),
+                .unwrap_or_else(|| "Routine maintenance and performance improvements.".into()),
             tarball_url,
             sha256_url,
-            published_at: release.published_at.unwrap_or_else(|| "Bilinmiyor".into()),
+            published_at: release.published_at.unwrap_or_else(|| "Unknown".into()),
             asset_size_bytes: asset_size,
         })
     }
@@ -137,7 +137,7 @@ impl CortenUpdater {
     where
         F: Fn(&str),
     {
-        progress(&format!("Güncelleme hazırlanıyor: {}", info.latest_version));
+        progress(&format!("Preparing update: {}", info.latest_version));
 
         // Use a user-private 0o700 staging directory (never world-writable /tmp) to prevent TOCTOU root escalation
         let base_cache = std::env::var("XDG_RUNTIME_DIR")
@@ -147,18 +147,19 @@ impl CortenUpdater {
             .unwrap_or_else(|| PathBuf::from("/tmp"));
         let tmp_dir = base_cache.join(format!("corten_ota_update_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp_dir);
-        fs::create_dir_all(&tmp_dir).map_err(|e| format!("Geçici dizin oluşturulamadı: {}", e))?;
+        fs::create_dir_all(&tmp_dir)
+            .map_err(|e| format!("Failed to create staging directory: {}", e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700))
-                .map_err(|e| format!("Geçici dizin izinleri ayarlanamadı: {}", e))?;
+                .map_err(|e| format!("Failed to set staging directory permissions: {}", e))?;
         }
 
         let tarball_path = tmp_dir.join("update.tar.gz");
 
         // 1. Download Tarball
-        progress(&format!("İndiriliyor: {}", info.tarball_url));
+        progress(&format!("Downloading: {}", info.tarball_url));
         let dl_status = tokio::process::Command::new("curl")
             .args([
                 "-L",
@@ -169,15 +170,15 @@ impl CortenUpdater {
                 "120",
                 &info.tarball_url,
                 "-o",
-                tarball_path.to_str().ok_or("Geçersiz geçici dosya yolu")?,
+                tarball_path.to_str().ok_or("Invalid temporary file path")?,
             ])
             .status()
             .await
-            .map_err(|e| format!("İndirme başlatılamadı: {}", e))?;
+            .map_err(|e| format!("Failed to start download: {}", e))?;
 
         if !dl_status.success() {
             let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("Güncelleme paketi indirilemedi (ağ hatası)".into());
+            return Err("Failed to download update package (network error)".into());
         }
 
         // Verify downloaded archive is non-empty and matches expected size if provided
@@ -189,28 +190,28 @@ impl CortenUpdater {
         {
             let _ = fs::remove_dir_all(&tmp_dir);
             return Err(format!(
-                "İndirilen arşiv boyutu doğrulanamadı (alınan: {} bayt, beklenen: {:?}).",
+                "Downloaded archive size verification failed (received: {} bytes, expected: {:?}).",
                 dl_size, info.asset_size_bytes
             ));
         }
 
         // 2. Extract Tarball
-        progress("Güncelleme paketi açılıyor ve doğrulanıyor...");
+        progress("Extracting and verifying update package...");
         let extract_status = tokio::process::Command::new("tar")
             .args([
                 "-xzf",
-                tarball_path.to_str().ok_or("Geçersiz arşiv yolu")?,
+                tarball_path.to_str().ok_or("Invalid archive path")?,
                 "--no-same-owner",
                 "-C",
-                tmp_dir.to_str().ok_or("Geçersiz geçici dizin yolu")?,
+                tmp_dir.to_str().ok_or("Invalid staging directory path")?,
             ])
             .status()
             .await
-            .map_err(|e| format!("Arşiv açılamadı: {}", e))?;
+            .map_err(|e| format!("Failed to run tar: {}", e))?;
 
         if !extract_status.success() {
             let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("Arşiv açma işlemi başarısız oldu".into());
+            return Err("Archive extraction failed".into());
         }
 
         // 3. Locate extracted binaries folder
@@ -232,7 +233,7 @@ impl CortenUpdater {
 
         // 4. Detect Install Location & perform an ACTUAL write probe (metadata.readonly() is always false for /usr/local/bin!)
         let target_prefix = Self::detect_install_prefix();
-        progress(&format!("İkililer kuruluyor -> {:?}", target_prefix));
+        progress(&format!("Installing binaries -> {:?}", target_prefix));
 
         let probe_path = target_prefix.join(format!(".corten_ota_probe_{}", std::process::id()));
         let is_writable = match fs::OpenOptions::new()
@@ -278,7 +279,7 @@ impl CortenUpdater {
                     let dest = target_prefix.join(bin_name);
                     let _ = fs::remove_file(&dest);
                     fs::copy(&src, &dest)
-                        .map_err(|e| format!("{} kopyalanamadı: {}", bin_name, e))?;
+                        .map_err(|e| format!("Failed to copy {}: {}", bin_name, e))?;
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
@@ -288,7 +289,7 @@ impl CortenUpdater {
             }
         } else {
             // System-wide install requires privilege escalation inside our 0o700 private staging dir
-            progress("Sistem dizinine yazmak için yetki doğrulanıyor...");
+            progress("Authenticating privileges to write to system directory...");
             let install_script = tmp_dir.join("apply_sys.sh");
             let mut script_content = String::from("#!/bin/sh\nset -e\n");
             for bin_name in &binaries {
@@ -304,48 +305,60 @@ impl CortenUpdater {
             }
 
             fs::write(&install_script, script_content)
-                .map_err(|e| format!("Kurulum betiği yazılamadı: {}", e))?;
+                .map_err(|e| format!("Failed to write install script: {}", e))?;
 
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&install_script, fs::Permissions::from_mode(0o700))
-                    .map_err(|e| format!("Betik izinleri ayarlanamadı: {}", e))?;
+                    .map_err(|e| format!("Failed to set script permissions: {}", e))?;
             }
 
             let pkexec_status = tokio::process::Command::new("pkexec")
-                .arg(install_script.to_str().ok_or("Geçersiz betik yolu")?)
+                .arg(install_script.to_str().ok_or("Invalid script path")?)
                 .status()
                 .await
-                .map_err(|e| format!("pkexec çalıştırılamadı: {}", e))?;
+                .map_err(|e| format!("Failed to execute pkexec: {}", e))?;
 
             if !pkexec_status.success() {
                 let _ = fs::remove_dir_all(&tmp_dir);
-                return Err("Yönetici yetkisi verilmedi, güncelleme iptal edildi".into());
+                return Err("Administrator authorization denied, update cancelled".into());
             }
         }
 
         // 5. Live Reloading / Notifications
-        progress("Masaüstü servisleri canlı yenileniyor...");
+        progress("Live-reloading desktop services...");
         Self::hot_reload_services();
 
         progress(&format!(
-            "Corten Desktop başarıyla {} sürümüne güncellendi!",
+            "Corten Desktop successfully updated to {}!",
             info.latest_version
         ));
 
+        let lang =
+            corten_config::ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
+                "appearance",
+            )
+            .map(|c| corten_i18n::Language::from_code(&c.get().language))
+            .unwrap_or_else(|_| corten_i18n::Language::detect_system());
+
         // Desktop Notification
+        let body = if lang == corten_i18n::Language::Tr {
+            format!(
+                "Sisteminiz başarıyla {} sürümüne güncellendi.",
+                info.latest_version
+            )
+        } else {
+            format!("Your system has been updated to {}.", info.latest_version)
+        };
         let _ = Command::new("notify-send")
             .args([
                 "-a",
                 "Corten OTA",
                 "-i",
                 "system-software-update",
-                "Corten Desktop Güncellendi",
-                &format!(
-                    "Sisteminiz başarıyla {} sürümüne güncellendi.",
-                    info.latest_version
-                ),
+                lang.tr_en("Corten Desktop Updated", "Corten Desktop Güncellendi"),
+                &body,
             ])
             .spawn();
 

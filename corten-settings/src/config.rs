@@ -112,7 +112,7 @@ fn default_launcher_style() -> String {
 }
 
 fn default_placeholder() -> String {
-    "Uygulama, komut veya panoda ara...".to_string()
+    "Search apps, commands, or clipboard...".to_string()
 }
 
 fn default_clipboard_limit() -> usize {

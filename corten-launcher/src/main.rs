@@ -248,17 +248,27 @@ fn render_app_icon<'a, M: 'a>(entry: &AppEntry, size: f32, primary: iced::Color)
     }
 }
 
-fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a, Message> {
+fn render_smart_empty_state<'a>(
+    query: &'a str,
+    palette: Palette,
+    lang: Language,
+) -> Element<'a, Message> {
     let clean_query = query.trim();
     if clean_query.is_empty() {
         return container(
             column![
-                text("Eşleşen uygulama veya dosya bulunamadı")
-                    .size(Typography::BODY)
-                    .color(palette.text_muted.to_iced()),
-                text("Başka bir arama terimi deneyin veya kurulu uygulamaları kontrol edin")
-                    .size(Typography::CAPTION)
-                    .color(palette.border.to_iced()),
+                text(lang.tr_en(
+                    "No matching apps or files found",
+                    "Eşleşen uygulama veya dosya bulunamadı",
+                ))
+                .size(Typography::BODY)
+                .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Try another search term or check installed applications",
+                    "Başka bir arama terimi deneyin veya kurulu uygulamaları kontrol edin",
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.border.to_iced()),
             ]
             .spacing(Spacing::XXS)
             .align_x(Alignment::Center),
@@ -284,7 +294,7 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
             .center_x(Length::Fill),
             column![
                 row![
-                    text("Terminalde Çalıştır: ")
+                    text(lang.tr_en("Run in Terminal: ", "Terminalde Çalıştır: "))
                         .size(12.0)
                         .color(palette.text_primary.to_iced()),
                     text(clean_query)
@@ -293,9 +303,12 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
                         .color(palette.primary.to_iced()),
                 ]
                 .spacing(4),
-                text("Komutu terminal konsolunda yürütür")
-                    .size(10.0)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Executes the command inside a terminal console",
+                    "Komutu terminal konsolunda yürütür",
+                ))
+                .size(10.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -365,7 +378,7 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
             .center_x(Length::Fill),
             column![
                 row![
-                    text("Web'de Ara: ")
+                    text(lang.tr_en("Search the Web: ", "Web'de Ara: "))
                         .size(12.0)
                         .color(palette.text_primary.to_iced()),
                     text(clean_query)
@@ -374,9 +387,12 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
                         .color(palette.primary.to_iced()),
                 ]
                 .spacing(4),
-                text("Varsayılan tarayıcıda arama yapar")
-                    .size(10.0)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Searches in the default web browser",
+                    "Varsayılan tarayıcıda arama yapar",
+                ))
+                .size(10.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -450,7 +466,7 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
             .center_x(Length::Fill),
             column![
                 row![
-                    text("Dosyalarda Ara: ")
+                    text(lang.tr_en("Search Files: ", "Dosyalarda Ara: "))
                         .size(12.0)
                         .color(palette.text_primary.to_iced()),
                     text(clean_query)
@@ -459,9 +475,12 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
                         .color(palette.primary.to_iced()),
                 ]
                 .spacing(4),
-                text("Corten Files dosya yöneticisinde aratır")
-                    .size(10.0)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Searches in Corten Files manager",
+                    "Corten Files dosya yöneticisinde aratır",
+                ))
+                .size(10.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -546,9 +565,12 @@ fn render_smart_empty_state<'a>(query: &'a str, palette: Palette) -> Element<'a,
                     },
                     ..Default::default()
                 }),
-                text("Eşleşen uygulama bulunamadı")
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                text(lang.tr_en(
+                    "No matching applications found",
+                    "Eşleşen uygulama bulunamadı",
+                ))
+                .size(13.0)
+                .color(palette.text_primary.to_iced()),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -568,6 +590,7 @@ fn render_command_list<'a>(
     commands: &'a [QuickCommand],
     selected_index: usize,
     palette: Palette,
+    lang: Language,
 ) -> Element<'a, Message> {
     let mut list = column![].spacing(4).width(Length::Fill);
     for (idx, cmd) in commands.iter().enumerate() {
@@ -616,13 +639,13 @@ fn render_command_list<'a>(
                         .size(13.0)
                         .font(corten_theme::NOTO_SANS_SEMIBOLD)
                         .color(palette.text_primary.to_iced()),
-                    text(cmd.description)
+                    text(cmd.description_for(lang))
                         .size(11.0)
                         .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(2.0)
                 .width(Length::Fill),
-                text("Sistem Komutu")
+                text(lang.tr_en("System Command", "Sistem Komutu"))
                     .size(10.0)
                     .color(palette.primary.to_iced()),
             ]
@@ -649,10 +672,10 @@ fn render_command_list<'a>(
     list.into()
 }
 
-use calc::{eval_math_expression, format_calc_result, parse_color_query};
+use calc::{eval_math_expression, format_calc_result_localized, parse_color_query_localized};
 use clipboard::{ClipboardEntry, ClipboardManager};
 use config::{LauncherConfig, LauncherStyle};
-use entries::{AppEntry, scan_desktop_entries};
+use entries::{AppEntry, scan_desktop_entries_for};
 use files::{LauncherFileEntry, find_matching_files};
 use projects::{DevProject, scan_dev_projects};
 
@@ -906,80 +929,99 @@ pub struct ShortcutEntry {
 pub struct QuickCommand {
     pub name: &'static str,
     pub description: &'static str,
+    pub description_tr: &'static str,
     pub icon_char: char,
     pub command: &'static str,
+}
+
+impl QuickCommand {
+    pub fn description_for(&self, lang: Language) -> &'static str {
+        lang.tr_en(self.description, self.description_tr)
+    }
 }
 
 pub static QUICK_COMMANDS: &[QuickCommand] = &[
     QuickCommand {
         name: "lock",
-        description: "Ekranı kilitle (Corten Lock)",
+        description: "Lock screen (Corten Lock)",
+        description_tr: "Ekranı kilitle (Corten Lock)",
         icon_char: Icon::LOCK,
         command: "corten-lock",
     },
     QuickCommand {
         name: "sleep",
-        description: "Sistemi askıya al (Suspend)",
+        description: "Suspend system",
+        description_tr: "Sistemi askıya al (Suspend)",
         icon_char: Icon::MOON,
         command: "systemctl suspend",
     },
     QuickCommand {
         name: "screenshot",
-        description: "Ekran alıntısı aracı (Corten Snipper)",
+        description: "Screenshot tool (Corten Snipper)",
+        description_tr: "Ekran alıntısı aracı (Corten Snipper)",
         icon_char: Icon::CAMERA,
         command: "corten-snipper",
     },
     QuickCommand {
         name: "settings",
-        description: "Sistem Ayarları (Corten Settings)",
+        description: "System Settings (Corten Settings)",
+        description_tr: "Sistem Ayarları (Corten Settings)",
         icon_char: Icon::SETTINGS,
         command: "corten-settings",
     },
     QuickCommand {
         name: "files",
-        description: "Dosya Yöneticisi (Corten Files)",
+        description: "File Manager (Corten Files)",
+        description_tr: "Dosya Yöneticisi (Corten Files)",
         icon_char: Icon::FOLDER,
         command: "corten-files",
     },
     QuickCommand {
         name: "terminal",
-        description: "Terminal Öykünücüsü",
+        description: "Terminal Emulator",
+        description_tr: "Terminal Öykünücüsü",
         icon_char: Icon::TERMINAL,
         command: "corten-terminal || alacritty || foot || kitty || xterm",
     },
     QuickCommand {
         name: "cheatsheet",
-        description: "Klavye Kısayolları Rehberi",
+        description: "Keyboard Shortcuts Guide",
+        description_tr: "Klavye Kısayolları Rehberi",
         icon_char: Icon::KEYBOARD,
         command: "corten-launcher --cheat-sheet",
     },
     QuickCommand {
         name: "color-picker",
-        description: "Ekrandan Renk Seçici / Damlalık (Super+Shift+C)",
+        description: "Screen Color Picker / Eyedropper (Super+Shift+C)",
+        description_tr: "Ekrandan Renk Seçici / Damlalık (Super+Shift+C)",
         icon_char: Icon::DROPLET,
         command: "cortenctl action color-picker",
     },
     QuickCommand {
         name: "game-mode",
-        description: "Oyun Modunu Aç / Kapat (VRR + Tearing + DND)",
+        description: "Toggle Game Mode (VRR + Tearing + DND)",
+        description_tr: "Oyun Modunu Aç / Kapat (VRR + Tearing + DND)",
         icon_char: Icon::ZAP,
         command: "cortenctl action toggle-game-mode",
     },
     QuickCommand {
         name: "emoji",
-        description: "Emoji ve Unicode Sembol Seçici (Super+.)",
+        description: "Emoji & Unicode Symbol Picker (Super+.)",
+        description_tr: "Emoji ve Unicode Sembol Seçici (Super+.)",
         icon_char: Icon::KEYBOARD,
         command: "corten-launcher --emoji",
     },
     QuickCommand {
         name: "reboot",
-        description: "Sistemi Yeniden Başlat",
+        description: "Restart System",
+        description_tr: "Sistemi Yeniden Başlat",
         icon_char: Icon::ZAP,
         command: "systemctl reboot",
     },
     QuickCommand {
         name: "shutdown",
-        description: "Bilgisayarı Kapat",
+        description: "Shut Down Computer",
+        description_tr: "Bilgisayarı Kapat",
         icon_char: Icon::POWER,
         command: "systemctl poweroff",
     },
@@ -989,489 +1031,661 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
 pub struct EmojiEntry {
     pub emoji: &'static str,
     pub name: &'static str,
+    pub name_tr: &'static str,
     pub category: &'static str,
+    pub category_tr: &'static str,
     pub keywords: &'static str,
+}
+
+impl EmojiEntry {
+    pub fn name_for(&self, lang: Language) -> &'static str {
+        lang.tr_en(self.name, self.name_tr)
+    }
+
+    pub fn category_for(&self, lang: Language) -> &'static str {
+        lang.tr_en(self.category, self.category_tr)
+    }
 }
 
 pub static EMOJI_DATABASE: &[EmojiEntry] = &[
     EmojiEntry {
         emoji: "😀",
-        name: "Sırıtan Yüz",
-        category: "İfadeler",
+        name: "Grinning Face",
+        name_tr: "Sırıtan Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "smile grinning happy sırıt mutlu",
     },
     EmojiEntry {
         emoji: "😃",
-        name: "Gülen Gözler",
-        category: "İfadeler",
+        name: "Smiling Eyes",
+        name_tr: "Gülen Gözler",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "smiley happy neşeli sevinç",
     },
     EmojiEntry {
         emoji: "😄",
-        name: "Mutlu Yüz",
-        category: "İfadeler",
+        name: "Happy Face",
+        name_tr: "Mutlu Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "smile laugh kahkaha",
     },
     EmojiEntry {
         emoji: "😂",
-        name: "Gözünden Yaş Gelen Gülen Yüz",
-        category: "İfadeler",
+        name: "Face with Tears of Joy",
+        name_tr: "Gözünden Yaş Gelen Gülen Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "joy tears laugh komik ağlama gülmek rofl lol",
     },
     EmojiEntry {
         emoji: "🤣",
-        name: "Gülmekten Kırılan Yüz",
-        category: "İfadeler",
+        name: "Rolling on the Floor Laughing",
+        name_tr: "Gülmekten Kırılan Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "rofl rolling on the floor laughing komik",
     },
     EmojiEntry {
         emoji: "😊",
-        name: "Tebessüm",
-        category: "İfadeler",
+        name: "Smiling Face",
+        name_tr: "Tebessüm",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "blush warm tebessüm tatlı sevimli",
     },
     EmojiEntry {
         emoji: "😍",
-        name: "Kalp Gözlü Yüz",
-        category: "İfadeler",
+        name: "Heart Eyes",
+        name_tr: "Kalp Gözlü Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "heart eyes love aşk sevgi aşık",
     },
     EmojiEntry {
         emoji: "🥰",
-        name: "Kalpli Yüz",
-        category: "İfadeler",
+        name: "Smiling Face with Hearts",
+        name_tr: "Kalpli Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "smiling hearts love romantik şefkat",
     },
     EmojiEntry {
         emoji: "😎",
-        name: "Güneş Gözlüklü Yüz",
-        category: "İfadeler",
+        name: "Sunglasses Face",
+        name_tr: "Güneş Gözlüklü Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "cool sunglasses havalı tarz karizma",
     },
     EmojiEntry {
         emoji: "🤔",
-        name: "Düşünen Yüz",
-        category: "İfadeler",
+        name: "Thinking Face",
+        name_tr: "Düşünen Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "thinking ponder düşünce soru merak",
     },
     EmojiEntry {
         emoji: "🫡",
-        name: "Asker Selamı",
-        category: "İfadeler",
+        name: "Saluting Face",
+        name_tr: "Asker Selamı",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "salute saygı emret tamamdır",
     },
     EmojiEntry {
         emoji: "🤫",
-        name: "Sessiz Ol",
-        category: "İfadeler",
+        name: "Shushing Face",
+        name_tr: "Sessiz Ol",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "shush quiet secret sır sessiz",
     },
     EmojiEntry {
         emoji: "🥳",
-        name: "Parti Yüzü",
-        category: "İfadeler",
+        name: "Partying Face",
+        name_tr: "Parti Yüzü",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "party celebrate kutlama tebrik doğumgünü",
     },
     EmojiEntry {
         emoji: "😴",
-        name: "Uyuyan Yüz",
-        category: "İfadeler",
+        name: "Sleeping Face",
+        name_tr: "Uyuyan Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "sleeping zzz uyku yorgun",
     },
     EmojiEntry {
         emoji: "😭",
-        name: "Hüngür Ağlayan Yüz",
-        category: "İfadeler",
+        name: "Loudly Crying Face",
+        name_tr: "Hüngür Ağlayan Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "crying tears üzgün hüzün cry",
     },
     EmojiEntry {
         emoji: "😱",
-        name: "Çığlık / Şaşkın Yüz",
-        category: "İfadeler",
+        name: "Screaming in Fear",
+        name_tr: "Çığlık / Şaşkın Yüz",
+        category: "Faces",
+        category_tr: "İfadeler",
         keywords: "screaming fear korku şaşkınlık panik shock",
     },
     EmojiEntry {
         emoji: "👍",
-        name: "Başparmak Yukarı",
-        category: "Hareketler",
+        name: "Thumbs Up",
+        name_tr: "Başparmak Yukarı",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "thumbs up like onay peki süper evet good",
     },
     EmojiEntry {
         emoji: "👎",
-        name: "Başparmak Aşağı",
-        category: "Hareketler",
+        name: "Thumbs Down",
+        name_tr: "Başparmak Aşağı",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "thumbs down dislike hayır kötü red",
     },
     EmojiEntry {
         emoji: "👏",
-        name: "Alkış",
-        category: "Hareketler",
+        name: "Clapping Hands",
+        name_tr: "Alkış",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "applause clap alkış tebrik bravo",
     },
     EmojiEntry {
         emoji: "🙌",
-        name: "Eller Havaya",
-        category: "Hareketler",
+        name: "Raising Hands",
+        name_tr: "Eller Havaya",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "raising hands celebration yaşasın şükür",
     },
     EmojiEntry {
         emoji: "🤝",
-        name: "El Sıkışma",
-        category: "Hareketler",
+        name: "Handshake",
+        name_tr: "El Sıkışma",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "handshake agreement anlaşma tanışma ortaklık",
     },
     EmojiEntry {
         emoji: "✌️",
-        name: "Barış / Zafer İşareti",
-        category: "Hareketler",
+        name: "Victory Hand",
+        name_tr: "Barış / Zafer İşareti",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "peace victory zafer barış",
     },
     EmojiEntry {
         emoji: "🤞",
-        name: "Şans Dileği",
-        category: "Hareketler",
+        name: "Crossed Fingers",
+        name_tr: "Şans Dileği",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "fingers crossed luck şans inşallah",
     },
     EmojiEntry {
         emoji: "👊",
-        name: "Yumruk Çakma",
-        category: "Hareketler",
+        name: "Fist Bump",
+        name_tr: "Yumruk Çakma",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "fist bump güç bro selam",
     },
     EmojiEntry {
         emoji: "🙏",
-        name: "Dua / Rica",
-        category: "Hareketler",
+        name: "Folded Hands",
+        name_tr: "Dua / Rica",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "please pray folded hands rica dua lütfen teşekkür",
     },
     EmojiEntry {
         emoji: "👋",
-        name: "El Sallama",
-        category: "Hareketler",
+        name: "Waving Hand",
+        name_tr: "El Sallama",
+        category: "Gestures",
+        category_tr: "Hareketler",
         keywords: "wave waving hello bye merhaba hoşçakal selam",
     },
     EmojiEntry {
         emoji: "❤️",
-        name: "Kırmızı Kalp",
-        category: "Semboller",
+        name: "Red Heart",
+        name_tr: "Kırmızı Kalp",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "red heart love aşk sevgi kalp",
     },
     EmojiEntry {
         emoji: "💖",
-        name: "Işıldayan Kalp",
-        category: "Semboller",
+        name: "Sparkling Heart",
+        name_tr: "Işıldayan Kalp",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "sparkling heart aşk parıltı",
     },
     EmojiEntry {
         emoji: "💔",
-        name: "Kırık Kalp",
-        category: "Semboller",
+        name: "Broken Heart",
+        name_tr: "Kırık Kalp",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "broken heart üzüntü ayrılık heartbreak",
     },
     EmojiEntry {
         emoji: "🔥",
-        name: "Ateş",
-        category: "Semboller",
+        name: "Fire",
+        name_tr: "Ateş",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "fire flame lit alev sıcak yakıcı popüler",
     },
     EmojiEntry {
         emoji: "✨",
-        name: "Parıltılar",
-        category: "Semboller",
+        name: "Sparkles",
+        name_tr: "Parıltılar",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "sparkles shiny sihir parıltı parlak",
     },
     EmojiEntry {
         emoji: "⭐",
-        name: "Yıldız",
-        category: "Semboller",
+        name: "Star",
+        name_tr: "Yıldız",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "star favorite yıldız favori",
     },
     EmojiEntry {
         emoji: "💯",
-        name: "Yüz Puan",
-        category: "Semboller",
+        name: "Hundred Points",
+        name_tr: "Yüz Puan",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "hundred points mükemmel tam puan perfect 100",
     },
     EmojiEntry {
         emoji: "🎉",
-        name: "Parti Konfetisi",
-        category: "Semboller",
+        name: "Party Popper",
+        name_tr: "Parti Konfetisi",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "tada party celebration tebrikler kutlama",
     },
     EmojiEntry {
         emoji: "🚀",
-        name: "Roket",
-        category: "Teknoloji",
+        name: "Rocket",
+        name_tr: "Roket",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "rocket fast hız yükseliş uzay deploy fırlatma",
     },
     EmojiEntry {
         emoji: "🦀",
-        name: "Rust Yengeci (Ferris)",
-        category: "Teknoloji",
+        name: "Rust Crab (Ferris)",
+        name_tr: "Rust Yengeci (Ferris)",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "rust crab ferris yengeç cargo",
     },
     EmojiEntry {
         emoji: "💻",
-        name: "Dizüstü Bilgisayar",
-        category: "Teknoloji",
+        name: "Laptop",
+        name_tr: "Dizüstü Bilgisayar",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "laptop computer pc kod yazılım laptop bilgisayar",
     },
     EmojiEntry {
         emoji: "🖥️",
-        name: "Masaüstü Ekran",
-        category: "Teknoloji",
+        name: "Desktop Computer",
+        name_tr: "Masaüstü Ekran",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "desktop monitor ekran display",
     },
     EmojiEntry {
         emoji: "⚙️",
-        name: "Dişli / Ayarlar",
-        category: "Teknoloji",
+        name: "Gear / Settings",
+        name_tr: "Dişli / Ayarlar",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "gear settings config ayarlar yapılandırma",
     },
     EmojiEntry {
         emoji: "🛠️",
-        name: "Alet Çantası",
-        category: "Teknoloji",
+        name: "Tools",
+        name_tr: "Alet Çantası",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "tools hammer wrench tamir araç geliştirme",
     },
     EmojiEntry {
         emoji: "📦",
-        name: "Paket",
-        category: "Teknoloji",
+        name: "Package",
+        name_tr: "Paket",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "package box crate kargo modül",
     },
     EmojiEntry {
         emoji: "🐛",
-        name: "Böcek (Bug)",
-        category: "Teknoloji",
+        name: "Bug",
+        name_tr: "Böcek (Bug)",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "bug error hata hata ayıklama debug",
     },
     EmojiEntry {
         emoji: "🔒",
-        name: "Kilit / Güvenlik",
-        category: "Teknoloji",
+        name: "Lock / Security",
+        name_tr: "Kilit / Güvenlik",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "lock secure security kilit gizli",
     },
     EmojiEntry {
         emoji: "🔑",
-        name: "Anahtar",
-        category: "Teknoloji",
+        name: "Key",
+        name_tr: "Anahtar",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "key password access anahtar token",
     },
     EmojiEntry {
         emoji: "☕",
-        name: "Kahve",
-        category: "Nesneler",
+        name: "Coffee",
+        name_tr: "Kahve",
+        category: "Objects",
+        category_tr: "Nesneler",
         keywords: "coffee tea cafe mola dinlenme",
     },
     EmojiEntry {
         emoji: "💡",
-        name: "Ampul / Fikir",
-        category: "Nesneler",
+        name: "Light Bulb / Idea",
+        name_tr: "Ampul / Fikir",
+        category: "Objects",
+        category_tr: "Nesneler",
         keywords: "idea bulb light ampul fikir ilham",
     },
     EmojiEntry {
         emoji: "🎯",
-        name: "Hedef",
-        category: "Nesneler",
+        name: "Direct Hit",
+        name_tr: "Hedef",
+        category: "Objects",
+        category_tr: "Nesneler",
         keywords: "target goal hit isabet amaç",
     },
     EmojiEntry {
         emoji: "📌",
-        name: "Raptiye",
-        category: "Nesneler",
+        name: "Pushpin",
+        name_tr: "Raptiye",
+        category: "Objects",
+        category_tr: "Nesneler",
         keywords: "pin pushpin sabitle iliştir not",
     },
     EmojiEntry {
         emoji: "📝",
-        name: "Not / Belge",
-        category: "Nesneler",
+        name: "Memo / Note",
+        name_tr: "Not / Belge",
+        category: "Objects",
+        category_tr: "Nesneler",
         keywords: "memo note document yazı metin not",
     },
     EmojiEntry {
         emoji: "🌐",
-        name: "Dünya / Ağ",
-        category: "Teknoloji",
+        name: "Globe / Network",
+        name_tr: "Dünya / Ağ",
+        category: "Tech",
+        category_tr: "Teknoloji",
         keywords: "globe internet network web dünya ağ",
     },
     EmojiEntry {
         emoji: "⚡",
-        name: "Şimşek / Yıldırım",
-        category: "Semboller",
+        name: "High Voltage",
+        name_tr: "Şimşek / Yıldırım",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "zap lightning bolt şimşek elektrik hızlı",
     },
     EmojiEntry {
         emoji: "✔️",
-        name: "Onay İşareti",
-        category: "Semboller",
+        name: "Check Mark",
+        name_tr: "Onay İşareti",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "check checkmark done tamam yapıldı onay",
     },
     EmojiEntry {
         emoji: "❌",
-        name: "Çarpı İşareti",
-        category: "Semboller",
+        name: "Cross Mark",
+        name_tr: "Çarpı İşareti",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "cross cancel iptal hayır hata",
     },
     EmojiEntry {
         emoji: "⚠️",
-        name: "Uyarı İşareti",
-        category: "Semboller",
+        name: "Warning Sign",
+        name_tr: "Uyarı İşareti",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "warning caution dikkat ikaz tehlike",
     },
     EmojiEntry {
         emoji: "🟢",
-        name: "Yeşil Daire",
-        category: "Semboller",
+        name: "Green Circle",
+        name_tr: "Yeşil Daire",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "green circle online aktif çevrimiçi",
     },
     EmojiEntry {
         emoji: "🔴",
-        name: "Kırmızı Daire",
-        category: "Semboller",
+        name: "Red Circle",
+        name_tr: "Kırmızı Daire",
+        category: "Symbols",
+        category_tr: "Semboller",
         keywords: "red circle offline kapalı dur",
     },
     EmojiEntry {
         emoji: "→",
-        name: "Sağ Ok (Unicode)",
-        category: "Matematik & Unicode",
+        name: "Right Arrow (Unicode)",
+        name_tr: "Sağ Ok (Unicode)",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "arrow right sağ ok lambda return",
     },
     EmojiEntry {
         emoji: "←",
-        name: "Sol Ok (Unicode)",
-        category: "Matematik & Unicode",
+        name: "Left Arrow (Unicode)",
+        name_tr: "Sol Ok (Unicode)",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "arrow left sol ok geri",
     },
     EmojiEntry {
         emoji: "↔",
-        name: "Çift Yönlü Ok",
-        category: "Matematik & Unicode",
+        name: "Left-Right Arrow",
+        name_tr: "Çift Yönlü Ok",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "arrow left right çift yönlü",
     },
     EmojiEntry {
         emoji: "⇒",
-        name: "Çift Sağ Ok (İse)",
-        category: "Matematik & Unicode",
+        name: "Double Right Arrow (Implies)",
+        name_tr: "Çift Sağ Ok (İse)",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "implies fat arrow double right",
     },
     EmojiEntry {
         emoji: "≠",
-        name: "Eşit Değildir",
-        category: "Matematik & Unicode",
+        name: "Not Equal To",
+        name_tr: "Eşit Değildir",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "not equal eşit değil neq",
     },
     EmojiEntry {
         emoji: "≈",
-        name: "Yaklaşık Eşittir",
-        category: "Matematik & Unicode",
+        name: "Almost Equal To",
+        name_tr: "Yaklaşık Eşittir",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "approx almost equal yaklaşık",
     },
     EmojiEntry {
         emoji: "≤",
-        name: "Küçük Eşittir",
-        category: "Matematik & Unicode",
+        name: "Less-Than or Equal To",
+        name_tr: "Küçük Eşittir",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "less than or equal küçük eşit leq",
     },
     EmojiEntry {
         emoji: "≥",
-        name: "Büyük Eşittir",
-        category: "Matematik & Unicode",
+        name: "Greater-Than or Equal To",
+        name_tr: "Büyük Eşittir",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "greater than or equal büyük eşit geq",
     },
     EmojiEntry {
         emoji: "±",
-        name: "Artı Eksi",
-        category: "Matematik & Unicode",
+        name: "Plus-Minus",
+        name_tr: "Artı Eksi",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "plus minus artı eksi",
     },
     EmojiEntry {
         emoji: "∞",
-        name: "Sonsuzluk",
-        category: "Matematik & Unicode",
+        name: "Infinity",
+        name_tr: "Sonsuzluk",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "infinity бесконечность sonsuz",
     },
     EmojiEntry {
         emoji: "λ",
         name: "Lambda",
-        category: "Matematik & Unicode",
+        name_tr: "Lambda",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "lambda fonksiyonel functional greek",
     },
     EmojiEntry {
         emoji: "π",
-        name: "Pi Sayısı",
-        category: "Matematik & Unicode",
+        name: "Pi",
+        name_tr: "Pi Sayısı",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "pi math matematik daire",
     },
     EmojiEntry {
         emoji: "Δ",
-        name: "Delta (Fark)",
-        category: "Matematik & Unicode",
+        name: "Delta (Diff)",
+        name_tr: "Delta (Fark)",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "delta diff değişim fark",
     },
     EmojiEntry {
         emoji: "∑",
-        name: "Sigma (Toplam)",
-        category: "Matematik & Unicode",
+        name: "Sigma (Sum)",
+        name_tr: "Sigma (Toplam)",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "sigma sum toplam",
     },
     EmojiEntry {
         emoji: "√",
-        name: "Karekök",
-        category: "Matematik & Unicode",
+        name: "Square Root",
+        name_tr: "Karekök",
+        category: "Math & Unicode",
+        category_tr: "Matematik & Unicode",
         keywords: "sqrt square root karekök",
     },
     EmojiEntry {
         emoji: "₺",
-        name: "Türk Lirası",
-        category: "Para & Tipografi",
+        name: "Turkish Lira",
+        name_tr: "Türk Lirası",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "tl try turkish lira türk lirası para",
     },
     EmojiEntry {
         emoji: "€",
         name: "Euro",
-        category: "Para & Tipografi",
+        name_tr: "Euro",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "eur euro avro para",
     },
     EmojiEntry {
         emoji: "£",
-        name: "Sterlin",
-        category: "Para & Tipografi",
+        name: "Pound Sterling",
+        name_tr: "Sterlin",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "gbp pound sterlin",
     },
     EmojiEntry {
         emoji: "¥",
         name: "Yen / Yuan",
-        category: "Para & Tipografi",
+        name_tr: "Yen / Yuan",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "jpy cny yen yuan",
     },
     EmojiEntry {
         emoji: "©",
-        name: "Telif Hakkı (Copyright)",
-        category: "Para & Tipografi",
+        name: "Copyright",
+        name_tr: "Telif Hakkı (Copyright)",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "copyright telif",
     },
     EmojiEntry {
         emoji: "®",
-        name: "Tescilli Marka",
-        category: "Para & Tipografi",
+        name: "Registered Trademark",
+        name_tr: "Tescilli Marka",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "registered trademark tescilli",
     },
     EmojiEntry {
         emoji: "™",
-        name: "Ticari Marka (TM)",
-        category: "Para & Tipografi",
+        name: "Trademark (TM)",
+        name_tr: "Ticari Marka (TM)",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "trademark tm marka",
     },
     EmojiEntry {
         emoji: "—",
-        name: "Uzun Tire (Em Dash)",
-        category: "Para & Tipografi",
+        name: "Em Dash",
+        name_tr: "Uzun Tire (Em Dash)",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "em dash uzun tire",
     },
     EmojiEntry {
         emoji: "…",
-        name: "Üç Nokta (Ellipsis)",
-        category: "Para & Tipografi",
+        name: "Ellipsis",
+        name_tr: "Üç Nokta (Ellipsis)",
+        category: "Currency & Typography",
+        category_tr: "Para & Tipografi",
         keywords: "ellipsis üç nokta",
     },
 ];
@@ -1524,27 +1738,6 @@ impl Application for CortenLauncherApp {
             .take()
             .map(|rx| Arc::new(tokio::sync::Mutex::new(rx)));
 
-        let all_entries = scan_desktop_entries();
-        let initial_limit = if config.style == LauncherStyle::Dashboard {
-            200
-        } else if config.style == LauncherStyle::StartMenu {
-            120
-        } else {
-            config.max_results
-        };
-        let filtered_entries = all_entries.iter().take(initial_limit).cloned().collect();
-
-        let all_projects = scan_dev_projects();
-        let filtered_projects = all_projects
-            .iter()
-            .take(config.max_results)
-            .cloned()
-            .collect();
-        let matcher = nucleo::Matcher::default();
-
-        let load_font_task =
-            iced::font::load(LUCIDE_FONT_BYTES).map(|_| Message::SearchInputChanged(String::new()));
-
         let stay_open = flags.stay_open;
         let (language, active_patina, theme_mode) =
             ConfigManager::<AppearanceConfig>::load_or_default("appearance")
@@ -1564,6 +1757,27 @@ impl Application for CortenLauncherApp {
                         ThemeMode::Dark,
                     )
                 });
+
+        let all_entries = scan_desktop_entries_for(language);
+        let initial_limit = if config.style == LauncherStyle::Dashboard {
+            200
+        } else if config.style == LauncherStyle::StartMenu {
+            120
+        } else {
+            config.max_results
+        };
+        let filtered_entries = all_entries.iter().take(initial_limit).cloned().collect();
+
+        let all_projects = scan_dev_projects();
+        let filtered_projects = all_projects
+            .iter()
+            .take(config.max_results)
+            .cloned()
+            .collect();
+        let matcher = nucleo::Matcher::default();
+
+        let load_font_task =
+            iced::font::load(LUCIDE_FONT_BYTES).map(|_| Message::SearchInputChanged(String::new()));
 
         (
             Self {
@@ -1750,7 +1964,11 @@ impl Application for CortenLauncherApp {
             Message::SelectEmoji(emoji) => {
                 let _ = Command::new("wl-copy").arg(&emoji).spawn();
                 info!("Emoji copied to clipboard: {}", emoji);
-                self.status_message = Some(format!("Kopyalandı: {}", emoji));
+                self.status_message = Some(format!(
+                    "{}: {}",
+                    self.language.tr_en("Copied", "Kopyalandı"),
+                    emoji
+                ));
                 if !self.stay_open {
                     self.should_exit = true;
                 }
@@ -1758,10 +1976,15 @@ impl Application for CortenLauncherApp {
             Message::LaunchSpecificApp(entry) => {
                 let launched = if let Err(e) = entry.launch() {
                     error!("Failed to launch app: {}", e);
-                    self.status_message = Some(format!("Hata: {}", e));
+                    self.status_message =
+                        Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                     false
                 } else {
-                    self.status_message = Some(format!("Başlatıldı: {}", entry.name));
+                    self.status_message = Some(format!(
+                        "{}: {}",
+                        self.language.tr_en("Launched", "Başlatıldı"),
+                        entry.name
+                    ));
                     true
                 };
                 if launched && !self.stay_open {
@@ -1770,7 +1993,14 @@ impl Application for CortenLauncherApp {
             }
             Message::CopyCalcResult(val) => {
                 let _ = Command::new("wl-copy").arg(&val).spawn();
-                self.status_message = Some(format!("Hesaplama sonucu panoya kopyalandı: {}", val));
+                self.status_message = Some(format!(
+                    "{}: {}",
+                    self.language.tr_en(
+                        "Calculation result copied to clipboard",
+                        "Hesaplama sonucu panoya kopyalandı",
+                    ),
+                    val
+                ));
                 if !self.stay_open {
                     self.should_exit = true;
                 }
@@ -1778,12 +2008,17 @@ impl Application for CortenLauncherApp {
             Message::LaunchSpecificFile(entry) => {
                 let opened = match Command::new("xdg-open").arg(&entry.path).spawn() {
                     Ok(_) => {
-                        self.status_message = Some(format!("Dosya açıldı: {}", entry.name));
+                        self.status_message = Some(format!(
+                            "{}: {}",
+                            self.language.tr_en("File opened", "Dosya açıldı"),
+                            entry.name
+                        ));
                         true
                     }
                     Err(e) => {
                         error!("Failed to open file {}: {}", entry.path.display(), e);
-                        self.status_message = Some(format!("Hata: {}", e));
+                        self.status_message =
+                            Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                         false
                     }
                 };
@@ -1794,10 +2029,15 @@ impl Application for CortenLauncherApp {
             Message::LaunchSpecificProject(project) => {
                 let opened = if let Err(e) = project.open_in_editor() {
                     error!("Failed to open project: {}", e);
-                    self.status_message = Some(format!("Hata: {}", e));
+                    self.status_message =
+                        Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                     false
                 } else {
-                    self.status_message = Some(format!("Proje açıldı: {}", project.name));
+                    self.status_message = Some(format!(
+                        "{}: {}",
+                        self.language.tr_en("Project opened", "Proje açıldı"),
+                        project.name
+                    ));
                     true
                 };
 
@@ -1840,10 +2080,15 @@ impl Application for CortenLauncherApp {
             Message::CopySpecificClipboard(entry) => {
                 let copied = if let Err(e) = ClipboardManager::copy_to_clipboard(&entry) {
                     error!("Failed to copy to clipboard: {}", e);
-                    self.status_message = Some(format!("Hata: {}", e));
+                    self.status_message =
+                        Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                     false
                 } else {
-                    self.status_message = Some("Panoya kopyalandı!".to_string());
+                    self.status_message = Some(
+                        self.language
+                            .tr_en("Copied to clipboard", "Panoya kopyalandı!")
+                            .to_string(),
+                    );
                     true
                 };
 
@@ -1924,10 +2169,15 @@ impl Application for CortenLauncherApp {
                     if let Some(entry) = self.filtered_entries.get(app_idx) {
                         let launched = if let Err(e) = entry.launch() {
                             error!("Failed to launch app: {}", e);
-                            self.status_message = Some(format!("Hata: {}", e));
+                            self.status_message =
+                                Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                             false
                         } else {
-                            self.status_message = Some(format!("Başlatıldı: {}", entry.name));
+                            self.status_message = Some(format!(
+                                "{}: {}",
+                                self.language.tr_en("Launched", "Başlatıldı"),
+                                entry.name
+                            ));
                             true
                         };
 
@@ -1945,10 +2195,15 @@ impl Application for CortenLauncherApp {
                     if let Some(proj) = self.filtered_projects.get(self.selected_index) {
                         let opened = if let Err(e) = proj.open_in_editor() {
                             error!("Failed to open project: {}", e);
-                            self.status_message = Some(format!("Hata: {}", e));
+                            self.status_message =
+                                Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                             false
                         } else {
-                            self.status_message = Some(format!("Proje açıldı: {}", proj.name));
+                            self.status_message = Some(format!(
+                                "{}: {}",
+                                self.language.tr_en("Project opened", "Proje açıldı"),
+                                proj.name
+                            ));
                             true
                         };
 
@@ -1961,10 +2216,15 @@ impl Application for CortenLauncherApp {
                     if let Some(entry) = self.filtered_clipboard.get(self.selected_index) {
                         let copied = if let Err(e) = ClipboardManager::copy_to_clipboard(entry) {
                             error!("Failed to copy to clipboard: {}", e);
-                            self.status_message = Some(format!("Hata: {}", e));
+                            self.status_message =
+                                Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
                             false
                         } else {
-                            self.status_message = Some("Panoya kopyalandı!".to_string());
+                            self.status_message = Some(
+                                self.language
+                                    .tr_en("Copied to clipboard", "Panoya kopyalandı!")
+                                    .to_string(),
+                            );
                             true
                         };
 
@@ -1987,7 +2247,8 @@ impl Application for CortenLauncherApp {
                         self.search_query.clear();
                         self.load_notes_entries();
                         self.selected_index = 0;
-                        self.status_message = Some("📝 Not kaydedildi!".into());
+                        self.status_message =
+                            Some(self.language.tr_en("Note saved", "Not kaydedildi").into());
                         return Task::none();
                     }
 
@@ -2009,7 +2270,11 @@ impl Application for CortenLauncherApp {
                             use std::io::Write;
                             let _ = stdin.write_all(clean.as_bytes());
                         }
-                        self.status_message = Some("📋 Not panoya kopyalandı!".into());
+                        self.status_message = Some(
+                            self.language
+                                .tr_en("Note copied to clipboard", "Not panoya kopyalandı")
+                                .into(),
+                        );
                         if !self.stay_open {
                             self.should_exit = true;
                         }
@@ -2087,7 +2352,11 @@ impl Application for CortenLauncherApp {
                 }
                 Err(e) => {
                     error!("Failed to launch command '{}': {}", cmd, e);
-                    self.status_message = Some(format!("Başlatma başarısız: {}", e));
+                    self.status_message = Some(format!(
+                        "{}: {}",
+                        self.language.tr_en("Launch failed", "Başlatma başarısız"),
+                        e
+                    ));
                 }
             },
             Message::IpcCommand(cmd) => match cmd {
@@ -2274,25 +2543,29 @@ impl Application for CortenLauncherApp {
                         .font(LUCIDE_FONT)
                         .size(15.0)
                         .color(palette.primary.to_iced()),
-                    text_input("Uygulama ve dosya ara...", &self.search_query)
-                        .size(13.0)
-                        .on_input(Message::SearchInputChanged)
-                        .on_submit(Message::ExecuteSelected)
-                        .width(Length::Fill)
-                        .padding([4, 6])
-                        .style(move |_, _| text_input::Style {
-                            background: iced::Background::Color(iced::Color::TRANSPARENT),
-                            border: iced::Border::default(),
-                            icon: palette.primary.to_iced(),
-                            placeholder: palette.text_muted.to_iced(),
-                            value: palette.text_primary.to_iced(),
-                            selection: iced::Color::from_rgba(
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                0.4,
-                            ),
-                        }),
+                    text_input(
+                        self.language
+                            .tr_en("Search apps and files...", "Uygulama ve dosya ara..."),
+                        &self.search_query,
+                    )
+                    .size(13.0)
+                    .on_input(Message::SearchInputChanged)
+                    .on_submit(Message::ExecuteSelected)
+                    .width(Length::Fill)
+                    .padding([4, 6])
+                    .style(move |_, _| text_input::Style {
+                        background: iced::Background::Color(iced::Color::TRANSPARENT),
+                        border: iced::Border::default(),
+                        icon: palette.primary.to_iced(),
+                        placeholder: palette.text_muted.to_iced(),
+                        value: palette.text_primary.to_iced(),
+                        selection: iced::Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.4,
+                        ),
+                    }),
                     close_btn,
                 ]
                 .spacing(8)
@@ -2348,9 +2621,9 @@ impl Application for CortenLauncherApp {
 
             let favorites_row = row![
                 fav_tile("Terminal", Icon::TERMINAL, "corten-terminal || foot || alacritty || kitty || pterm || konsole || xterm"),
-                fav_tile("Dosyalar", Icon::FOLDER, "corten-files || nautilus || thunar || pcmanfm || dolphin || ark || xdg-open ~"),
-                fav_tile("Tarayıcı", Icon::GLOBE, "brave || zen-browser || firefox || chromium || google-chrome-stable || xdg-open https://"),
-                fav_tile("Kod", Icon::CODE, "code || zeditor || antigravity-ide || codium || gedit || kate || vim"),
+                fav_tile(self.language.tr_en("Files", "Dosyalar"), Icon::FOLDER, "corten-files || nautilus || thunar || pcmanfm || dolphin || ark || xdg-open ~"),
+                fav_tile(self.language.tr_en("Browser", "Tarayıcı"), Icon::GLOBE, "brave || zen-browser || firefox || chromium || google-chrome-stable || xdg-open https://"),
+                fav_tile(self.language.tr_en("Code", "Kod"), Icon::CODE, "code || zeditor || antigravity-ide || codium || gedit || kate || vim"),
             ]
             .spacing(8)
             .width(Length::Fill)
@@ -2425,37 +2698,37 @@ impl Application for CortenLauncherApp {
 
             let categories_row = row![
                 cat_pill(
-                    "Tümü",
+                    self.language.tr_en("All", "Tümü"),
                     AppCategory::All,
                     self.selected_category == AppCategory::All
                 ),
                 cat_pill(
-                    "Geliştirme",
+                    self.language.tr_en("Dev", "Geliştirme"),
                     AppCategory::Development,
                     self.selected_category == AppCategory::Development
                 ),
                 cat_pill(
-                    "Grafik",
+                    self.language.tr_en("Media", "Grafik"),
                     AppCategory::Media,
                     self.selected_category == AppCategory::Media
                 ),
                 cat_pill(
-                    "İnternet",
+                    self.language.tr_en("Internet", "İnternet"),
                     AppCategory::Internet,
                     self.selected_category == AppCategory::Internet
                 ),
                 cat_pill(
-                    "Ofis",
+                    self.language.tr_en("Office", "Ofis"),
                     AppCategory::Office,
                     self.selected_category == AppCategory::Office
                 ),
                 cat_pill(
-                    "Sistem",
+                    self.language.tr_en("System", "Sistem"),
                     AppCategory::System,
                     self.selected_category == AppCategory::System
                 ),
                 mode_pill("Emoji (.)", ". "),
-                mode_pill("Komut (>)", "> "),
+                mode_pill(self.language.tr_en("Cmd (>)", "Komut (>)"), "> "),
                 mode_pill("AI (?)", "? "),
             ]
             .spacing(5)
@@ -2463,15 +2736,40 @@ impl Application for CortenLauncherApp {
 
             // Applications List Section Header
             let section_title = if !self.search_query.trim().is_empty() {
-                format!("Arama Sonuçları: \"{}\"", self.search_query)
+                if self.language == Language::Tr {
+                    format!("Arama Sonuçları: \"{}\"", self.search_query)
+                } else {
+                    format!("Search Results: \"{}\"", self.search_query)
+                }
             } else {
                 match self.selected_category {
-                    AppCategory::All => "Tüm Uygulamalar".to_string(),
-                    AppCategory::Development => "Geliştirme Uygulamaları".to_string(),
-                    AppCategory::Media => "Grafik ve Medya Uygulamaları".to_string(),
-                    AppCategory::Internet => "İnternet Uygulamaları".to_string(),
-                    AppCategory::Office => "Ofis Uygulamaları".to_string(),
-                    AppCategory::System => "Sistem Uygulamaları".to_string(),
+                    AppCategory::All => self
+                        .language
+                        .tr_en("All Applications", "Tüm Uygulamalar")
+                        .to_string(),
+                    AppCategory::Development => self
+                        .language
+                        .tr_en("Development Applications", "Geliştirme Uygulamaları")
+                        .to_string(),
+                    AppCategory::Media => self
+                        .language
+                        .tr_en(
+                            "Graphics & Media Applications",
+                            "Grafik ve Medya Uygulamaları",
+                        )
+                        .to_string(),
+                    AppCategory::Internet => self
+                        .language
+                        .tr_en("Internet Applications", "İnternet Uygulamaları")
+                        .to_string(),
+                    AppCategory::Office => self
+                        .language
+                        .tr_en("Office Applications", "Ofis Uygulamaları")
+                        .to_string(),
+                    AppCategory::System => self
+                        .language
+                        .tr_en("System Applications", "Sistem Uygulamaları")
+                        .to_string(),
                 }
             };
 
@@ -2491,9 +2789,13 @@ impl Application for CortenLauncherApp {
                                 .size(15.0)
                                 .font(corten_theme::NOTO_SANS_BOLD)
                                 .color(palette.primary.to_iced()),
-                            text(format!("Hesaplama: {} (Kopyalamak için tıklayın)", expr))
-                                .size(11.0)
-                                .color(palette.text_muted.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("Hesaplama: {} (Kopyalamak için tıklayın)", expr)
+                            } else {
+                                format!("Calculation: {} (Click to copy)", expr)
+                            })
+                            .size(11.0)
+                            .color(palette.text_muted.to_iced()),
                         ]
                         .spacing(2)
                         .width(Length::Fill),
@@ -2526,9 +2828,14 @@ impl Application for CortenLauncherApp {
                     &self.filtered_commands,
                     self.selected_index,
                     palette,
+                    self.language,
                 ));
             } else if self.filtered_entries.is_empty() && self.calc_result.is_none() {
-                apps_list = apps_list.push(render_smart_empty_state(&self.search_query, palette));
+                apps_list = apps_list.push(render_smart_empty_state(
+                    &self.search_query,
+                    palette,
+                    self.language,
+                ));
             } else {
                 for (idx, entry) in self.filtered_entries.iter().take(120).enumerate() {
                     let is_sel = idx == self.selected_index;
@@ -2619,7 +2926,7 @@ impl Application for CortenLauncherApp {
                             .font(LUCIDE_FONT)
                             .size(14.0)
                             .color(palette.text_muted.to_iced()),
-                        text("Ayarlar")
+                        text(self.language.tr_en("Settings", "Ayarlar"))
                             .size(12.0)
                             .color(palette.text_muted.to_iced()),
                     ]
@@ -2648,7 +2955,7 @@ impl Application for CortenLauncherApp {
                             .font(LUCIDE_FONT)
                             .size(14.0)
                             .color(palette.primary.to_iced()),
-                        text("Izgara")
+                        text(self.language.tr_en("Grid", "Izgara"))
                             .size(12.0)
                             .color(palette.text_primary.to_iced()),
                     ]
@@ -2719,7 +3026,9 @@ impl Application for CortenLauncherApp {
                             .font(LUCIDE_FONT)
                             .size(14.0)
                             .color(palette.danger.to_iced()),
-                        text("Kapat").size(12.0).color(palette.danger.to_iced()),
+                        text(self.language.tr_en("Shut Down", "Kapat"))
+                            .size(12.0)
+                            .color(palette.danger.to_iced()),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -2754,7 +3063,10 @@ impl Application for CortenLauncherApp {
                     .comment
                     .as_deref()
                     .or(sel_app.generic_name.as_deref())
-                    .unwrap_or("Masaüstü Uygulaması");
+                    .unwrap_or_else(|| {
+                        self.language
+                            .tr_en("Desktop Application", "Masaüstü Uygulaması")
+                    });
 
                 container(
                     iced::widget::column![
@@ -2818,7 +3130,7 @@ impl Application for CortenLauncherApp {
                                 .font(LUCIDE_FONT)
                                 .size(10.0)
                                 .color(palette.text_muted.to_iced()),
-                            text("Seç • Enter Aç")
+                            text(self.language.tr_en("Select • Enter Open", "Seç • Enter Aç"))
                                 .size(10.0)
                                 .color(palette.text_muted.to_iced()),
                         ]
@@ -2827,7 +3139,11 @@ impl Application for CortenLauncherApp {
                         button(
                             row![
                                 text(Icon::CHEVRON_RIGHT).font(LUCIDE_FONT).size(12.0),
-                                text("Uygulamayı Başlat").size(11.5),
+                                text(
+                                    self.language
+                                        .tr_en("Launch Application", "Uygulamayı Başlat")
+                                )
+                                .size(11.5),
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
@@ -2982,13 +3298,16 @@ impl Application for CortenLauncherApp {
             })
             .on_press(Message::SwitchMode(LauncherMode::Applications)),
             button(
-                text("Projeler (Geliştirme)")
-                    .size(Typography::CAPTION)
-                    .color(if self.mode == LauncherMode::Projects {
-                        palette.primary.to_iced()
-                    } else {
-                        palette.text_muted.to_iced()
-                    })
+                text(
+                    self.language
+                        .tr_en("Projects (Dev)", "Projeler (Geliştirme)")
+                )
+                .size(Typography::CAPTION)
+                .color(if self.mode == LauncherMode::Projects {
+                    palette.primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                })
             )
             .padding([4, 12])
             .style(move |_, _| button::Style {
@@ -3012,13 +3331,18 @@ impl Application for CortenLauncherApp {
                 shadow: iced::Shadow::default(),
             })
             .on_press(Message::SwitchMode(LauncherMode::Projects)),
-            button(text("Pano (cliphist)").size(Typography::CAPTION).color(
-                if self.mode == LauncherMode::Clipboard {
+            button(
+                text(
+                    self.language
+                        .tr_en("Clipboard (cliphist)", "Pano (cliphist)")
+                )
+                .size(Typography::CAPTION)
+                .color(if self.mode == LauncherMode::Clipboard {
                     palette.primary.to_iced()
                 } else {
                     palette.text_muted.to_iced()
-                }
-            ))
+                }),
+            )
             .padding([4, 12])
             .style(move |_, _| button::Style {
                 background: Some(iced::Background::Color(
@@ -3079,7 +3403,7 @@ impl Application for CortenLauncherApp {
                             palette.text_muted.to_iced()
                         }
                     ),
-                    text("Notlar").size(Typography::BODY_SM)
+                    text(self.language.tr_en("Notes", "Notlar")).size(Typography::BODY_SM)
                 ]
                 .spacing(Spacing::XXS)
                 .align_y(Alignment::Center),
@@ -3108,7 +3432,7 @@ impl Application for CortenLauncherApp {
             .on_press(Message::SwitchMode(LauncherMode::Notes)),
             Space::new(Length::Fill, Length::Shrink),
             button(
-                text("☰ Başlat")
+                text(self.language.tr_en("☰ Start", "☰ Başlat"))
                     .size(Typography::CAPTION)
                     .color(palette.text_primary.to_iced()),
             )
@@ -3132,9 +3456,11 @@ impl Application for CortenLauncherApp {
             .on_press(Message::SwitchLauncherStyle(LauncherStyle::StartMenu)),
             button(
                 text(match self.config.style {
-                    LauncherStyle::Spotlight => "Izgara Görünümü",
-                    LauncherStyle::Dashboard => "Spotlight Görünümü",
-                    LauncherStyle::StartMenu => "Izgara Görünümü",
+                    LauncherStyle::Spotlight => self.language.tr_en("Grid View", "Izgara Görünümü"),
+                    LauncherStyle::Dashboard => {
+                        self.language.tr_en("Spotlight View", "Spotlight Görünümü")
+                    }
+                    LauncherStyle::StartMenu => self.language.tr_en("Grid View", "Izgara Görünümü"),
                 })
                 .size(Typography::CAPTION)
                 .color(palette.primary.to_iced())
@@ -3161,13 +3487,38 @@ impl Application for CortenLauncherApp {
         // Search bar with Lucide icon
         let t = self.language.t();
         let placeholder = match self.mode {
-            LauncherMode::Applications => &self.config.placeholder,
-            LauncherMode::Projects => "Search git repositories & dev projects (:p)...",
-            LauncherMode::Clipboard => "Pano geçmişinde ara (:clip)...",
-            LauncherMode::Emoji => "Emoji veya özel simge ara (:e)...",
-            LauncherMode::Notes => "Not yaz ve Enter'a bas, veya notlarda ara (:n)...",
+            LauncherMode::Applications => {
+                if self.config.placeholder == "Uygulama, komut veya panoda ara..."
+                    || self.config.placeholder == "Search apps, commands, or clipboard..."
+                {
+                    self.language.tr_en(
+                        "Search apps, commands, or clipboard...",
+                        "Uygulama, komut veya panoda ara...",
+                    )
+                } else {
+                    &self.config.placeholder
+                }
+            }
+            LauncherMode::Projects => self.language.tr_en(
+                "Search git repositories & dev projects (:p)...",
+                "Git depoları ve geliştirici projelerinde ara (:p)...",
+            ),
+            LauncherMode::Clipboard => self.language.tr_en(
+                "Search clipboard history (:clip)...",
+                "Pano geçmişinde ara (:clip)...",
+            ),
+            LauncherMode::Emoji => self.language.tr_en(
+                "Search emoji or Unicode symbols (:e)...",
+                "Emoji veya özel simge ara (:e)...",
+            ),
+            LauncherMode::Notes => self.language.tr_en(
+                "Type a note and press Enter, or search notes (:n)...",
+                "Not yaz ve Enter'a bas, veya notlarda ara (:n)...",
+            ),
             LauncherMode::CheatSheet => t.cheat_sheet_subtitle,
-            LauncherMode::DesktopMenu => "Masaüstü eylemleri...",
+            LauncherMode::DesktopMenu => self
+                .language
+                .tr_en("Desktop actions...", "Masaüstü eylemleri..."),
         };
 
         let search_icon = match self.mode {
@@ -3270,22 +3621,22 @@ impl Application for CortenLauncherApp {
             let quick_chips_row = row![
                 quick_chip(
                     Icon::ZAP,
-                    "AI Sor (?)",
+                    self.language.tr_en("Ask AI (?)", "AI Sor (?)"),
                     Message::SearchInputChanged("?".into())
                 ),
                 quick_chip(
                     Icon::CLIPBOARD,
-                    "Pano",
+                    self.language.tr_en("Clipboard", "Pano"),
                     Message::SwitchMode(LauncherMode::Clipboard)
                 ),
                 quick_chip(
                     Icon::CODE,
-                    "Projeler",
+                    self.language.tr_en("Projects", "Projeler"),
                     Message::SwitchMode(LauncherMode::Projects)
                 ),
                 quick_chip(
                     Icon::SMILE,
-                    "Emojiler",
+                    self.language.tr_en("Emojis", "Emojiler"),
                     Message::SwitchMode(LauncherMode::Emoji)
                 ),
             ]
@@ -3293,12 +3644,18 @@ impl Application for CortenLauncherApp {
             .align_y(Alignment::Center);
 
             row![
-                cat_pill(AppCategory::All, "Tümü"),
-                cat_pill(AppCategory::Internet, "İnternet"),
-                cat_pill(AppCategory::Office, "Ofis"),
-                cat_pill(AppCategory::Media, "Medya"),
-                cat_pill(AppCategory::Development, "Geliştirme"),
-                cat_pill(AppCategory::System, "Sistem"),
+                cat_pill(AppCategory::All, self.language.tr_en("All", "Tümü")),
+                cat_pill(
+                    AppCategory::Internet,
+                    self.language.tr_en("Internet", "İnternet")
+                ),
+                cat_pill(AppCategory::Office, self.language.tr_en("Office", "Ofis")),
+                cat_pill(AppCategory::Media, self.language.tr_en("Media", "Medya")),
+                cat_pill(
+                    AppCategory::Development,
+                    self.language.tr_en("Dev", "Geliştirme")
+                ),
+                cat_pill(AppCategory::System, self.language.tr_en("System", "Sistem")),
                 Space::new(Length::Fill, Length::Shrink),
                 quick_chips_row,
             ]
@@ -3336,19 +3693,23 @@ impl Application for CortenLauncherApp {
                                 text(format!("= {}", calc_res))
                                     .size(Typography::TITLE_SM)
                                     .color(palette.primary.to_iced()),
-                                text(format!("Hesaplama: {}", expr))
-                                    .size(Typography::CAPTION)
-                                    .color(palette.text_muted.to_iced()),
+                                text(if self.language == Language::Tr {
+                                    format!("Hesaplama: {}", expr)
+                                } else {
+                                    format!("Result: {}", expr)
+                                })
+                                .size(Typography::CAPTION)
+                                .color(palette.text_muted.to_iced()),
                             ]
                             .spacing(2.0)
                             .width(Length::Fill),
-                            text("Panoya Kopyala ↵").size(Typography::CAPTION).color(
-                                if is_selected {
+                            text(self.language.tr_en("Copy ↵", "Panoya Kopyala ↵"))
+                                .size(Typography::CAPTION)
+                                .color(if is_selected {
                                     palette.primary.to_iced()
                                 } else {
                                     palette.text_muted.to_iced()
-                                }
-                            ),
+                                }),
                         ]
                         .spacing(Spacing::SM)
                         .align_y(Alignment::Center)
@@ -3378,7 +3739,7 @@ impl Application for CortenLauncherApp {
                             .font(LUCIDE_FONT)
                             .size(11.0)
                             .color(palette.primary.to_iced()),
-                        text("Sık Kullanılanlar")
+                        text(self.language.tr_en("Favorites", "Sık Kullanılanlar"))
                             .size(11.0)
                             .color(palette.primary.to_iced())
                     ]
@@ -3435,13 +3796,17 @@ impl Application for CortenLauncherApp {
                         &self.filtered_commands,
                         self.selected_index,
                         palette,
+                        self.language,
                     ));
                 } else if self.filtered_entries.is_empty()
                     && self.calc_result.is_none()
                     && self.filtered_files.is_empty()
                 {
-                    results_column =
-                        results_column.push(render_smart_empty_state(&self.search_query, palette));
+                    results_column = results_column.push(render_smart_empty_state(
+                        &self.search_query,
+                        palette,
+                        self.language,
+                    ));
                 } else {
                     for (idx, entry) in self.filtered_entries.iter().enumerate() {
                         let is_selected = (idx + app_offset) == self.selected_index;
@@ -3515,9 +3880,12 @@ impl Application for CortenLauncherApp {
                                         .font(LUCIDE_FONT)
                                         .size(12.0)
                                         .color(palette.primary.to_iced()),
-                                    text("Dosyalar ve Klasörler")
-                                        .size(Typography::CAPTION)
-                                        .color(palette.primary.to_iced()),
+                                    text(
+                                        self.language
+                                            .tr_en("Files & Folders", "Dosyalar ve Klasörler")
+                                    )
+                                    .size(Typography::CAPTION)
+                                    .color(palette.primary.to_iced()),
                                 ]
                                 .spacing(6)
                                 .align_y(Alignment::Center),
@@ -3562,7 +3930,7 @@ impl Application for CortenLauncherApp {
                                     ]
                                     .spacing(2.0)
                                     .width(Length::Fill),
-                                    text("Aç ↵")
+                                    text(self.language.tr_en("Open ↵", "Aç ↵"))
                                         .size(Typography::CAPTION)
                                         .color(if is_selected {
                                             palette.primary.to_iced()
@@ -3598,12 +3966,18 @@ impl Application for CortenLauncherApp {
                     results_column = results_column.push(
                         container(
                             column![
-                                text("Geliştirici projesi bulunamadı")
-                                    .size(Typography::BODY)
-                                    .color(palette.text_muted.to_iced()),
-                                text("~/Projects, ~/code veya ~/src içinde klasör oluşturun")
-                                    .size(Typography::CAPTION)
-                                    .color(palette.border.to_iced()),
+                                text(self.language.tr_en(
+                                    "No developer projects found",
+                                    "Geliştirici projesi bulunamadı",
+                                ))
+                                .size(Typography::BODY)
+                                .color(palette.text_muted.to_iced()),
+                                text(self.language.tr_en(
+                                    "Create a project folder in ~/Projects, ~/code, or ~/src",
+                                    "~/Projects, ~/code veya ~/src içinde klasör oluşturun",
+                                ))
+                                .size(Typography::CAPTION)
+                                .color(palette.border.to_iced()),
                             ]
                             .spacing(Spacing::XXS)
                             .align_x(Alignment::Center),
@@ -3691,18 +4065,24 @@ impl Application for CortenLauncherApp {
                 if !ClipboardManager::is_available() {
                     results_column = results_column.push(
                         container(
-                            text("cliphist veya wl-clipboard PATH içinde bulunamadı.\nPano geçmişi için bu paketleri kurun.")
-                                .size(Typography::BODY)
-                                .color(palette.warning.to_iced())
+                            text(self.language.tr_en(
+                                "cliphist or wl-clipboard not found in PATH.\nInstall these packages for clipboard history.",
+                                "cliphist veya wl-clipboard PATH içinde bulunamadı.\nPano geçmişi için bu paketleri kurun.",
+                            ))
+                            .size(Typography::BODY)
+                            .color(palette.warning.to_iced()),
                         )
-                        .padding(Spacing::MD)
+                        .padding(Spacing::MD),
                     );
                 } else if self.filtered_clipboard.is_empty() {
                     results_column = results_column.push(
                         container(
-                            text("Pano geçmişi boş")
-                                .size(Typography::BODY)
-                                .color(palette.text_muted.to_iced()),
+                            text(
+                                self.language
+                                    .tr_en("Clipboard history is empty", "Pano geçmişi boş"),
+                            )
+                            .size(Typography::BODY)
+                            .color(palette.text_muted.to_iced()),
                         )
                         .padding(Spacing::MD),
                     );
@@ -3824,9 +4204,12 @@ impl Application for CortenLauncherApp {
                 if self.filtered_emojis.is_empty() {
                     results_column = results_column.push(
                         container(
-                            text("Eşleşen emoji bulunamadı")
-                                .size(Typography::BODY)
-                                .color(palette.text_muted.to_iced()),
+                            text(
+                                self.language
+                                    .tr_en("No matching emojis found", "Eşleşen emoji bulunamadı"),
+                            )
+                            .size(Typography::BODY)
+                            .color(palette.text_muted.to_iced()),
                         )
                         .padding(Spacing::MD),
                     );
@@ -3845,16 +4228,20 @@ impl Application for CortenLauncherApp {
                             row![
                                 text(item.emoji).size(26.0),
                                 column![
-                                    text(item.name)
+                                    text(item.name_for(self.language))
                                         .size(Typography::BODY)
                                         .color(palette.text_primary.to_iced()),
-                                    text(format!("{} • {}", item.category, item.keywords))
-                                        .size(Typography::CAPTION)
-                                        .color(palette.text_muted.to_iced()),
+                                    text(format!(
+                                        "{} • {}",
+                                        item.category_for(self.language),
+                                        item.keywords
+                                    ))
+                                    .size(Typography::CAPTION)
+                                    .color(palette.text_muted.to_iced()),
                                 ]
                                 .spacing(2)
                                 .width(Length::Fill),
-                                text("Kopyala ↵")
+                                text(self.language.tr_en("Copy ↵", "Kopyala ↵"))
                                     .size(Typography::CAPTION)
                                     .color(if is_selected {
                                         palette.primary.to_iced()
@@ -3901,16 +4288,23 @@ impl Application for CortenLauncherApp {
                                 .size(18.0)
                                 .color(palette.primary.to_iced()),
                             column![
-                                text(format!("Yeni Not Kaydet: \"{}\"", trimmed))
-                                    .size(Typography::BODY)
-                                    .color(palette.primary.to_iced()),
-                                text("Enter'a basarak notu listeye ekleyin")
-                                    .size(Typography::CAPTION)
-                                    .color(palette.text_muted.to_iced()),
+                                text(if self.language == Language::Tr {
+                                    format!("Yeni Not Kaydet: \"{}\"", trimmed)
+                                } else {
+                                    format!("Save New Note: \"{}\"", trimmed)
+                                })
+                                .size(Typography::BODY)
+                                .color(palette.primary.to_iced()),
+                                text(self.language.tr_en(
+                                    "Press Enter to add this note to your list",
+                                    "Enter'a basarak notu listeye ekleyin",
+                                ))
+                                .size(Typography::CAPTION)
+                                .color(palette.text_muted.to_iced()),
                             ]
                             .spacing(2)
                             .width(Length::Fill),
-                            text("Kaydet ↵")
+                            text(self.language.tr_en("Save ↵", "Kaydet ↵"))
                                 .size(Typography::CAPTION)
                                 .color(palette.primary.to_iced()),
                         ]
@@ -3936,9 +4330,12 @@ impl Application for CortenLauncherApp {
                 if self.filtered_notes.is_empty() && !has_new_item {
                     results_column = results_column.push(
                         container(
-                            text("Henüz kayıtlı notunuz yok. Bir şeyler yazıp Enter'a basın!")
-                                .size(Typography::BODY)
-                                .color(palette.text_muted.to_iced()),
+                            text(self.language.tr_en(
+                                "No saved notes yet. Type something and press Enter!",
+                                "Henüz kayıtlı notunuz yok. Bir şeyler yazıp Enter'a basın!",
+                            ))
+                            .size(Typography::BODY)
+                            .color(palette.text_muted.to_iced()),
                         )
                         .padding(Spacing::MD),
                     );
@@ -3970,7 +4367,7 @@ impl Application for CortenLauncherApp {
                                 ]
                                 .spacing(2)
                                 .width(Length::Fill),
-                                text("Kopyala ↵")
+                                text(self.language.tr_en("Copy ↵", "Kopyala ↵"))
                                     .size(Typography::CAPTION)
                                     .color(if is_selected {
                                         palette.primary.to_iced()
@@ -4004,9 +4401,12 @@ impl Application for CortenLauncherApp {
                 if shortcuts.is_empty() {
                     results_column = results_column.push(
                         container(
-                            text("Eşleşen klavye kısayolu bulunamadı")
-                                .size(Typography::BODY)
-                                .color(palette.text_muted.to_iced()),
+                            text(self.language.tr_en(
+                                "No matching keyboard shortcuts found",
+                                "Eşleşen klavye kısayolu bulunamadı",
+                            ))
+                            .size(Typography::BODY)
+                            .color(palette.text_muted.to_iced()),
                         )
                         .padding(Spacing::LG)
                         .center_x(Length::Fill),
@@ -4216,9 +4616,21 @@ impl Application for CortenLauncherApp {
         };
 
         let quick_actions = row![
-            quick_btn(Icon::SETTINGS, "Ayarlar", Message::OpenSettings),
-            quick_btn(Icon::LOCK, "Kilitle", Message::LockScreen),
-            quick_btn(Icon::POWER, "Güç", Message::PowerOff),
+            quick_btn(
+                Icon::SETTINGS,
+                self.language.tr_en("Settings", "Ayarlar"),
+                Message::OpenSettings
+            ),
+            quick_btn(
+                Icon::LOCK,
+                self.language.tr_en("Lock", "Kilitle"),
+                Message::LockScreen
+            ),
+            quick_btn(
+                Icon::POWER,
+                self.language.tr_en("Power", "Güç"),
+                Message::PowerOff
+            ),
         ]
         .spacing(Spacing::XS)
         .align_y(Alignment::Center);
@@ -4258,11 +4670,11 @@ impl Application for CortenLauncherApp {
             .align_y(Alignment::Center)
         } else {
             row![
-                key_badge("Tab", "Mod"),
+                key_badge("Tab", self.language.tr_en("Mode", "Mod")),
                 key_badge("?", "AI"),
-                key_badge(":clip", "Pano"),
+                key_badge(":clip", self.language.tr_en("Clip", "Pano")),
                 key_badge(":e", "Emoji"),
-                key_badge("Esc", "Kapat"),
+                key_badge("Esc", self.language.tr_en("Close", "Kapat")),
             ]
             .spacing(Spacing::XS)
             .align_y(Alignment::Center)
@@ -4383,7 +4795,8 @@ impl Application for CortenLauncherApp {
                             button(
                                 row![
                                     text(Icon::TERMINAL).font(LUCIDE_FONT).size(12.0),
-                                    text("Komutu Çalıştır ↵").size(12.0),
+                                    text(self.language.tr_en("Run Command ↵", "Komutu Çalıştır ↵"))
+                                        .size(12.0),
                                 ]
                                 .spacing(6)
                                 .align_y(Alignment::Center),
@@ -4428,13 +4841,20 @@ impl Application for CortenLauncherApp {
                             text(format!("= {}", res))
                                 .size(Typography::TITLE)
                                 .color(palette.primary.to_iced()),
-                            text(format!("İfade: {}", expr))
-                                .size(Typography::BODY)
-                                .color(palette.text_muted.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("İfade: {}", expr)
+                            } else {
+                                format!("Expression: {}", expr)
+                            })
+                            .size(Typography::BODY)
+                            .color(palette.text_muted.to_iced()),
                             Space::new(Length::Fill, Length::Fixed(16.0)),
-                            text("↵ Enter: Sonucu panoya kopyala")
-                                .size(Typography::CAPTION)
-                                .color(palette.primary.to_iced()),
+                            text(self.language.tr_en(
+                                "↵ Enter: Copy result to clipboard",
+                                "↵ Enter: Sonucu panoya kopyala",
+                            ))
+                            .size(Typography::CAPTION)
+                            .color(palette.primary.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_x(Alignment::Center)
@@ -4510,7 +4930,7 @@ impl Application for CortenLauncherApp {
                     // Metadata block
                     let metadata_col = column![
                         row![
-                            text("Çalıştır:")
+                            text(self.language.tr_en("Exec:", "Çalıştır:"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                             text(&entry.exec)
@@ -4519,7 +4939,7 @@ impl Application for CortenLauncherApp {
                         ]
                         .spacing(Spacing::XS),
                         row![
-                            text("Kimlik:")
+                            text(self.language.tr_en("ID:", "Kimlik:"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                             text(&entry.id)
@@ -4563,7 +4983,11 @@ impl Application for CortenLauncherApp {
                     let launch_btn = button(
                         row![
                             text(Icon::APP_WINDOW).font(LUCIDE_FONT).size(12.0),
-                            text("Uygulamayı Başlat").size(12.0),
+                            text(
+                                self.language
+                                    .tr_en("Launch Application", "Uygulamayı Başlat")
+                            )
+                            .size(12.0),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
@@ -4622,7 +5046,7 @@ impl Application for CortenLauncherApp {
                         let file_size_bytes =
                             std::fs::metadata(&file.path).map(|m| m.len()).unwrap_or(0);
                         let size_str = if file.is_dir {
-                            "Klasör".to_string()
+                            self.language.tr_en("Folder", "Klasör").to_string()
                         } else if file_size_bytes >= 1024 * 1024 {
                             format!("{:.1} MB", file_size_bytes as f64 / (1024.0 * 1024.0))
                         } else if file_size_bytes >= 1024 {
@@ -4723,7 +5147,11 @@ impl Application for CortenLauncherApp {
                                 .color(palette.text_primary.to_iced()),
                             text(format!(
                                 "{} • {}",
-                                if file.is_dir { "Klasör" } else { "Dosya" },
+                                if file.is_dir {
+                                    self.language.tr_en("Folder", "Klasör")
+                                } else {
+                                    self.language.tr_en("File", "Dosya")
+                                },
                                 size_str
                             ))
                             .size(Typography::CAPTION)
@@ -4734,7 +5162,7 @@ impl Application for CortenLauncherApp {
 
                         let metadata_col = column![
                             row![
-                                text("Yol:")
+                                text(self.language.tr_en("Path:", "Yol:"))
                                     .size(Typography::CAPTION)
                                     .color(palette.text_muted.to_iced()),
                                 text(file.path.to_string_lossy().to_string())
@@ -4763,7 +5191,7 @@ impl Application for CortenLauncherApp {
                         let open_file_btn = button(
                             row![
                                 text(Icon::FOLDER).font(LUCIDE_FONT).size(12.0),
-                                text("Hızlı Aç ↵").size(12.0),
+                                text(self.language.tr_en("Quick Open ↵", "Hızlı Aç ↵")).size(12.0),
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
@@ -4792,7 +5220,7 @@ impl Application for CortenLauncherApp {
                         .into()
                     } else {
                         container(
-                            text("Öğe seçilmedi")
+                            text(self.language.tr_en("No item selected", "Öğe seçilmedi"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                         )
@@ -4838,8 +5266,14 @@ impl Application for CortenLauncherApp {
 
                     let git_badge_row = if let Some(ref branch) = proj.git_branch {
                         let dirty_str = match proj.git_dirty_count {
-                            Some(0) | None => "✓ Temiz".to_string(),
-                            Some(count) => format!("• {} değişiklik", count),
+                            Some(0) | None => self.language.tr_en("Clean", "Temiz").to_string(),
+                            Some(count) => {
+                                if self.language == Language::Tr {
+                                    format!("• {} değişiklik", count)
+                                } else {
+                                    format!("• {} changes", count)
+                                }
+                            }
                         };
                         let dirty_color = match proj.git_dirty_count {
                             Some(0) | None => palette.success.to_iced(),
@@ -4980,7 +5414,8 @@ impl Application for CortenLauncherApp {
                         button(
                             row![
                                 text(Icon::FOLDER).font(LUCIDE_FONT).size(11.0),
-                                text("Dosyalar").size(Typography::CAPTION)
+                                text(self.language.tr_en("Files", "Dosyalar"))
+                                    .size(Typography::CAPTION)
                             ]
                             .spacing(4)
                             .align_y(Alignment::Center)
@@ -5012,9 +5447,12 @@ impl Application for CortenLauncherApp {
                     .into()
                 } else {
                     container(
-                        text("Geliştirici projesi seçilmedi")
-                            .size(Typography::CAPTION)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("No project selected", "Geliştirici projesi seçilmedi"),
+                        )
+                        .size(Typography::CAPTION)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
@@ -5037,9 +5475,12 @@ impl Application for CortenLauncherApp {
                         text(format!("{} chars", entry.preview.len()))
                             .size(Typography::CAPTION)
                             .color(palette.text_muted.to_iced()),
-                        text("↵ Kopyala ve yapıştır")
-                            .size(Typography::CAPTION)
-                            .color(palette.primary.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("↵ Copy & paste", "↵ Kopyala ve yapıştır")
+                        )
+                        .size(Typography::CAPTION)
+                        .color(palette.primary.to_iced()),
                     ]
                     .spacing(Spacing::MD);
 
@@ -5050,7 +5491,7 @@ impl Application for CortenLauncherApp {
                                     .font(LUCIDE_FONT)
                                     .size(Typography::BODY)
                                     .color(palette.primary.to_iced()),
-                                text("Pano İçeriği")
+                                text(self.language.tr_en("Clipboard Content", "Pano İçeriği"))
                                     .size(Typography::CAPTION)
                                     .color(palette.primary.to_iced()),
                             ]
@@ -5082,9 +5523,12 @@ impl Application for CortenLauncherApp {
                     .into()
                 } else {
                     container(
-                        text("Pano öğesi seçilmedi")
-                            .size(Typography::CAPTION)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("No clipboard item selected", "Pano öğesi seçilmedi"),
+                        )
+                        .size(Typography::CAPTION)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
@@ -5107,10 +5551,10 @@ impl Application for CortenLauncherApp {
                             Space::new(Length::Fill, Length::Fixed(16.0)),
                             text(emoji_item.emoji).size(64.0),
                             Space::new(Length::Fill, Length::Fixed(12.0)),
-                            text(emoji_item.name)
+                            text(emoji_item.name_for(self.language))
                                 .size(Typography::TITLE_SM)
                                 .color(palette.text_primary.to_iced()),
-                            text(emoji_item.category)
+                            text(emoji_item.category_for(self.language))
                                 .size(Typography::CAPTION)
                                 .color(palette.primary.to_iced()),
                             Space::new(Length::Fill, Length::Fixed(8.0)),
@@ -5119,9 +5563,13 @@ impl Application for CortenLauncherApp {
                                     text(format!("Unicode: {}", code_points))
                                         .size(Typography::CAPTION)
                                         .color(palette.text_muted.to_iced()),
-                                    text(format!("Etiketler: {}", emoji_item.keywords))
-                                        .size(Typography::CAPTION)
-                                        .color(palette.text_muted.to_iced()),
+                                    text(if self.language == Language::Tr {
+                                        format!("Etiketler: {}", emoji_item.keywords)
+                                    } else {
+                                        format!("Tags: {}", emoji_item.keywords)
+                                    })
+                                    .size(Typography::CAPTION)
+                                    .color(palette.text_muted.to_iced()),
                                 ]
                                 .spacing(4)
                             )
@@ -5138,9 +5586,12 @@ impl Application for CortenLauncherApp {
                                 ..Default::default()
                             }),
                             Space::new(Length::Fill, Length::Fill),
-                            text("Panoya Kopyalamak İçin ↵ Enter")
-                                .size(Typography::CAPTION)
-                                .color(palette.primary.to_iced()),
+                            text(self.language.tr_en(
+                                "Press ↵ Enter to copy to clipboard",
+                                "Panoya Kopyalamak İçin ↵ Enter",
+                            ))
+                            .size(Typography::CAPTION)
+                            .color(palette.primary.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_x(Alignment::Center)
@@ -5154,7 +5605,7 @@ impl Application for CortenLauncherApp {
                     .into()
                 } else {
                     container(
-                        text("Emoji seçilmedi")
+                        text(self.language.tr_en("No emoji selected", "Emoji seçilmedi"))
                             .size(Typography::CAPTION)
                             .color(palette.text_muted.to_iced()),
                     )
@@ -5178,12 +5629,17 @@ impl Application for CortenLauncherApp {
                                 .size(40.0)
                                 .color(palette.primary.to_iced()),
                             Space::new(Length::Fill, Length::Fixed(8.0)),
-                            text("Yeni Not Oluştur")
+                            text(self.language.tr_en("Create New Note", "Yeni Not Oluştur"))
                                 .size(Typography::TITLE_SM)
                                 .color(palette.primary.to_iced()),
-                            text("Corten Hızlı Karalama Defteri")
-                                .size(Typography::CAPTION)
-                                .color(palette.text_muted.to_iced()),
+                            text(
+                                self.language.tr_en(
+                                    "Corten Quick Scratchpad",
+                                    "Corten Hızlı Karalama Defteri"
+                                )
+                            )
+                            .size(Typography::CAPTION)
+                            .color(palette.text_muted.to_iced()),
                             Space::new(Length::Fill, Length::Fixed(12.0)),
                             container(
                                 text(trimmed)
@@ -5203,9 +5659,12 @@ impl Application for CortenLauncherApp {
                                 ..Default::default()
                             }),
                             Space::new(Length::Fill, Length::Fill),
-                            text("Enter: Notu Kaydet")
-                                .size(Typography::CAPTION)
-                                .color(palette.primary.to_iced()),
+                            text(
+                                self.language
+                                    .tr_en("Enter: Save Note", "Enter: Notu Kaydet")
+                            )
+                            .size(Typography::CAPTION)
+                            .color(palette.primary.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_x(Alignment::Center)
@@ -5232,7 +5691,7 @@ impl Application for CortenLauncherApp {
                                         .font(LUCIDE_FONT)
                                         .size(15.0)
                                         .color(palette.primary.to_iced()),
-                                    text("Not İçeriği")
+                                    text(self.language.tr_en("Note Content", "Not İçeriği"))
                                         .size(Typography::TITLE_SM)
                                         .color(palette.primary.to_iced()),
                                 ]
@@ -5258,13 +5717,20 @@ impl Application for CortenLauncherApp {
                                 }),
                                 Space::new(Length::Fill, Length::Fill),
                                 row![
-                                    text(format!("Uzunluk: {} karakter", clean.len()))
-                                        .size(Typography::CAPTION)
-                                        .color(palette.text_muted.to_iced()),
+                                    text(if self.language == Language::Tr {
+                                        format!("Uzunluk: {} karakter", clean.len())
+                                    } else {
+                                        format!("Length: {} chars", clean.len())
+                                    })
+                                    .size(Typography::CAPTION)
+                                    .color(palette.text_muted.to_iced()),
                                     Space::new(Length::Fill, Length::Shrink),
-                                    text("↵ Panoya Kopyala")
-                                        .size(Typography::CAPTION)
-                                        .color(palette.primary.to_iced()),
+                                    text(
+                                        self.language
+                                            .tr_en("↵ Copy to Clipboard", "↵ Panoya Kopyala")
+                                    )
+                                    .size(Typography::CAPTION)
+                                    .color(palette.primary.to_iced()),
                                 ]
                                 .width(Length::Fill)
                                 .align_y(Alignment::Center),
@@ -5279,9 +5745,12 @@ impl Application for CortenLauncherApp {
                         .into()
                     } else {
                         container(
-                            text("Bir not seçin veya yeni yazın")
-                                .size(Typography::CAPTION)
-                                .color(palette.text_muted.to_iced()),
+                            text(self.language.tr_en(
+                                "Select a note or type a new one",
+                                "Bir not seçin veya yeni yazın",
+                            ))
+                            .size(Typography::CAPTION)
+                            .color(palette.text_muted.to_iced()),
                         )
                         .center_x(Length::Fill)
                         .center_y(Length::Fill)
@@ -5360,9 +5829,13 @@ impl Application for CortenLauncherApp {
                                         .font(LUCIDE_FONT)
                                         .size(12.0)
                                         .color(palette.primary.to_iced()),
-                                    text(format!("İpucu: {}", sc.tip))
-                                        .size(Typography::CAPTION)
-                                        .color(palette.text_primary.to_iced()),
+                                    text(if self.language == Language::Tr {
+                                        format!("İpucu: {}", sc.tip)
+                                    } else {
+                                        format!("Tip: {}", sc.tip)
+                                    })
+                                    .size(Typography::CAPTION)
+                                    .color(palette.text_primary.to_iced()),
                                 ]
                                 .spacing(6)
                                 .align_y(Alignment::Center)
@@ -5380,9 +5853,12 @@ impl Application for CortenLauncherApp {
                                 ..Default::default()
                             }),
                             Space::new(Length::Fill, Length::Fill),
-                            text("↵ Kapatmak için Enter veya Esc'ye basın")
-                                .size(Typography::CAPTION)
-                                .color(palette.text_disabled.to_iced()),
+                            text(self.language.tr_en(
+                                "↵ Press Enter or Esc to close",
+                                "↵ Kapatmak için Enter veya Esc'ye basın",
+                            ))
+                            .size(Typography::CAPTION)
+                            .color(palette.text_disabled.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_x(Alignment::Center)
@@ -5394,9 +5870,12 @@ impl Application for CortenLauncherApp {
                     .into()
                 } else {
                     container(
-                        text("Bir kısayol seçin")
-                            .size(Typography::CAPTION)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("Select a shortcut", "Bir kısayol seçin"),
+                        )
+                        .size(Typography::CAPTION)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
@@ -5681,8 +6160,10 @@ impl CortenLauncherApp {
             .iter()
             .filter(|e| {
                 e.name.to_lowercase().contains(&query)
+                    || e.name_tr.to_lowercase().contains(&query)
                     || e.keywords.to_lowercase().contains(&query)
                     || e.category.to_lowercase().contains(&query)
+                    || e.category_tr.to_lowercase().contains(&query)
                     || e.emoji.contains(&query)
             })
             .cloned()
@@ -5731,7 +6212,7 @@ impl CortenLauncherApp {
     }
 
     fn load_clipboard(&mut self) {
-        if let Ok(entries) = ClipboardManager::list_entries() {
+        if let Ok(entries) = ClipboardManager::list_entries_localized(self.language) {
             self.clipboard_entries = entries;
         } else {
             self.clipboard_entries.clear();
@@ -5787,6 +6268,7 @@ impl CortenLauncherApp {
                     cmd_query.is_empty()
                         || c.name.to_lowercase().contains(&cmd_query)
                         || c.description.to_lowercase().contains(&cmd_query)
+                        || c.description_tr.to_lowercase().contains(&cmd_query)
                 })
                 .cloned()
                 .collect();
@@ -5798,10 +6280,15 @@ impl CortenLauncherApp {
             self.filtered_commands.clear();
         }
 
-        self.calc_result = parse_color_query(&self.search_query).or_else(|| {
-            eval_math_expression(&self.search_query)
-                .map(|val| (self.search_query.clone(), format_calc_result(val)))
-        });
+        self.calc_result =
+            parse_color_query_localized(&self.search_query, self.language).or_else(|| {
+                eval_math_expression(&self.search_query).map(|val| {
+                    (
+                        self.search_query.clone(),
+                        format_calc_result_localized(val, self.language),
+                    )
+                })
+            });
 
         if self.search_query.trim().len() >= 2 {
             self.filtered_files = find_matching_files(&self.search_query, 6);
@@ -5904,103 +6391,188 @@ impl CortenLauncherApp {
 
     pub fn build_shortcuts(&self) -> Vec<ShortcutEntry> {
         let t = self.language.t();
+        let l = self.language;
         vec![
             // Windows
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + Return",
                 title: t.shortcut_terminal,
-                desc: "Hızlı GPU-hızlandırmalı terminal penceresi açar",
-                tip: "Super+Shift+Return ile aktif pencereyi ana (master) pencere yapabilirsiniz.",
+                desc: l.tr_en(
+                    "Opens a fast GPU-accelerated terminal window",
+                    "Hızlı GPU-hızlandırmalı terminal penceresi açar",
+                ),
+                tip: l.tr_en(
+                    "Use Super+Shift+Return to make the active window the master.",
+                    "Super+Shift+Return ile aktif pencereyi ana (master) pencere yapabilirsiniz.",
+                ),
                 icon_char: Icon::TERMINAL,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + Q",
                 title: t.shortcut_close,
-                desc: "Odaklanmış aktif pencereyi kapatır",
-                tip: "Acil TTY çıkışı için Super+Shift+Escape kullanabilirsiniz.",
+                desc: l.tr_en(
+                    "Closes the focused window",
+                    "Odaklanmış aktif pencereyi kapatır",
+                ),
+                tip: l.tr_en(
+                    "Use Super+Shift+Escape for emergency session exit.",
+                    "Acil TTY çıkışı için Super+Shift+Escape kullanabilirsiniz.",
+                ),
                 icon_char: Icon::X,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + F",
                 title: t.shortcut_fullscreen,
-                desc: "Aktif pencereyi tam ekran yapar veya önceki boyutuna döner",
-                tip: "Diğer ekrana taşımak için Super+Shift+Right / Left kullanın.",
+                desc: l.tr_en(
+                    "Toggles fullscreen for the active window",
+                    "Aktif pencereyi tam ekran yapar veya önceki boyutuna döner",
+                ),
+                tip: l.tr_en(
+                    "Use Super+Shift+Right / Left to move to another monitor.",
+                    "Diğer ekrana taşımak için Super+Shift+Right / Left kullanın.",
+                ),
                 icon_char: Icon::MONITOR,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + W",
                 title: t.shortcut_overview,
-                desc: "Tüm pencereleri Exposé genel bakış grid ızgarasında gösterir",
-                tip: "Touchpad üzerinde 3 parmağınızı yukarı kaydırarak da açabilirsiniz.",
+                desc: l.tr_en(
+                    "Shows all windows in an Expose overview grid",
+                    "Tüm pencereleri Exposé genel bakış grid ızgarasında gösterir",
+                ),
+                tip: l.tr_en(
+                    "You can also swipe up with 3 fingers on a touchpad.",
+                    "Touchpad üzerinde 3 parmağınızı yukarı kaydırarak da açabilirsiniz.",
+                ),
                 icon_char: Icon::APP_WINDOW,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + Shift + Space",
-                title: "Yüzen (Floating) Mod",
-                desc: "Pencereyi serbest kayan / yüzen konuma geçirir",
-                tip: "Pencereyi taşımak için Super tuşuna basılı tutup sol fareyle sürükleyin.",
+                title: l.tr_en("Floating Mode", "Yüzen (Floating) Mod"),
+                desc: l.tr_en(
+                    "Switches the window to free floating placement",
+                    "Pencereyi serbest kayan / yüzen konuma geçirir",
+                ),
+                tip: l.tr_en(
+                    "Hold Super and drag with the left mouse button to move.",
+                    "Pencereyi taşımak için Super tuşuna basılı tutup sol fareyle sürükleyin.",
+                ),
                 icon_char: Icon::APP_WINDOW,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + Tab",
-                title: "Pencere Yerleşim Algoritması Döngüsü",
-                desc: "Master-Stack, Spiral ve Grid algoritmaları arasında geçiş yapar",
-                tip: "Alt+Tab pencereler arası odak değiştirir.",
+                title: l.tr_en(
+                    "Cycle Window Layout Mode",
+                    "Pencere Yerleşim Algoritması Döngüsü",
+                ),
+                desc: l.tr_en(
+                    "Cycles between Master-Stack, Spiral, and Grid layouts",
+                    "Master-Stack, Spiral ve Grid algoritmaları arasında geçiş yapar",
+                ),
+                tip: l.tr_en(
+                    "Alt+Tab switches focus between open windows.",
+                    "Alt+Tab pencereler arası odak değiştirir.",
+                ),
                 icon_char: Icon::APP_WINDOW,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + J / K",
-                title: "Sonraki / Önceki Pencereye Odaklan",
-                desc: "Fareye dokunmadan pencereler arasında geçiş yapar",
-                tip: "Super+Shift+J/K pencerelerin yerini fiziksel olarak değiştirir (swap).",
+                title: l.tr_en(
+                    "Focus Next / Previous Window",
+                    "Sonraki / Önceki Pencereye Odaklan",
+                ),
+                desc: l.tr_en(
+                    "Moves focus across windows without using the mouse",
+                    "Fareye dokunmadan pencereler arasında geçiş yapar",
+                ),
+                tip: l.tr_en(
+                    "Super+Shift+J/K swaps window positions in the layout.",
+                    "Super+Shift+J/K pencerelerin yerini fiziksel olarak değiştirir (swap).",
+                ),
                 icon_char: Icon::CHEVRON_RIGHT,
             },
             ShortcutEntry {
                 category: t.cat_windows,
                 chords: "Super + H / L",
-                title: "Master Pencere Oranını Ayarla",
-                desc: "Ana pencere genişliğini %5 oranında artırır veya azaltır",
-                tip: "İki pencere yan yanayken kod editörüne daha çok alan kazandırır.",
+                title: l.tr_en("Adjust Master Ratio", "Master Pencere Oranını Ayarla"),
+                desc: l.tr_en(
+                    "Increases or decreases the master pane width by 5%",
+                    "Ana pencere genişliğini %5 oranında artırır veya azaltır",
+                ),
+                tip: l.tr_en(
+                    "Gives extra space to your code editor in side-by-side splits.",
+                    "İki pencere yan yanayken kod editörüne daha çok alan kazandırır.",
+                ),
                 icon_char: Icon::CODE,
             },
             // Workspaces
             ShortcutEntry {
-                category: "Çalışma Alanları",
+                category: l.tr_en("Workspaces", "Çalışma Alanları"),
                 chords: "Super + 1..9",
-                title: "Çalışma Alanına Geç",
-                desc: "1: Kod, 2: Web, 3: Sohbet, 4: Medya sanal alanlarına atlar",
-                tip: "Aktif pencereyi çalışma alanına taşımak için Super+Shift+1..9 kullanın.",
+                title: l.tr_en("Switch Workspace", "Çalışma Alanına Geç"),
+                desc: l.tr_en(
+                    "Jumps to virtual workspaces (1: Code, 2: Web, 3: Chat, 4: Media)",
+                    "1: Kod, 2: Web, 3: Sohbet, 4: Medya sanal alanlarına atlar",
+                ),
+                tip: l.tr_en(
+                    "Use Super+Shift+1..9 to move the active window to a workspace.",
+                    "Aktif pencereyi çalışma alanına taşımak için Super+Shift+1..9 kullanın.",
+                ),
                 icon_char: Icon::FOLDER,
             },
             ShortcutEntry {
-                category: "Çalışma Alanları",
-                chords: "3 Parmak Yatay Kaydırma",
-                title: "Touchpad: Çalışma Alanı Değiştir",
-                desc: "Dokunmatik yüzeyde 3 parmakla sola/sağa kaydırarak geçiş yapın",
-                tip: "Doğal kaydırma fiziksel olarak Smithay Wayland motorundan okunur.",
+                category: l.tr_en("Workspaces", "Çalışma Alanları"),
+                chords: l.tr_en("3-Finger Horizontal Swipe", "3 Parmak Yatay Kaydırma"),
+                title: l.tr_en(
+                    "Touchpad: Switch Workspace",
+                    "Touchpad: Çalışma Alanı Değiştir",
+                ),
+                desc: l.tr_en(
+                    "Swipe left/right with 3 fingers on the touchpad to switch workspaces",
+                    "Dokunmatik yüzeyde 3 parmakla sola/sağa kaydırarak geçiş yapın",
+                ),
+                tip: l.tr_en(
+                    "Natural scrolling direction is read directly from Smithay libinput.",
+                    "Doğal kaydırma fiziksel olarak Smithay Wayland motorundan okunur.",
+                ),
                 icon_char: Icon::MONITOR,
             },
             ShortcutEntry {
-                category: "Çalışma Alanları",
-                chords: "3 Parmak Yukarı Kaydırma",
-                title: "Touchpad: Pencere Genel Bakışı (Exposé)",
-                desc: "Dokunmatik yüzeyde 3 parmakla yukarı kaydırarak tüm pencereleri görün",
-                tip: "Pencereye tıklayarak doğrudan o pencereye odaklanabilirsiniz.",
+                category: l.tr_en("Workspaces", "Çalışma Alanları"),
+                chords: l.tr_en("3-Finger Swipe Up", "3 Parmak Yukarı Kaydırma"),
+                title: l.tr_en(
+                    "Touchpad: Window Overview (Expose)",
+                    "Touchpad: Pencere Genel Bakışı (Exposé)",
+                ),
+                desc: l.tr_en(
+                    "Swipe up with 3 fingers on the touchpad to view all windows",
+                    "Dokunmatik yüzeyde 3 parmakla yukarı kaydırarak tüm pencereleri görün",
+                ),
+                tip: l.tr_en(
+                    "Click any window thumbnail to focus it directly.",
+                    "Pencereye tıklayarak doğrudan o pencereye odaklanabilirsiniz.",
+                ),
                 icon_char: Icon::APP_WINDOW,
             },
             ShortcutEntry {
-                category: "Çalışma Alanları",
-                chords: "4 Parmak Aşağı Kaydırma",
-                title: "Touchpad: Masaüstünü Göster",
-                desc: "Pencereleri gizleyip masaüstü duvar kâğıdını gösterir",
-                tip: "Tekrar kaydırarak pencerelerinizi geri getirebilirsiniz.",
+                category: l.tr_en("Workspaces", "Çalışma Alanları"),
+                chords: l.tr_en("4-Finger Swipe Down", "4 Parmak Aşağı Kaydırma"),
+                title: l.tr_en("Touchpad: Show Desktop", "Touchpad: Masaüstünü Göster"),
+                desc: l.tr_en(
+                    "Hides windows temporarily to reveal the desktop wallpaper",
+                    "Pencereleri gizleyip masaüstü duvar kâğıdını gösterir",
+                ),
+                tip: l.tr_en(
+                    "Swipe again to restore your windows.",
+                    "Tekrar kaydırarak pencerelerinizi geri getirebilirsiniz.",
+                ),
                 icon_char: Icon::MONITOR,
             },
             // System
@@ -6008,73 +6580,130 @@ impl CortenLauncherApp {
                 category: t.cat_system,
                 chords: "Super + Space",
                 title: t.shortcut_launcher,
-                desc: "Spotlight başlatıcı, hesap makinesi, dosya arama ve AI sorguları",
-                tip: "? yazarak doğrudan Corten AI'a doğal dille komut verebilirsiniz.",
+                desc: l.tr_en(
+                    "Spotlight launcher, calculator, file search, and AI queries",
+                    "Spotlight başlatıcı, hesap makinesi, dosya arama ve AI sorguları",
+                ),
+                tip: l.tr_en(
+                    "Prefix with ? to issue natural-language commands to Corten AI.",
+                    "? yazarak doğrudan Corten AI'a doğal dille komut verebilirsiniz.",
+                ),
                 icon_char: Icon::SEARCH,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + X",
                 title: t.shortcut_power,
-                desc: "Güç & Oturum Merkezi (Kapat, Yeniden Başlat, Askıya Al, Kilitle)",
-                tip: "Onay koruması sayesinde kazara kapanmaları önler.",
+                desc: l.tr_en(
+                    "Power & Session Hub (Shut Down, Restart, Suspend, Lock)",
+                    "Güç & Oturum Merkezi (Kapat, Yeniden Başlat, Askıya Al, Kilitle)",
+                ),
+                tip: l.tr_en(
+                    "Includes confirmation guard to prevent accidental shutdowns.",
+                    "Onay koruması sayesinde kazara kapanmaları önler.",
+                ),
                 icon_char: Icon::POWER,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + ?",
                 title: t.cheat_sheet_title,
-                desc: "Bu akrilik klavye kısayolları ve jestler rehberini açar",
-                tip: "Super+F1 veya 'corten-launcher --cheat-sheet' ile de açılabilir.",
+                desc: l.tr_en(
+                    "Opens this acrylic keyboard shortcuts and gestures guide",
+                    "Bu akrilik klavye kısayolları ve jestler rehberini açar",
+                ),
+                tip: l.tr_en(
+                    "Also opens with Super+F1 or 'corten-launcher --cheat-sheet'.",
+                    "Super+F1 veya 'corten-launcher --cheat-sheet' ile de açılabilir.",
+                ),
                 icon_char: Icon::KEYBOARD,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + E",
                 title: t.shortcut_files,
-                desc: "Corten Dosya Yöneticisi'ni açar",
-                tip: "Geliştirici projelerine hızlı atlamak için Spotlight'ta :p yazın.",
+                desc: l.tr_en(
+                    "Opens Corten File Manager",
+                    "Corten Dosya Yöneticisi'ni açar",
+                ),
+                tip: l.tr_en(
+                    "Type :p in Spotlight to jump straight to developer projects.",
+                    "Geliştirici projelerine hızlı atlamak için Spotlight'ta :p yazın.",
+                ),
                 icon_char: Icon::FOLDER,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + I",
                 title: t.shortcut_settings,
-                desc: "Corten Sistem & Donanım Ayarları merkezini açar",
-                tip: "Ekran çözünürlüğü, gece ışığı ve dil tercihleri buradan yönetilir.",
+                desc: l.tr_en(
+                    "Opens Corten System & Hardware Settings",
+                    "Corten Sistem & Donanım Ayarları merkezini açar",
+                ),
+                tip: l.tr_en(
+                    "Manage display resolution, Night Light, and language preferences here.",
+                    "Ekran çözünürlüğü, gece ışığı ve dil tercihleri buradan yönetilir.",
+                ),
                 icon_char: Icon::CODE,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + Escape",
-                title: "Görev & Donanım Yöneticisi",
-                desc: "Corten Monitor CPU, RAM, GPU ve süreç kullanımını gösterir",
-                tip: "Arka plan süreçlerini tek tıkla sonlandırabilirsiniz.",
+                title: l.tr_en("Task & Hardware Monitor", "Görev & Donanım Yöneticisi"),
+                desc: l.tr_en(
+                    "Corten Monitor displays CPU, RAM, GPU, and process usage",
+                    "Corten Monitor CPU, RAM, GPU ve süreç kullanımını gösterir",
+                ),
+                tip: l.tr_en(
+                    "Terminate background processes with a single click.",
+                    "Arka plan süreçlerini tek tıkla sonlandırabilirsiniz.",
+                ),
                 icon_char: Icon::CPU,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "PrintScreen / Super+Shift+S",
-                title: "Ekran Görüntüsü Al",
-                desc: "PrintScreen tüm ekranı, Super+Shift+S seçili bölgeyi yakalar",
-                tip: "Görüntü doğrudan ~/Pictures klasörüne kaydedilir ve panoya kopyalanır.",
+                title: l.tr_en("Take Screenshot", "Ekran Görüntüsü Al"),
+                desc: l.tr_en(
+                    "PrintScreen captures full screen; Super+Shift+S captures a selection",
+                    "PrintScreen tüm ekranı, Super+Shift+S seçili bölgeyi yakalar",
+                ),
+                tip: l.tr_en(
+                    "Screenshots are saved to ~/Pictures and copied to clipboard.",
+                    "Görüntü doğrudan ~/Pictures klasörüne kaydedilir ve panoya kopyalanır.",
+                ),
                 icon_char: Icon::CLIPBOARD,
             },
             ShortcutEntry {
                 category: t.cat_system,
                 chords: "Super + Ctrl + L",
-                title: "Ekranı Kilitle",
-                desc: "PAM ve fprintd parmak izi korumalı Corten Lock ekranını açar",
-                tip: "Güvenlik için bilgisayarın başından ayrılırken kilitlemeyi unutmayın.",
+                title: l.tr_en("Lock Screen", "Ekranı Kilitle"),
+                desc: l.tr_en(
+                    "Locks the session with PAM & fprintd-protected Corten Lock",
+                    "PAM ve fprintd parmak izi korumalı Corten Lock ekranını açar",
+                ),
+                tip: l.tr_en(
+                    "Always lock your screen when stepping away from your workstation.",
+                    "Güvenlik için bilgisayarın başından ayrılırken kilitlemeyi unutmayın.",
+                ),
                 icon_char: Icon::LOCK,
             },
             // AI
             ShortcutEntry {
-                category: "Yapay Zekâ & Sentinel",
+                category: l.tr_en("AI & Sentinel", "Yapay Zekâ & Sentinel"),
                 chords: "Super + Alt + Space",
-                title: "Corten AI Asistanı & Gözetim HUD",
-                desc: "Ekrandaki içeriği analiz eden yerel veya bulut yapay zekâ asistanı",
-                tip: "Sıfır veri sızıntısıyla Ollama üzerinde tamamen yerel çalışır.",
+                title: l.tr_en(
+                    "Corten AI Assistant & Watch HUD",
+                    "Corten AI Asistanı & Gözetim HUD",
+                ),
+                desc: l.tr_en(
+                    "Local or cloud AI assistant that analyzes on-screen content",
+                    "Ekrandaki içeriği analiz eden yerel veya bulut yapay zekâ asistanı",
+                ),
+                tip: l.tr_en(
+                    "Runs completely locally on Ollama or AURA-CORE with zero data leaks.",
+                    "Sıfır veri sızıntısıyla Ollama üzerinde tamamen yerel çalışır.",
+                ),
                 icon_char: Icon::SHIELD,
             },
         ]
@@ -6144,10 +6773,22 @@ impl CortenLauncherApp {
             };
 
         let quick_ribbon = row![
-            ribbon_pill(Icon::FOLDER, "+ Klasör", DesktopAction::NewFolder),
+            ribbon_pill(
+                Icon::FOLDER,
+                self.language.tr_en("+ Folder", "+ Klasör"),
+                DesktopAction::NewFolder
+            ),
             ribbon_pill(Icon::TERMINAL, "Terminal", DesktopAction::Terminal),
-            ribbon_pill(Icon::FOLDER, "Dosyalar", DesktopAction::FileManager),
-            ribbon_pill(Icon::MONITOR, "Duvar", DesktopAction::NextWallpaper),
+            ribbon_pill(
+                Icon::FOLDER,
+                self.language.tr_en("Files", "Dosyalar"),
+                DesktopAction::FileManager
+            ),
+            ribbon_pill(
+                Icon::MONITOR,
+                self.language.tr_en("Wallpaper", "Duvar"),
+                DesktopAction::NextWallpaper
+            ),
         ]
         .spacing(4)
         .width(Length::Fill);
@@ -6328,10 +6969,11 @@ impl CortenLauncherApp {
 
     pub fn desktop_menu_items(&self) -> Vec<DesktopMenuItem> {
         let t = self.language.t();
+        let l = self.language;
         vec![
             DesktopMenuItem {
                 icon_char: Icon::FOLDER,
-                title: "Yeni Klasör Oluştur",
+                title: l.tr_en("Create New Folder", "Yeni Klasör Oluştur"),
                 shortcut: "Ctrl+Shift+N",
                 action: DesktopAction::NewFolder,
             },
@@ -6343,25 +6985,25 @@ impl CortenLauncherApp {
             },
             DesktopMenuItem {
                 icon_char: Icon::FOLDER,
-                title: "Dosya Yöneticisi",
+                title: l.tr_en("File Manager", "Dosya Yöneticisi"),
                 shortcut: "Super+E",
                 action: DesktopAction::FileManager,
             },
             DesktopMenuItem {
                 icon_char: Icon::MONITOR,
-                title: "Sonraki Duvar Kâğıdı",
+                title: l.tr_en("Next Wallpaper", "Sonraki Duvar Kâğıdı"),
                 shortcut: "Super+Alt+W",
                 action: DesktopAction::NextWallpaper,
             },
             DesktopMenuItem {
                 icon_char: Icon::CPU,
-                title: "Masaüstü Araçları",
+                title: l.tr_en("Desktop Widgets", "Masaüstü Araçları"),
                 shortcut: "Super+D",
                 action: DesktopAction::ToggleWidgets,
             },
             DesktopMenuItem {
                 icon_char: Icon::MONITOR,
-                title: "Görünüm & Tema",
+                title: l.tr_en("Appearance & Theme", "Görünüm & Tema"),
                 shortcut: "Super+W",
                 action: DesktopAction::WallpaperAppearance,
             },
@@ -6396,14 +7038,19 @@ impl CortenLauncherApp {
                     } else {
                         std::path::PathBuf::from(&home)
                     };
+                    let base_name = self.language.tr_en("New Folder", "Yeni Klasör");
                     let mut i = 1;
-                    let mut p = dir.join("Yeni Klasör");
+                    let mut p = dir.join(base_name);
                     while p.exists() {
                         i += 1;
-                        p = dir.join(format!("Yeni Klasör {}", i));
+                        p = dir.join(format!("{} {}", base_name, i));
                     }
                     let _ = std::fs::create_dir_all(&p);
-                    self.status_message = Some("Yeni klasör oluşturuldu".into());
+                    self.status_message = Some(
+                        self.language
+                            .tr_en("New folder created", "Yeni klasör oluşturuldu")
+                            .into(),
+                    );
                 }
             }
             DesktopAction::Terminal => {

@@ -12,10 +12,10 @@ impl PomodoroMode {
         }
     }
 
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self, lang: corten_i18n::Language) -> &'static str {
         match self {
-            Self::Focus => "Odaklanma",
-            Self::ShortBreak => "Kısa Mola",
+            Self::Focus => lang.tr_en("Focus", "Odaklanma"),
+            Self::ShortBreak => lang.tr_en("Short Break", "Kısa Mola"),
         }
     }
 }

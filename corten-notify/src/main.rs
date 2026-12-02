@@ -7,6 +7,7 @@ use tracing::{info, warn};
 use zbus::connection::Builder;
 
 use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::iced_styles::{acrylic_glass_style, m3_tonal_button};
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, Motion, NOTO_SANS, NOTO_SANS_BYTES, Palette,
@@ -258,6 +259,7 @@ pub struct CortenNotificationApp {
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
     custom_accent: String,
+    language: Language,
 }
 
 fn resolve_notification_icon(icon: &str, app_name: &str, summary: &str) -> char {
@@ -407,7 +409,7 @@ impl Application for CortenNotificationApp {
             .map(|rx| Arc::new(tokio::sync::Mutex::new(rx)));
 
         let load_font_task = iced::font::load(LUCIDE_FONT_BYTES).map(|_| Message::Tick);
-        let (active_patina, custom_accent, theme_mode) =
+        let (active_patina, custom_accent, theme_mode, language) =
             ConfigManager::<AppearanceConfig>::load_or_default("appearance")
                 .map(|c| {
                     let pat = PatinaVariant::from_code(&c.get().patina);
@@ -416,9 +418,17 @@ impl Application for CortenNotificationApp {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         _ => ThemeMode::Dark,
                     };
-                    (pat, acc, mode)
+                    let lang = Language::from_code(&c.get().language);
+                    (pat, acc, mode, lang)
                 })
-                .unwrap_or((PatinaVariant::Rust, String::new(), ThemeMode::Dark));
+                .unwrap_or_else(|_| {
+                    (
+                        PatinaVariant::Rust,
+                        String::new(),
+                        ThemeMode::Dark,
+                        Language::detect_system(),
+                    )
+                });
 
         (
             Self {
@@ -436,6 +446,7 @@ impl Application for CortenNotificationApp {
                 theme_mode,
                 active_patina,
                 custom_accent,
+                language,
             },
             load_font_task,
         )
@@ -573,6 +584,7 @@ impl Application for CortenNotificationApp {
                             corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                             _ => ThemeMode::Dark,
                         };
+                        self.language = Language::from_code(&app_cfg.get().language);
                     }
                 }
                 NotifyEvent::SetDnd(enabled) => {
@@ -753,23 +765,31 @@ impl Application for CortenNotificationApp {
                     .font(LUCIDE_FONT)
                     .size(16.0)
                     .color(palette.primary.to_iced()),
-                text("Bildirim Merkezi")
-                    .size(Typography::TITLE_SM)
-                    .color(palette.text_primary.to_iced()),
+                text(
+                    self.language
+                        .tr_en("Notification Center", "Bildirim Merkezi")
+                )
+                .size(Typography::TITLE_SM)
+                .color(palette.text_primary.to_iced()),
                 count_badge,
                 iced::widget::horizontal_space(),
                 button(
-                    text("Tümünü Temizle")
+                    text(self.language.tr_en("Clear All", "Tümünü Temizle"))
                         .size(11.0)
                         .color(palette.danger.to_iced())
                 )
                 .padding([2, 6])
                 .style(|_, _| button::Style::default())
                 .on_press(Message::ClearHistory),
-                button(text("✕").size(12.0).color(palette.text_muted.to_iced()))
-                    .padding([2, 6])
-                    .style(|_, _| button::Style::default())
-                    .on_press(Message::ToggleHistoryDrawer),
+                button(
+                    text(Icon::X)
+                        .font(LUCIDE_FONT)
+                        .size(12.0)
+                        .color(palette.text_muted.to_iced())
+                )
+                .padding([2, 6])
+                .style(|_, _| button::Style::default())
+                .on_press(Message::ToggleHistoryDrawer),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -783,7 +803,7 @@ impl Application for CortenNotificationApp {
                         .font(LUCIDE_FONT)
                         .size(11.0)
                         .color(palette.text_muted.to_iced()),
-                    text("Susturulan:")
+                    text(self.language.tr_en("Muted:", "Susturulan:"))
                         .size(10.5)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -824,8 +844,12 @@ impl Application for CortenNotificationApp {
             if self.notification_history.is_empty() {
                 history_list = history_list.push(corten_theme::iced_styles::empty_state_card(
                     Icon::BELL,
-                    "Geçmiş bildirim yok",
-                    "Yeni bildirimler geldiğinde burada listelenir",
+                    self.language
+                        .tr_en("No notification history", "Geçmiş bildirim yok"),
+                    self.language.tr_en(
+                        "New notifications will appear here",
+                        "Yeni bildirimler geldiğinde burada listelenir",
+                    ),
                     palette,
                 ));
             } else {
@@ -999,9 +1023,11 @@ impl Application for CortenNotificationApp {
 
             let elapsed_sec = (notif.initial_ms.saturating_sub(notif.remaining_ms)) / 1000;
             let time_tag = if elapsed_sec == 0 {
-                "şimdi".to_string()
+                self.language.tr_en("just now", "şimdi").to_string()
+            } else if matches!(self.language, Language::Tr) {
+                format!("{elapsed_sec} sn önce")
             } else {
-                format!("{} sn önce", elapsed_sec)
+                format!("{elapsed_sec}s ago")
             };
 
             let app_count = self
@@ -1124,12 +1150,15 @@ impl Application for CortenNotificationApp {
                     .unwrap_or("");
                 let notif_id = item.id;
                 let reply_row = row![
-                    text_input("Yanıt yazın...", current_reply)
-                        .on_input(move |v| Message::InlineReplyChanged(notif_id, v))
-                        .on_submit(Message::SubmitInlineReply(notif_id))
-                        .padding([4, 8])
-                        .size(11.0)
-                        .width(Length::Fill),
+                    text_input(
+                        self.language.tr_en("Write a reply...", "Yanıt yazın..."),
+                        current_reply,
+                    )
+                    .on_input(move |v| Message::InlineReplyChanged(notif_id, v))
+                    .on_submit(Message::SubmitInlineReply(notif_id))
+                    .padding([4, 8])
+                    .size(11.0)
+                    .width(Length::Fill),
                     button(text("↵").size(11.0).color(palette.on_primary().to_iced()))
                         .padding([4, 8])
                         .style(move |_, _| button::Style {

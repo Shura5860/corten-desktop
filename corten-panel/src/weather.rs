@@ -25,27 +25,27 @@ pub struct DayForecast {
 impl Default for WeatherReport {
     fn default() -> Self {
         Self {
-            city: "İstanbul".to_string(),
+            city: "Istanbul".to_string(),
             temp_c: 19,
-            condition: "Parçalı Bulutlu".to_string(),
+            condition: "Partly Cloudy".to_string(),
             icon: "⛅".to_string(),
             humidity: 58,
             wind_kmh: 14,
             forecast: vec![
                 DayForecast {
-                    day_name: "Yarın".to_string(),
+                    day_name: "Tomorrow".to_string(),
                     temp_max: 21,
                     temp_min: 13,
                     icon: "☀️".to_string(),
                 },
                 DayForecast {
-                    day_name: "Cuma".to_string(),
+                    day_name: "Fri".to_string(),
                     temp_max: 18,
                     temp_min: 12,
                     icon: "⛅".to_string(),
                 },
                 DayForecast {
-                    day_name: "Cumartesi".to_string(),
+                    day_name: "Sat".to_string(),
                     temp_max: 16,
                     temp_min: 10,
                     icon: "🌧️".to_string(),
@@ -145,7 +145,7 @@ fn parse_wttr_json(raw: &str) -> Result<WeatherReport, ()> {
         .and_then(|a| a.first())
         .and_then(|a| a.area_name.first())
         .map(|v| v.value.clone())
-        .unwrap_or_else(|| "İstanbul".to_string());
+        .unwrap_or_else(|| "Istanbul".to_string());
 
     let mut forecast = Vec::new();
     if let Some(days) = parsed.weather {
@@ -161,7 +161,7 @@ fn parse_wttr_json(raw: &str) -> Result<WeatherReport, ()> {
             let (_, fc_icon) = map_weather_condition(desc);
 
             let day_name = match i {
-                0 => "Yarın".to_string(),
+                0 => "Tomorrow".to_string(),
                 _ => d.date.clone(),
             };
 
@@ -192,20 +192,20 @@ fn parse_wttr_json(raw: &str) -> Result<WeatherReport, ()> {
 fn map_weather_condition(desc: &str) -> (&'static str, &'static str) {
     let lower = desc.to_lowercase();
     if lower.contains("sunny") || lower.contains("clear") {
-        ("Güneşli / Açık", "☀️")
+        ("Sunny / Clear", "☀️")
     } else if lower.contains("partly") {
-        ("Parçalı Bulutlu", "⛅")
+        ("Partly Cloudy", "⛅")
     } else if lower.contains("cloud") || lower.contains("overcast") {
-        ("Bulutlu / Kapalı", "☁️")
+        ("Cloudy / Overcast", "☁️")
     } else if lower.contains("rain") || lower.contains("drizzle") || lower.contains("shower") {
-        ("Yağmurlu", "🌧️")
+        ("Rainy", "🌧️")
     } else if lower.contains("thunder") || lower.contains("storm") {
-        ("Fırtına & Şimşek", "⛈️")
+        ("Thunderstorm", "⛈️")
     } else if lower.contains("snow") || lower.contains("ice") {
-        ("Karlı", "❄️")
+        ("Snowy", "❄️")
     } else if lower.contains("fog") || lower.contains("mist") {
-        ("Sisli", "🌫️")
+        ("Foggy", "🌫️")
     } else {
-        ("Ilıman", "🌤️")
+        ("Mild", "🌤️")
     }
 }

@@ -68,7 +68,7 @@ impl NetworkMonitor {
 
     fn read_net_dev() -> (String, u64, u64) {
         if let Ok(content) = fs::read_to_string("/proc/net/dev") {
-            let mut best_interface = "Ağ Yok".to_string();
+            let mut best_interface = "No Network".to_string();
             let mut max_rx = 0u64;
             let mut total_rx = 0u64;
             let mut total_tx = 0u64;
@@ -95,14 +95,14 @@ impl NetworkMonitor {
                 }
             }
 
-            if best_interface == "Ağ Yok" && total_rx > 0 {
+            if best_interface == "No Network" && total_rx > 0 {
                 best_interface = "eth0".to_string();
             }
 
             return (best_interface, total_rx, total_tx);
         }
 
-        ("Bilinmiyor".to_string(), 0, 0)
+        ("Unknown".to_string(), 0, 0)
     }
 
     pub fn format_rate(kb: f32) -> String {

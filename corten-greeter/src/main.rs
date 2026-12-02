@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, Local};
 use corten_auth::AuthController;
 use corten_config::AppearanceConfig;
+use corten_i18n::Language;
 use corten_theme::iced_styles::acrylic_glass_style;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BYTES, NOTO_SANS_SEMIBOLD, Palette,
@@ -61,11 +62,11 @@ impl PowerAction {
         matches!(self, Self::Reboot | Self::Shutdown)
     }
 
-    fn confirm_prompt(self) -> &'static str {
+    fn confirm_prompt(self, lang: Language) -> &'static str {
         match self {
-            Self::Suspend => "Uyku moduna geçilsin mi?",
-            Self::Reboot => "Yeniden başlatılsın mı?",
-            Self::Shutdown => "Bilgisayar kapatılsın mı?",
+            Self::Suspend => lang.tr_en("Suspend system?", "Uyku moduna geçilsin mi?"),
+            Self::Reboot => lang.tr_en("Reboot system?", "Yeniden başlatılsın mı?"),
+            Self::Shutdown => lang.tr_en("Power off computer?", "Bilgisayar kapatılsın mı?"),
         }
     }
 }
@@ -85,6 +86,7 @@ pub struct CortenGreeterApp {
     pending_power_confirm: Option<(PowerAction, Instant)>,
     error_message: Option<String>,
     active_patina: PatinaVariant,
+    language: Language,
     user_input_id: text_input::Id,
     pass_input_id: text_input::Id,
     password_focused: bool,
@@ -115,34 +117,6 @@ impl CortenGreeterApp {
             app.pass_input_id.clone()
         };
         (app, text_input::focus(focus_id))
-    }
-
-    fn format_turkish_date<T: Datelike>(dt: &T) -> String {
-        let weekday = match dt.weekday() {
-            chrono::Weekday::Mon => "Pazartesi",
-            chrono::Weekday::Tue => "Salı",
-            chrono::Weekday::Wed => "Çarşamba",
-            chrono::Weekday::Thu => "Perşembe",
-            chrono::Weekday::Fri => "Cuma",
-            chrono::Weekday::Sat => "Cumartesi",
-            chrono::Weekday::Sun => "Pazar",
-        };
-        let month = match dt.month() {
-            1 => "Ocak",
-            2 => "Şubat",
-            3 => "Mart",
-            4 => "Nisan",
-            5 => "Mayıs",
-            6 => "Haziran",
-            7 => "Temmuz",
-            8 => "Ağustos",
-            9 => "Eylül",
-            10 => "Ekim",
-            11 => "Kasım",
-            12 => "Aralık",
-            _ => "",
-        };
-        format!("{weekday}, {} {month}", dt.day())
     }
 
     fn detect_caps_lock_led() -> bool {
@@ -179,7 +153,7 @@ impl CortenGreeterApp {
                 }
             }
         }
-        "TR".to_string()
+        "US".to_string()
     }
 
     fn resolve_wallpaper() -> Option<PathBuf> {
@@ -210,7 +184,7 @@ impl CortenGreeterApp {
         None
     }
 
-    fn load_patina_for_home(home_dir: Option<&str>) -> PatinaVariant {
+    fn load_appearance_for_home(home_dir: Option<&str>) -> (PatinaVariant, Language) {
         let mut candidates = Vec::new();
         if let Some(home) = home_dir {
             candidates.push(Path::new(home).join(".config/corten/appearance.toml"));
@@ -221,10 +195,13 @@ impl CortenGreeterApp {
             if let Ok(raw) = std::fs::read_to_string(path)
                 && let Ok(cfg) = toml::from_str::<AppearanceConfig>(&raw)
             {
-                return PatinaVariant::from_code(&cfg.patina);
+                return (
+                    PatinaVariant::from_code(&cfg.patina),
+                    Language::from_code(&cfg.language),
+                );
             }
         }
-        PatinaVariant::Rust
+        (PatinaVariant::Rust, Language::detect_system())
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -245,7 +222,11 @@ impl CortenGreeterApp {
                 let new_time = now.format("%H:%M").to_string();
                 if new_time != self.current_time {
                     self.current_time = new_time;
-                    self.current_date = Self::format_turkish_date(&now);
+                    self.current_date = self.language.format_date(
+                        now.weekday().number_from_monday(),
+                        now.day(),
+                        now.month(),
+                    );
                 }
                 self.caps_lock_on = Self::detect_caps_lock_led();
                 if let Some((_, asked_at)) = self.pending_power_confirm
@@ -272,7 +253,15 @@ impl CortenGreeterApp {
                     self.auth.set_username(next.username.clone());
                     self.auth.cancel_input();
                     self.error_message = None;
-                    self.active_patina = Self::load_patina_for_home(Some(&next.home_dir));
+                    let (patina, language) = Self::load_appearance_for_home(Some(&next.home_dir));
+                    self.active_patina = patina;
+                    self.language = language;
+                    let now = Local::now();
+                    self.current_date = self.language.format_date(
+                        now.weekday().number_from_monday(),
+                        now.day(),
+                        now.month(),
+                    );
                     self.password_focused = true;
                     return text_input::focus(self.pass_input_id.clone());
                 }
@@ -288,13 +277,24 @@ impl CortenGreeterApp {
                     return Task::none();
                 }
                 if self.auth.username().trim().is_empty() {
-                    self.error_message = Some("Lütfen geçerli bir kullanıcı adı girin.".into());
+                    self.error_message = Some(
+                        self.language
+                            .tr_en(
+                                "Please enter a valid username.",
+                                "Lütfen geçerli bir kullanıcı adı girin.",
+                            )
+                            .into(),
+                    );
                     self.password_focused = false;
                     return text_input::focus(self.user_input_id.clone());
                 }
 
                 let Some((user, pass)) = self.auth.begin_zeroized() else {
-                    self.error_message = Some("Lütfen parolanızı girin.".into());
+                    self.error_message = Some(
+                        self.language
+                            .tr_en("Please enter your password.", "Lütfen parolanızı girin.")
+                            .into(),
+                    );
                     self.password_focused = true;
                     return text_input::focus(self.pass_input_id.clone());
                 };
@@ -313,7 +313,11 @@ impl CortenGreeterApp {
                 {
                     self.auth.cancel();
                     self.error_message = Some(
-                        "greetd bağlantısı bulunamadı. Gerçek oturum açmak için greeter'ı greetd ile çalıştırın."
+                        self.language
+                            .tr_en(
+                                "greetd connection not found. Run greeter under greetd to start a session.",
+                                "greetd bağlantısı bulunamadı. Gerçek oturum açmak için greeter'ı greetd ile çalıştırın.",
+                            )
                             .into(),
                     );
                     return Task::none();
@@ -484,11 +488,11 @@ impl CortenGreeterApp {
             if let Some((action, _)) = self.pending_power_confirm {
                 container(
                     row![
-                        text(action.confirm_prompt())
+                        text(action.confirm_prompt(self.language))
                             .size(12.5)
                             .color(palette.warning.to_iced()),
                         button(
-                            text("Evet")
+                            text(self.language.tr_en("Yes", "Evet"))
                                 .size(12.0)
                                 .color(palette.on_primary().to_iced()),
                         )
@@ -511,7 +515,7 @@ impl CortenGreeterApp {
                         })
                         .on_press(Message::ConfirmPowerAction),
                         button(
-                            text("İptal")
+                            text(self.language.tr_en("Cancel", "İptal"))
                                 .size(12.0)
                                 .color(palette.text_primary.to_iced()),
                         )
@@ -683,16 +687,19 @@ impl CortenGreeterApp {
             });
 
         let mut user_row = row![
-            text_input("Kullanıcı Adı", self.auth.username())
-                .id(self.user_input_id.clone())
-                .size(14.5)
-                .padding([11, 14])
-                .width(Length::Fill)
-                .style(move |_, status| {
-                    corten_theme::iced_styles::m3_text_input_style(palette, status)
-                })
-                .on_input(Message::UsernameChanged)
-                .on_submit(Message::SubmitLogin),
+            text_input(
+                self.language.tr_en("Username", "Kullanıcı Adı"),
+                self.auth.username(),
+            )
+            .id(self.user_input_id.clone())
+            .size(14.5)
+            .padding([11, 14])
+            .width(Length::Fill)
+            .style(move |_, status| {
+                corten_theme::iced_styles::m3_text_input_style(palette, status)
+            })
+            .on_input(Message::UsernameChanged)
+            .on_submit(Message::SubmitLogin),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -758,17 +765,20 @@ impl CortenGreeterApp {
         .on_press(Message::TogglePasswordReveal);
 
         let pass_row = row![
-            text_input("Parola", self.auth.secret())
-                .id(self.pass_input_id.clone())
-                .size(14.5)
-                .secure(!self.show_password)
-                .padding([11, 14])
-                .width(Length::Fill)
-                .style(move |_, status| {
-                    corten_theme::iced_styles::m3_text_input_style(palette, status)
-                })
-                .on_input(Message::PasswordChanged)
-                .on_submit(Message::SubmitLogin),
+            text_input(
+                self.language.tr_en("Password", "Parola"),
+                self.auth.secret(),
+            )
+            .id(self.pass_input_id.clone())
+            .size(14.5)
+            .secure(!self.show_password)
+            .padding([11, 14])
+            .width(Length::Fill)
+            .style(move |_, status| {
+                corten_theme::iced_styles::m3_text_input_style(palette, status)
+            })
+            .on_input(Message::PasswordChanged)
+            .on_submit(Message::SubmitLogin),
             reveal_btn,
         ]
         .spacing(6)
@@ -778,9 +788,9 @@ impl CortenGreeterApp {
         let submit_btn = button(
             container(
                 text(if is_pending {
-                    "Oturum Açılıyor..."
+                    self.language.tr_en("Signing in...", "Oturum Açılıyor...")
                 } else {
-                    "Giriş Yap"
+                    self.language.tr_en("Sign In", "Giriş Yap")
                 })
                 .size(14.5)
                 .color(palette.on_primary().to_iced()),
@@ -802,10 +812,13 @@ impl CortenGreeterApp {
             .width(Length::Fixed(340.0));
 
         let status_label: Element<'_, Message> = if is_pending {
-            text("Kimlik doğrulanıyor...")
-                .size(13.0)
-                .color(palette.text_muted.to_iced())
-                .into()
+            text(
+                self.language
+                    .tr_en("Authenticating...", "Kimlik doğrulanıyor..."),
+            )
+            .size(13.0)
+            .color(palette.text_muted.to_iced())
+            .into()
         } else if let Some(ref err) = self.error_message {
             row![
                 text(Icon::SHIELD)
@@ -823,7 +836,7 @@ impl CortenGreeterApp {
                     .font(LUCIDE_FONT)
                     .size(12.0)
                     .color(palette.warning.to_iced()),
-                text("Caps Lock Açık")
+                text(self.language.tr_en("Caps Lock On", "Caps Lock Açık"))
                     .size(12.0)
                     .color(palette.warning.to_iced()),
             ]
@@ -892,7 +905,6 @@ impl Default for CortenGreeterApp {
     fn default() -> Self {
         let now = Local::now();
         let current_time = now.format("%H:%M").to_string();
-        let current_date = Self::format_turkish_date(&now);
 
         let human_users = SessionManager::discover_human_users();
         let (initial_user, initial_home) = if let Some(first) = human_users.first() {
@@ -906,7 +918,9 @@ impl Default for CortenGreeterApp {
         };
 
         let sessions = SessionManager::discover_sessions();
-        let active_patina = Self::load_patina_for_home(initial_home);
+        let (active_patina, language) = Self::load_appearance_for_home(initial_home);
+        let current_date =
+            language.format_date(now.weekday().number_from_monday(), now.day(), now.month());
         let wallpaper_handle = Self::resolve_wallpaper().map(image::Handle::from_path);
         let password_focused = !initial_user.is_empty();
 
@@ -925,6 +939,7 @@ impl Default for CortenGreeterApp {
             pending_power_confirm: None,
             error_message: None,
             active_patina,
+            language,
             user_input_id: text_input::Id::new("greeter-username"),
             pass_input_id: text_input::Id::new("greeter-password"),
             password_focused,

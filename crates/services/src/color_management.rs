@@ -47,9 +47,9 @@ impl ColorSpace {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Srgb => "sRGB (Standart)",
-            Self::DciP3 => "DCI-P3 (Geniş Gamut)",
-            Self::Bt2020 => "BT.2020 (HDR / Geniş Renk)",
+            Self::Srgb => "sRGB (Standard)",
+            Self::DciP3 => "DCI-P3 (Wide Gamut)",
+            Self::Bt2020 => "BT.2020 (HDR / Wide Color)",
         }
     }
 }
@@ -337,19 +337,19 @@ pub fn parse_icc_profile(data: &[u8]) -> Result<IccProfileInfo, ColorManagementE
     let version_minor = data[9] >> 4;
 
     let device_class = match &data[12..16] {
-        b"mntr" => "Monitör (Ekran)".to_string(),
-        b"prtr" => "Yazıcı".to_string(),
-        b"scnr" => "Tarayıcı".to_string(),
-        b"link" => "Aygıt Bağlantısı".to_string(),
-        b"spac" => "Renk Uzayı Dönüşümü".to_string(),
-        b"abst" => "Soyut Profil".to_string(),
+        b"mntr" => "Monitor (Display)".to_string(),
+        b"prtr" => "Printer".to_string(),
+        b"scnr" => "Scanner".to_string(),
+        b"link" => "Device Link".to_string(),
+        b"spac" => "Color Space Conversion".to_string(),
+        b"abst" => "Abstract Profile".to_string(),
         _ => String::from_utf8_lossy(&data[12..16]).trim().to_string(),
     };
 
     let color_space = match &data[16..20] {
         b"RGB " => "RGB".to_string(),
         b"CMYK" => "CMYK".to_string(),
-        b"GRAY" => "Gri Tonlama".to_string(),
+        b"GRAY" => "Grayscale".to_string(),
         b"XYZ " => "CIE XYZ".to_string(),
         b"Lab " => "CIE L*a*b*".to_string(),
         _ => String::from_utf8_lossy(&data[16..20]).trim().to_string(),

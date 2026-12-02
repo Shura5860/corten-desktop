@@ -18,7 +18,7 @@ pub fn load_quantized_tensor(
         .tensors
         .iter()
         .find(|t| t.name == tensor_name)
-        .ok_or_else(|| anyhow!("Tensor bulunamadı: {}", tensor_name))?;
+        .ok_or_else(|| anyhow!("Tensor not found: {}", tensor_name))?;
 
     let num_elements: usize = tensor.dimensions.iter().map(|&d| d as usize).product();
     let start = tensor_data_offset + tensor.offset as usize;

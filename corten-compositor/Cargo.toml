@@ -10,6 +10,7 @@ description = "Modern dynamic tiling Wayland compositor built with Smithay and C
 [dependencies]
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
+corten-i18n = { path = "../crates/i18n" }
 corten-services = { path = "../crates/services" }
 corten-ipc = { path = "../crates/ipc" }
 serde = { workspace = true }

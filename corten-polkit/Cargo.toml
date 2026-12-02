@@ -10,6 +10,7 @@ description = "Native PolicyKit (Polkit-1) Authentication Agent for the Corten W
 [dependencies]
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
+corten-i18n = { path = "../crates/i18n" }
 
 # GUI Toolkit & Layer-shell integration
 iced = { workspace = true, features = ["tiny-skia", "tokio"] }

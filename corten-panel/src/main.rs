@@ -748,6 +748,7 @@ pub struct CortenPanelApp {
 
 fn check_system_integrity(
     sentinel_mtimes: &mut std::collections::HashMap<std::path::PathBuf, u64>,
+    lang: Language,
 ) -> Option<String> {
     let home = std::env::var("HOME").ok()?;
     let home_path = std::path::Path::new(&home);
@@ -771,10 +772,14 @@ fn check_system_integrity(
                 if mtime > prev_mtime {
                     sentinel_mtimes.insert(target.clone(), mtime);
                     let file_name = target.file_name().unwrap_or_default().to_string_lossy();
-                    alert = Some(format!(
-                        "Güvenlik: {} dosyasında değişiklik tespit edildi",
-                        file_name
-                    ));
+                    alert = Some(if lang == Language::Tr {
+                        format!(
+                            "Güvenlik: {} dosyasında değişiklik tespit edildi",
+                            file_name
+                        )
+                    } else {
+                        format!("Security: Change detected in {}", file_name)
+                    });
                     tracing::warn!(
                         "Corten Security Sentinel: Sensitive file modification detected on {:?}",
                         target
@@ -1777,9 +1782,16 @@ impl Application for CortenPanelApp {
             osd_state: None,
             show_notification_center: false,
             notification_history: vec![(
-                "Corten Masaüstü".into(),
-                "Sistem hazır ve optimize durumda.".into(),
-                "Şimdi".into(),
+                language
+                    .tr_en("Corten Desktop", "Corten Masaüstü")
+                    .to_string(),
+                language
+                    .tr_en(
+                        "System ready and optimized.",
+                        "Sistem hazır ve optimize durumda.",
+                    )
+                    .to_string(),
+                language.tr_en("Now", "Şimdi").to_string(),
             )],
             known_block_devices: std::collections::HashSet::new(),
             running_custom_scripts: std::collections::HashSet::new(),
@@ -2392,8 +2404,10 @@ impl Application for CortenPanelApp {
                                     cmd_str
                                 );
                                 if idx < self.custom_script_outputs.len() {
-                                    self.custom_script_outputs[idx].text =
-                                        "Güvenlik Engeli".to_string();
+                                    self.custom_script_outputs[idx].text = self
+                                        .language
+                                        .tr_en("Security Block", "Güvenlik Engeli")
+                                        .to_string();
                                 }
                                 continue;
                             }
@@ -2416,7 +2430,7 @@ impl Application for CortenPanelApp {
                                             String::from_utf8_lossy(&out.stdout).trim().to_string()
                                         }
                                         Ok(Err(_)) => String::new(),
-                                        Err(_) => "Zaman Aşımı".to_string(),
+                                        Err(_) => "Timeout".to_string(),
                                     }
                                 },
                                 move |res| Message::CustomScriptResult(idx, res),
@@ -2448,21 +2462,48 @@ impl Application for CortenPanelApp {
                             };
                             let size_gb = dev.size as f64 / (1024.0 * 1024.0 * 1024.0);
                             let body = if let Some(ref mp) = mount_target {
-                                format!("{} ({:.1} GB) bağlandı: {}", label, size_gb, mp.display())
-                            } else {
+                                if self.language == Language::Tr {
+                                    format!(
+                                        "{} ({:.1} GB) bağlandı: {}",
+                                        label,
+                                        size_gb,
+                                        mp.display()
+                                    )
+                                } else {
+                                    format!(
+                                        "{} ({:.1} GB) mounted: {}",
+                                        label,
+                                        size_gb,
+                                        mp.display()
+                                    )
+                                }
+                            } else if self.language == Language::Tr {
                                 format!("{} ({:.1} GB) algılandı", label, size_gb)
+                            } else {
+                                format!("{} ({:.1} GB) detected", label, size_gb)
                             };
 
                             let _ = corten_services::notifications::send_notification(
-                                "Corten Sürücü",
-                                "Harici Disk / USB Algılandı",
+                                self.language.tr_en("Corten Drive", "Corten Sürücü"),
+                                self.language.tr_en(
+                                    "External Drive / USB Detected",
+                                    "Harici Disk / USB Algılandı",
+                                ),
                                 &body,
                                 "drive-removable-media",
                                 6000,
                             );
 
-                            self.notification_history
-                                .insert(0, ("Harici Disk Algılandı".into(), body, "Şimdi".into()));
+                            self.notification_history.insert(
+                                0,
+                                (
+                                    self.language
+                                        .tr_en("External Drive Detected", "Harici Disk Algılandı")
+                                        .into(),
+                                    body,
+                                    self.language.tr_en("Now", "Şimdi").into(),
+                                ),
+                            );
                         }
                     }
                     let current_paths: std::collections::HashSet<String> =
@@ -2474,11 +2515,20 @@ impl Application for CortenPanelApp {
                 // Critical system file integrity watcher / tripwire (every 10 seconds)
                 if is_new_sec
                     && current_secs.is_multiple_of(10)
-                    && let Some(alert) = check_system_integrity(&mut self.sentinel_mtimes)
+                    && let Some(alert) =
+                        check_system_integrity(&mut self.sentinel_mtimes, self.language)
                 {
                     self.osd_state = Some((OsdKind::Toast(alert.clone()), 100, 4));
-                    self.notification_history
-                        .insert(0, ("Güvenlik Bekçisi".into(), alert, "Şimdi".into()));
+                    self.notification_history.insert(
+                        0,
+                        (
+                            self.language
+                                .tr_en("Security Sentinel", "Güvenlik Bekçisi")
+                                .into(),
+                            alert,
+                            self.language.tr_en("Now", "Şimdi").into(),
+                        ),
+                    );
                 }
 
                 // Clipboard history polling (gentle on-demand & 5s periodic, zero-excess-fork)
@@ -2726,15 +2776,26 @@ impl Application for CortenPanelApp {
                         let _ = SystemInfo::kill_process_by_name(&app_id);
                     }
                     DockAction::PinToggle(_app_id) => {
-                        self.osd_state =
-                            Some((OsdKind::Toast("Dock ayarı güncellendi".to_string()), 1, 3));
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Dock setting updated", "Dock ayarı güncellendi")
+                                    .to_string(),
+                            ),
+                            1,
+                            3,
+                        ));
                     }
                     DockAction::MoveLeft(idx) => {
                         if idx > 0 && idx < self.config.pinned_apps.len() {
                             self.config.pinned_apps.swap(idx, idx - 1);
                             let _ = self.config_manager.update(self.config.clone());
                             self.osd_state = Some((
-                                OsdKind::Toast("🔄 Dock sırası güncellendi".to_string()),
+                                OsdKind::Toast(
+                                    self.language
+                                        .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                        .to_string(),
+                                ),
                                 100,
                                 3,
                             ));
@@ -2745,7 +2806,11 @@ impl Application for CortenPanelApp {
                             self.config.pinned_apps.swap(idx, idx + 1);
                             let _ = self.config_manager.update(self.config.clone());
                             self.osd_state = Some((
-                                OsdKind::Toast("🔄 Dock sırası güncellendi".to_string()),
+                                OsdKind::Toast(
+                                    self.language
+                                        .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                        .to_string(),
+                                ),
                                 100,
                                 3,
                             ));
@@ -2760,7 +2825,11 @@ impl Application for CortenPanelApp {
                     self.config.pinned_apps.swap(idx, idx - 1);
                     let _ = self.config_manager.update(self.config.clone());
                     self.osd_state = Some((
-                        OsdKind::Toast("🔄 Dock sırası güncellendi".to_string()),
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                .to_string(),
+                        ),
                         100,
                         3,
                     ));
@@ -2772,7 +2841,11 @@ impl Application for CortenPanelApp {
                     self.config.pinned_apps.swap(idx, idx + 1);
                     let _ = self.config_manager.update(self.config.clone());
                     self.osd_state = Some((
-                        OsdKind::Toast("🔄 Dock sırası güncellendi".to_string()),
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                .to_string(),
+                        ),
                         100,
                         3,
                     ));
@@ -2851,9 +2924,13 @@ impl Application for CortenPanelApp {
                 };
                 let _ = self.config_manager.update(self.config.clone());
                 let toast = if self.config.autohide_mode == "dodge" {
-                    "Akıllı Gizlenme (Dodge) Aktif".to_string()
+                    self.language
+                        .tr_en("Smart Hide (Dodge) Active", "Akıllı Gizlenme (Dodge) Aktif")
+                        .to_string()
                 } else {
-                    "Dock Daima Görünür".to_string()
+                    self.language
+                        .tr_en("Dock Always Visible", "Dock Daima Görünür")
+                        .to_string()
                 };
                 self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
                 return self.layer_config_task();
@@ -2863,7 +2940,11 @@ impl Application for CortenPanelApp {
                     self.config.pinned_apps.push(app_id);
                     let _ = self.config_manager.update(self.config.clone());
                     self.osd_state = Some((
-                        OsdKind::Toast("Uygulama Dock'a sabitlendi".to_string()),
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Pinned to Dock", "Uygulama Dock'a sabitlendi")
+                                .to_string(),
+                        ),
                         100,
                         3,
                     ));
@@ -2874,7 +2955,11 @@ impl Application for CortenPanelApp {
                 self.config.pinned_apps.retain(|a| a != &app_id);
                 let _ = self.config_manager.update(self.config.clone());
                 self.osd_state = Some((
-                    OsdKind::Toast("Uygulama Dock'tan kaldırıldı".to_string()),
+                    OsdKind::Toast(
+                        self.language
+                            .tr_en("Unpinned from Dock", "Uygulama Dock'tan kaldırıldı")
+                            .to_string(),
+                    ),
                     100,
                     3,
                 ));
@@ -2921,7 +3006,15 @@ impl Application for CortenPanelApp {
                         }
                     });
                     self.trash_item_count = 0;
-                    self.osd_state = Some((OsdKind::Toast("Çöp kutusu boşaltıldı".into()), 100, 3));
+                    self.osd_state = Some((
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Trash emptied", "Çöp kutusu boşaltıldı")
+                                .into(),
+                        ),
+                        100,
+                        3,
+                    ));
                 }
             }
             Message::OpenLauncher | Message::ToggleLauncherModal => {
@@ -3142,9 +3235,13 @@ impl Application for CortenPanelApp {
                     }
                 });
                 let toast = if self.dnd_enabled {
-                    "Rahatsız Etme: Açık".to_string()
+                    self.language
+                        .tr_en("Do Not Disturb: On", "Rahatsız Etme: Açık")
+                        .to_string()
                 } else {
-                    "Rahatsız Etme: Kapalı".to_string()
+                    self.language
+                        .tr_en("Do Not Disturb: Off", "Rahatsız Etme: Kapalı")
+                        .to_string()
                 };
                 self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
             }
@@ -3162,9 +3259,13 @@ impl Application for CortenPanelApp {
                     let _ = cm.update(cfg);
                 }
                 let toast = if self.night_light_enabled {
-                    "Gece Işığı: Açık".to_string()
+                    self.language
+                        .tr_en("Night Light: On", "Gece Işığı: Açık")
+                        .to_string()
                 } else {
-                    "Gece Işığı: Kapalı".to_string()
+                    self.language
+                        .tr_en("Night Light: Off", "Gece Işığı: Kapalı")
+                        .to_string()
                 };
                 self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
             }
@@ -3272,7 +3373,11 @@ impl Application for CortenPanelApp {
                         s.target_sink_id = Some(sink_id);
                     }
                     self.osd_state = Some((
-                        OsdKind::Toast(format!("Çıkış yönlendirildi: {}", sink_name)),
+                        OsdKind::Toast(if self.language == Language::Tr {
+                            format!("Çıkış yönlendirildi: {}", sink_name)
+                        } else {
+                            format!("Output routed to: {}", sink_name)
+                        }),
                         100,
                         3,
                     ));
@@ -3309,7 +3414,14 @@ impl Application for CortenPanelApp {
                 Ok(uri) => {
                     info!(%uri, "Screenshot portal completed");
                     self.osd_state = Some((
-                        OsdKind::Toast("Ekran görüntüsü panoya kopyalandı".to_string()),
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en(
+                                    "Screenshot copied to clipboard",
+                                    "Ekran görüntüsü panoya kopyalandı",
+                                )
+                                .to_string(),
+                        ),
                         100,
                         3,
                     ));
@@ -3318,7 +3430,11 @@ impl Application for CortenPanelApp {
                     warn!(%error, "Screenshot portal unavailable; using native fallback");
                     SystemInfo::take_screenshot_fallback(region);
                     self.osd_state = Some((
-                        OsdKind::Toast("Ekran görüntüsü kaydedildi".to_string()),
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Screenshot saved", "Ekran görüntüsü kaydedildi")
+                                .to_string(),
+                        ),
                         100,
                         3,
                     ));
@@ -3332,7 +3448,11 @@ impl Application for CortenPanelApp {
             }
             Message::ChooseRecordingPath => {
                 return Task::perform(
-                    portal::save_file("Kayıt konumunu seç", "corten-recording.mp4"),
+                    portal::save_file(
+                        self.language
+                            .tr_en("Choose recording location", "Kayıt konumunu seç"),
+                        "corten-recording.mp4",
+                    ),
                     Message::RecordingPathSelected,
                 );
             }
@@ -4552,22 +4672,22 @@ impl Application for CortenPanelApp {
 
             let quick_power_row: Element<'_, Self::Message> = row![
                 power_btn(
-                    "Kilitle",
+                    self.language.tr_en("Lock", "Kilitle"),
                     SystemPowerAction::Lock,
                     palette.text_primary.to_iced()
                 ),
                 power_btn(
-                    "Logout",
+                    self.language.tr_en("Log Out", "Oturumu Kapat"),
                     SystemPowerAction::Logout,
                     palette.text_primary.to_iced()
                 ),
                 power_btn(
-                    "Yeniden Başlat",
+                    self.language.tr_en("Restart", "Yeniden Başlat"),
                     SystemPowerAction::Reboot,
                     palette.warning.to_iced()
                 ),
                 power_btn(
-                    "Kapat",
+                    self.language.tr_en("Power Off", "Kapat"),
                     SystemPowerAction::Poweroff,
                     palette.danger.to_iced()
                 ),
@@ -4670,7 +4790,7 @@ impl Application for CortenPanelApp {
                 text(if *is_online {
                     format!("{} ({})", net_name, ip_addr)
                 } else {
-                    "Çevrimdışı".into()
+                    self.language.tr_en("Offline", "Çevrimdışı").into()
                 })
                 .size(12.0)
                 .color(palette.text_muted.to_iced()),
@@ -4709,7 +4829,7 @@ impl Application for CortenPanelApp {
                             .font(LUCIDE_FONT)
                             .size(14.0)
                             .color(palette.text_muted.to_iced()),
-                        text("Şebeke Bağlı")
+                        text(self.language.tr_en("AC Power", "Şebeke Bağlı"))
                             .size(12.0)
                             .color(palette.text_muted.to_iced()),
                     ]
@@ -4723,7 +4843,7 @@ impl Application for CortenPanelApp {
                 .align_y(Alignment::Center);
 
             let ports_str = if self.listening_ports.is_empty() {
-                "Yok".to_string()
+                self.language.tr_en("None", "Yok").to_string()
             } else {
                 self.listening_ports
                     .iter()
@@ -4734,16 +4854,24 @@ impl Application for CortenPanelApp {
             };
 
             let profiles = [
-                ("power-saver", "Tasarruf"),
-                ("balanced", "Dengeli"),
-                ("performance", "Performans"),
+                (
+                    "power-saver",
+                    self.language.tr_en("Power Saver", "Tasarruf"),
+                ),
+                ("balanced", self.language.tr_en("Balanced", "Dengeli")),
+                (
+                    "performance",
+                    self.language.tr_en("Performance", "Performans"),
+                ),
             ];
             let mut power_profile_row = row![
                 text(Icon::GAUGE)
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.primary.to_iced()),
-                text("Güç:").size(11.0).color(palette.text_muted.to_iced()),
+                text(self.language.tr_en("Power:", "Güç:"))
+                    .size(11.0)
+                    .color(palette.text_muted.to_iced()),
             ]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -4768,18 +4896,22 @@ impl Application for CortenPanelApp {
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.primary.to_iced()),
-                text(format!("Portlar: {}", ports_str))
-                    .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                text(if self.language == Language::Tr {
+                    format!("Portlar: {}", ports_str)
+                } else {
+                    format!("Ports: {}", ports_str)
+                })
+                .size(11.0)
+                .color(palette.text_muted.to_iced()),
                 horizontal_space(),
                 text(Icon::SHIELD)
                     .font(LUCIDE_FONT)
                     .size(12.0)
                     .color(palette.primary.to_iced()),
                 text(if self.mic_active {
-                    "Mikrofon Aktif"
+                    self.language.tr_en("Mic Active", "Mikrofon Aktif")
                 } else {
-                    "Mikrofon Boşta"
+                    self.language.tr_en("Mic Idle", "Mikrofon Boşta")
                 })
                 .size(11.0)
                 .color(if self.mic_active {
@@ -4868,14 +5000,14 @@ impl Application for CortenPanelApp {
             let wifi_sub = if *is_online {
                 let name = net_name.trim();
                 if name.is_empty() {
-                    "Bağlı".to_string()
+                    self.language.tr_en("Connected", "Bağlı").to_string()
                 } else if name.chars().count() > 12 {
                     format!("{}…", name.chars().take(11).collect::<String>())
                 } else {
                     name.to_string()
                 }
             } else {
-                "Kapalı".to_string()
+                self.language.tr_en("Off", "Kapalı").to_string()
             };
             let bt_sub = if *bt_powered {
                 bt_name
@@ -4888,16 +5020,21 @@ impl Application for CortenPanelApp {
                             s.to_string()
                         }
                     })
-                    .unwrap_or_else(|| "Açık".to_string())
+                    .unwrap_or_else(|| self.language.tr_en("On", "Açık").to_string())
             } else {
-                "Kapalı".to_string()
+                self.language.tr_en("Off", "Kapalı").to_string()
             };
             let game_active = self.dnd_enabled || self.active_power_profile == "performance";
-            let game_sub = if game_active { "Açık" } else { "Kapalı" }.to_string();
-            let night_sub = if self.night_light_enabled {
-                "Açık"
+            let game_sub = if game_active {
+                self.language.tr_en("On", "Açık")
             } else {
-                "Kapalı"
+                self.language.tr_en("Off", "Kapalı")
+            }
+            .to_string();
+            let night_sub = if self.night_light_enabled {
+                self.language.tr_en("On", "Açık")
+            } else {
+                self.language.tr_en("Off", "Kapalı")
             }
             .to_string();
 
@@ -4975,12 +5112,16 @@ impl Application for CortenPanelApp {
 
             let status_chip_text = if let Some((pct, charging)) = self.battery_status {
                 if charging {
-                    format!("{}% • Şarjda", pct)
+                    if self.language == Language::Tr {
+                        format!("{}% • Şarjda", pct)
+                    } else {
+                        format!("{}% • Charging", pct)
+                    }
                 } else {
                     format!("{}%", pct)
                 }
             } else {
-                "Şebeke Bağlı".to_string()
+                self.language.tr_en("AC Power", "Şebeke Bağlı").to_string()
             };
             let cc_header_row = row![
                 container(
@@ -5027,7 +5168,7 @@ impl Application for CortenPanelApp {
                         .font(LUCIDE_FONT)
                         .size(13.0)
                         .color(palette.primary.to_iced()),
-                    text("Ekran Kesiti")
+                    text(self.language.tr_en("Screenshot", "Ekran Kesiti"))
                         .size(11.0)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -5051,9 +5192,9 @@ impl Application for CortenPanelApp {
                         }
                     ),
                     text(if self.recording_active {
-                        "Kaydı Durdur"
+                        self.language.tr_en("Stop Rec", "Kaydı Durdur")
                     } else {
-                        "Ekran Kaydı"
+                        self.language.tr_en("Screen Rec", "Ekran Kaydı")
                     })
                     .size(11.0)
                     .color(if self.recording_active {
@@ -5082,7 +5223,7 @@ impl Application for CortenPanelApp {
                         .font(LUCIDE_FONT)
                         .size(13.0)
                         .color(palette.primary.to_iced()),
-                    text("Renk Seçici")
+                    text(self.language.tr_en("Color Picker", "Renk Seçici"))
                         .size(11.0)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -5173,9 +5314,12 @@ impl Application for CortenPanelApp {
 
             if self.wifi_networks.is_empty() {
                 wifi_col = wifi_col.push(
-                    text("Yakında kablosuz ağ bulunamadı")
-                        .size(11.0)
-                        .color(palette.text_muted.to_iced()),
+                    text(self.language.tr_en(
+                        "No wireless networks found nearby",
+                        "Yakında kablosuz ağ bulunamadı",
+                    ))
+                    .size(11.0)
+                    .color(palette.text_muted.to_iced()),
                 );
             } else {
                 for net in self.wifi_networks.iter().take(8) {
@@ -5228,9 +5372,13 @@ impl Application for CortenPanelApp {
                 container(
                     iced::widget::column![
                         row![
-                            text(format!("'{}' ağına bağlan", current_ssid))
-                                .size(12.0)
-                                .color(palette.primary.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("'{}' ağına bağlan", current_ssid)
+                            } else {
+                                format!("Connect to '{}'", current_ssid)
+                            })
+                            .size(12.0)
+                            .color(palette.primary.to_iced()),
                             horizontal_space(),
                             button(
                                 text(Icon::X)
@@ -5244,18 +5392,22 @@ impl Application for CortenPanelApp {
                         ]
                         .width(Length::Fill)
                         .align_y(Alignment::Center),
-                        text_input("Wi-Fi parolasını girin...", &self.wifi_password_input)
-                            .on_input(Message::WifiPasswordChanged)
-                            .on_submit(Message::ConnectWifiSubmit)
-                            .padding([6, 10])
-                            .size(11.0)
-                            .secure(true)
-                            .style(move |_, status| {
-                                corten_theme::iced_styles::corten_text_input_style(palette, status)
-                            }),
+                        text_input(
+                            self.language
+                                .tr_en("Enter Wi-Fi password...", "Wi-Fi parolasını girin..."),
+                            &self.wifi_password_input,
+                        )
+                        .on_input(Message::WifiPasswordChanged)
+                        .on_submit(Message::ConnectWifiSubmit)
+                        .padding([6, 10])
+                        .size(11.0)
+                        .secure(true)
+                        .style(move |_, status| {
+                            corten_theme::iced_styles::corten_text_input_style(palette, status)
+                        }),
                         button(
                             container(
-                                text("Bağlan")
+                                text(self.language.tr_en("Connect", "Bağlan"))
                                     .size(11.0)
                                     .color(palette.text_primary.to_iced())
                             )
@@ -5298,7 +5450,7 @@ impl Application for CortenPanelApp {
                     let is_playing =
                         player.playback_status == corten_services::mpris::PlaybackStatus::Playing;
                     let track_title = if player.title.is_empty() {
-                        "Bilinmeyen Parça"
+                        self.language.tr_en("Unknown Track", "Bilinmeyen Parça")
                     } else {
                         &player.title
                     };
@@ -5419,7 +5571,7 @@ impl Application for CortenPanelApp {
 
             let app_streams_col: Element<'_, Self::Message> = if !self.app_streams.is_empty() {
                 let mut col = iced::widget::column![
-                    text("Uygulama Sesleri")
+                    text(self.language.tr_en("App Volumes", "Uygulama Sesleri"))
                         .size(11.0)
                         .color(palette.text_muted.to_iced())
                 ]
@@ -5538,25 +5690,25 @@ impl Application for CortenPanelApp {
             let patina_chips = row![
                 patina_chip(
                     PatinaVariant::Rust,
-                    "Pas",
+                    self.language.tr_en("Rust", "Pas"),
                     self.active_patina == PatinaVariant::Rust,
                     palette
                 ),
                 patina_chip(
                     PatinaVariant::Verdigris,
-                    "Zümrüt",
+                    self.language.tr_en("Verdigris", "Zümrüt"),
                     self.active_patina == PatinaVariant::Verdigris,
                     palette
                 ),
                 patina_chip(
                     PatinaVariant::Titanium,
-                    "Titanyum",
+                    self.language.tr_en("Titanium", "Titanyum"),
                     self.active_patina == PatinaVariant::Titanium,
                     palette
                 ),
                 patina_chip(
                     PatinaVariant::Molten,
-                    "Akkor",
+                    self.language.tr_en("Molten", "Akkor"),
                     self.active_patina == PatinaVariant::Molten,
                     palette
                 ),
@@ -5567,9 +5719,12 @@ impl Application for CortenPanelApp {
             let patina_box = container(
                 iced::widget::column![
                     row![
-                        text("Corten Patina & Renk Teması")
-                            .size(11.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(self.language.tr_en(
+                            "Corten Patina & Accent Theme",
+                            "Corten Patina & Renk Teması",
+                        ))
+                        .size(11.0)
+                        .color(palette.text_muted.to_iced()),
                         horizontal_space(),
                         text(self.active_patina.name())
                             .size(10.0)
@@ -5995,7 +6150,9 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                             row![
                                 text(
-                                    if self.weather_report.condition.contains("Bulut")
+                                    if self.weather_report.condition.contains("Cloud")
+                                        || self.weather_report.condition.contains("Rain")
+                                        || self.weather_report.condition.contains("Bulut")
                                         || self.weather_report.condition.contains("Yağmur")
                                     {
                                         Icon::CLOUD
@@ -6021,10 +6178,17 @@ impl Application for CortenPanelApp {
                                     .font(LUCIDE_FONT)
                                     .size(11.0)
                                     .color(palette.primary.to_iced()),
-                                text(format!(
-                                    "{}: %{}",
-                                    t.weather_humidity, self.weather_report.humidity
-                                ))
+                                text(if self.language == Language::Tr {
+                                    format!(
+                                        "{}: %{}",
+                                        t.weather_humidity, self.weather_report.humidity
+                                    )
+                                } else {
+                                    format!(
+                                        "{}: {}%",
+                                        t.weather_humidity, self.weather_report.humidity
+                                    )
+                                })
                                 .size(11.0)
                                 .color(palette.text_muted.to_iced()),
                             ]
@@ -6035,10 +6199,17 @@ impl Application for CortenPanelApp {
                                     .font(LUCIDE_FONT)
                                     .size(11.0)
                                     .color(palette.text_muted.to_iced()),
-                                text(format!(
-                                    "{}: {} km/s",
-                                    t.weather_wind, self.weather_report.wind_kmh
-                                ))
+                                text(if self.language == Language::Tr {
+                                    format!(
+                                        "{}: {} km/s",
+                                        t.weather_wind, self.weather_report.wind_kmh
+                                    )
+                                } else {
+                                    format!(
+                                        "{}: {} km/h",
+                                        t.weather_wind, self.weather_report.wind_kmh
+                                    )
+                                })
                                 .size(11.0)
                                 .color(palette.text_muted.to_iced()),
                             ]
@@ -6103,23 +6274,44 @@ impl Application for CortenPanelApp {
             let current_day = now.day();
             let current_month = now.month();
             let current_year = now.year();
-            let month_name = match current_month {
-                1 => "Ocak",
-                2 => "Şubat",
-                3 => "Mart",
-                4 => "Nisan",
-                5 => "Mayıs",
-                6 => "Haziran",
-                7 => "Temmuz",
-                8 => "Ağustos",
-                9 => "Eylül",
-                10 => "Ekim",
-                11 => "Kasım",
-                _ => "Aralık",
+            let month_name = if self.language == Language::Tr {
+                match current_month {
+                    1 => "Ocak",
+                    2 => "Şubat",
+                    3 => "Mart",
+                    4 => "Nisan",
+                    5 => "Mayıs",
+                    6 => "Haziran",
+                    7 => "Temmuz",
+                    8 => "Ağustos",
+                    9 => "Eylül",
+                    10 => "Ekim",
+                    11 => "Kasım",
+                    _ => "Aralık",
+                }
+            } else {
+                match current_month {
+                    1 => "January",
+                    2 => "February",
+                    3 => "March",
+                    4 => "April",
+                    5 => "May",
+                    6 => "June",
+                    7 => "July",
+                    8 => "August",
+                    9 => "September",
+                    10 => "October",
+                    11 => "November",
+                    _ => "December",
+                }
             };
             let month_title = format!("{} {}", month_name, current_year);
 
-            let weekdays = ["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"];
+            let weekdays = if self.language == Language::Tr {
+                ["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"]
+            } else {
+                ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+            };
             let weekday_row = row(weekdays.iter().map(|&w| {
                 container(text(w).size(11.0).color(palette.text_muted.to_iced()))
                     .width(Length::Fixed(40.0))
@@ -6246,12 +6438,15 @@ impl Application for CortenPanelApp {
                 .into()
         } else if self.show_clipboard_modal {
             let title_row = row![
-                text("Pano Geçmişi (Super+V)")
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                text(
+                    self.language
+                        .tr_en("Clipboard History (Super+V)", "Pano Geçmişi (Super+V)"),
+                )
+                .size(13.0)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(
-                    text("Tümünü Temizle")
+                    text(self.language.tr_en("Clear All", "Tümünü Temizle"))
                         .size(11.0)
                         .color(palette.danger.to_iced())
                 )
@@ -6265,19 +6460,42 @@ impl Application for CortenPanelApp {
             ]
             .align_y(Alignment::Center);
 
-            let search_input = text_input("Panoda ara...", &self.clipboard_search)
-                .on_input(Message::ClipboardSearchChanged)
-                .padding([6, 10])
-                .size(12.0)
-                .style(move |_, status| {
-                    corten_theme::iced_styles::corten_text_input_style(palette, status)
-                });
+            let search_input = text_input(
+                self.language.tr_en("Search clipboard...", "Panoda ara..."),
+                &self.clipboard_search,
+            )
+            .on_input(Message::ClipboardSearchChanged)
+            .padding([6, 10])
+            .size(12.0)
+            .style(move |_, status| {
+                corten_theme::iced_styles::corten_text_input_style(palette, status)
+            });
 
             let filter_tabs = row![
-                for_clip_tab("Tümü", "all", &self.clipboard_filter, palette),
-                for_clip_tab("Sabitlenen", "pinned", &self.clipboard_filter, palette),
-                for_clip_tab("Renkler", "color", &self.clipboard_filter, palette),
-                for_clip_tab("Görseller", "image", &self.clipboard_filter, palette),
+                for_clip_tab(
+                    self.language.tr_en("All", "Tümü"),
+                    "all",
+                    &self.clipboard_filter,
+                    palette,
+                ),
+                for_clip_tab(
+                    self.language.tr_en("Pinned", "Sabitlenen"),
+                    "pinned",
+                    &self.clipboard_filter,
+                    palette,
+                ),
+                for_clip_tab(
+                    self.language.tr_en("Colors", "Renkler"),
+                    "color",
+                    &self.clipboard_filter,
+                    palette,
+                ),
+                for_clip_tab(
+                    self.language.tr_en("Images", "Görseller"),
+                    "image",
+                    &self.clipboard_filter,
+                    palette,
+                ),
             ]
             .spacing(4);
 
@@ -6293,7 +6511,9 @@ impl Application for CortenPanelApp {
                             .contains(&self.clipboard_search.to_lowercase());
                     let is_pin = self.pinned_clipboard.contains(text);
                     let is_hex = is_hex_color_entry(text);
-                    let is_img = text.starts_with("[IMG:") || text.ends_with(".png");
+                    let is_img = text.starts_with("[IMG:")
+                        || text.starts_with("[Image:")
+                        || text.ends_with(".png");
                     let tab_ok = match self.clipboard_filter.as_str() {
                         "pinned" => is_pin,
                         "color" => is_hex,
@@ -6309,8 +6529,12 @@ impl Application for CortenPanelApp {
             if filtered_items.is_empty() {
                 items_col = items_col.push(corten_theme::iced_styles::empty_state_card(
                     Icon::CLIPBOARD,
-                    "Pano öğesi bulunamadı",
-                    "Kopyaladığınız metinler, renkler ve görseller burada görünür",
+                    self.language
+                        .tr_en("No clipboard items found", "Pano öğesi bulunamadı"),
+                    self.language.tr_en(
+                        "Copied text, colors, and images will appear here",
+                        "Kopyaladığınız metinler, renkler ve görseller burada görünür",
+                    ),
                     palette,
                 ));
             } else {
@@ -6435,12 +6659,15 @@ impl Application for CortenPanelApp {
                 .into()
         } else if self.show_notification_center {
             let title_row = row![
-                text("Bildirim Merkezi")
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                text(
+                    self.language
+                        .tr_en("Notification Center", "Bildirim Merkezi")
+                )
+                .size(13.0)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(
-                    text("Tümünü Temizle")
+                    text(self.language.tr_en("Clear All", "Tümünü Temizle"))
                         .size(11.0)
                         .color(palette.danger.to_iced())
                 )
@@ -6458,9 +6685,12 @@ impl Application for CortenPanelApp {
             if self.notification_history.is_empty() {
                 notes_col = notes_col.push(
                     container(
-                        text("Yeni bildirim yok.")
-                            .size(12.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("No new notifications.", "Yeni bildirim yok."),
+                        )
+                        .size(12.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .padding([24, 10])
                     .center_x(Length::Fill),
@@ -6526,12 +6756,12 @@ impl Application for CortenPanelApp {
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.primary.to_iced()),
-                text("İndirilenler")
+                text(self.language.tr_en("Downloads", "İndirilenler"))
                     .size(13.0)
                     .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(
-                    text("Tümünü Göster")
+                    text(self.language.tr_en("Show All", "Tümünü Göster"))
                         .size(11.0)
                         .color(palette.primary.to_iced())
                 )
@@ -6550,9 +6780,12 @@ impl Application for CortenPanelApp {
             if self.downloads_items.is_empty() {
                 dl_col = dl_col.push(
                     container(
-                        text("İndirilen dosya bulunamadı.")
-                            .size(12.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("No downloaded files found.", "İndirilen dosya bulunamadı."),
+                        )
+                        .size(12.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .padding([20, 10])
                     .center_x(Length::Fill),
@@ -6576,7 +6809,9 @@ impl Application for CortenPanelApp {
                             ]
                             .spacing(1)
                             .width(Length::Fill),
-                            text("Aç ↵").size(10.0).color(palette.primary.to_iced()),
+                            text(self.language.tr_en("Open ↵", "Aç ↵"))
+                                .size(10.0)
+                                .color(palette.primary.to_iced()),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -6629,10 +6864,16 @@ impl Application for CortenPanelApp {
                     DockMenuTarget::Pinned(app, idx) => {
                         let title = match app {
                             ActiveApp::Terminal => "Terminal",
-                            ActiveApp::Files => "Dosya Yöneticisi",
-                            ActiveApp::Settings => "Sistem Ayarları",
-                            ActiveApp::Browser => "Web Tarayıcısı",
-                            ActiveApp::Editor => "Kod Düzenleyici",
+                            ActiveApp::Files => self.language.tr_en("Files", "Dosya Yöneticisi"),
+                            ActiveApp::Settings => {
+                                self.language.tr_en("Settings", "Sistem Ayarları")
+                            }
+                            ActiveApp::Browser => {
+                                self.language.tr_en("Web Browser", "Web Tarayıcısı")
+                            }
+                            ActiveApp::Editor => {
+                                self.language.tr_en("Code Editor", "Kod Düzenleyici")
+                            }
                             ActiveApp::Ai => "Corten AI",
                             ActiveApp::Forge => "Corten Forge",
                         };
@@ -6696,9 +6937,9 @@ impl Application for CortenPanelApp {
 
             let status_badge = container(
                 text(if is_running {
-                    "Çalışıyor"
+                    self.language.tr_en("Running", "Çalışıyor")
                 } else {
-                    "Hazır"
+                    self.language.tr_en("Ready", "Hazır")
                 })
                 .size(9.5)
                 .font(corten_theme::NOTO_SANS_MEDIUM)
@@ -6777,7 +7018,7 @@ impl Application for CortenPanelApp {
 
             if !app_windows.is_empty() {
                 menu_items = menu_items.push(
-                    text("AÇIK PENCERELER")
+                    text(self.language.tr_en("OPEN WINDOWS", "AÇIK PENCERELER"))
                         .size(9.5)
                         .color(palette.text_muted.to_iced()),
                 );
@@ -6803,7 +7044,7 @@ impl Application for CortenPanelApp {
                                 .size(11.5)
                                 .color(palette.text_primary.to_iced())
                                 .width(Length::Fill),
-                            text(format!("M{ws}"))
+                            text(format!("W{ws}"))
                                 .size(9.5)
                                 .font(iced::Font::MONOSPACE)
                                 .color(palette.text_muted.to_iced()),
@@ -6845,7 +7086,7 @@ impl Application for CortenPanelApp {
                         .font(LUCIDE_FONT)
                         .size(13.0)
                         .color(palette.primary.to_iced()),
-                    text("Yeni Pencere Aç")
+                    text(self.language.tr_en("New Window", "Yeni Pencere Aç"))
                         .size(12.0)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -6879,9 +7120,12 @@ impl Application for CortenPanelApp {
                             .font(LUCIDE_FONT)
                             .size(13.0)
                             .color(palette.text_muted.to_iced()),
-                        text("Öne Getir / Odaklan")
-                            .size(12.0)
-                            .color(palette.text_primary.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("Focus / Bring Forward", "Öne Getir / Odaklan"),
+                        )
+                        .size(12.0)
+                        .color(palette.text_primary.to_iced()),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
@@ -6913,7 +7157,7 @@ impl Application for CortenPanelApp {
                     button(
                         row![
                             text("◀").size(11.0),
-                            text(" Sola")
+                            text(self.language.tr_en(" Left", " Sola"))
                                 .size(11.0)
                                 .color(palette.text_primary.to_iced())
                         ]
@@ -6945,7 +7189,7 @@ impl Application for CortenPanelApp {
                     }),
                     button(
                         row![
-                            text("Sağa ")
+                            text(self.language.tr_en("Right ", "Sağa "))
                                 .size(11.0)
                                 .color(palette.text_primary.to_iced()),
                             text("▶").size(11.0)
@@ -6991,9 +7235,9 @@ impl Application for CortenPanelApp {
                         .size(13.0)
                         .color(palette.primary.to_iced()),
                     text(if is_pinned {
-                        "Dock'tan Kaldır"
+                        self.language.tr_en("Unpin from Dock", "Dock'tan Kaldır")
                     } else {
-                        "Dock'a Sabitle"
+                        self.language.tr_en("Pin to Dock", "Dock'a Sabitle")
                     })
                     .size(12.0)
                     .color(palette.text_primary.to_iced()),
@@ -7032,9 +7276,11 @@ impl Application for CortenPanelApp {
                         .size(13.0)
                         .color(palette.text_muted.to_iced()),
                     text(if is_dodge {
-                        "Akıllı Gizlenme: Açık"
+                        self.language
+                            .tr_en("Smart Hide: On", "Akıllı Gizlenme: Açık")
                     } else {
-                        "Akıllı Gizlenme: Kapalı"
+                        self.language
+                            .tr_en("Smart Hide: Off", "Akıllı Gizlenme: Kapalı")
                     })
                     .size(12.0)
                     .color(palette.text_primary.to_iced()),
@@ -7070,10 +7316,13 @@ impl Application for CortenPanelApp {
                             .font(LUCIDE_FONT)
                             .size(13.0)
                             .color(palette.danger.to_iced()),
-                        text("Pencereyi Kapat / Sonlandır")
-                            .size(12.0)
-                            .color(palette.danger.to_iced())
-                            .width(Length::Fill),
+                        text(
+                            self.language
+                                .tr_en("Close / Quit", "Pencereyi Kapat / Sonlandır")
+                        )
+                        .size(12.0)
+                        .color(palette.danger.to_iced())
+                        .width(Length::Fill),
                         text("Alt+F4")
                             .size(9.5)
                             .font(iced::Font::MONOSPACE)
@@ -7140,12 +7389,15 @@ impl Application for CortenPanelApp {
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.primary.to_iced()),
-                text("Mini Görev Yöneticisi")
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                text(
+                    self.language
+                        .tr_en("Mini Task Manager", "Mini Görev Yöneticisi")
+                )
+                .size(13.0)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(
-                    text("Tümünü Aç ↗")
+                    text(self.language.tr_en("Open All ↗", "Tümünü Aç ↗"))
                         .size(11.0)
                         .color(palette.primary.to_iced())
                 )
@@ -7161,10 +7413,17 @@ impl Application for CortenPanelApp {
             .align_y(Alignment::Center);
 
             let mem_bar = row![
-                text(format!(
-                    "Bellek: {} MB / {} MB (%{:.0})",
-                    self.memory_summary.0, self.memory_summary.1, self.memory_summary.2
-                ))
+                text(if self.language == Language::Tr {
+                    format!(
+                        "Bellek: {} MB / {} MB (%{:.0})",
+                        self.memory_summary.0, self.memory_summary.1, self.memory_summary.2
+                    )
+                } else {
+                    format!(
+                        "Memory: {} MB / {} MB ({:.0}%)",
+                        self.memory_summary.0, self.memory_summary.1, self.memory_summary.2
+                    )
+                })
                 .size(11.0)
                 .color(palette.text_muted.to_iced()),
             ];
@@ -7173,9 +7432,12 @@ impl Application for CortenPanelApp {
             if self.top_processes.is_empty() {
                 proc_col = proc_col.push(
                     container(
-                        text("Süreç bilgisi yükleniyor...")
-                            .size(12.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("Loading processes...", "Süreç bilgisi yükleniyor..."),
+                        )
+                        .size(12.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .padding([15, 10])
                     .center_x(Length::Fill),
@@ -7194,7 +7456,7 @@ impl Application for CortenPanelApp {
                         ]
                         .width(Length::Fill),
                         button(
-                            text("✕ Sonlandır")
+                            text(self.language.tr_en("✕ Kill", "✕ Sonlandır"))
                                 .size(10.0)
                                 .color(palette.danger.to_iced())
                         )
@@ -7295,10 +7557,14 @@ impl Application for CortenPanelApp {
 
             let header = row![
                 app_icon_view,
-                text(format!("Pencere Önizlemesi ({})", target_app_id))
-                    .size(13.0)
-                    .font(corten_theme::NOTO_SANS_BOLD)
-                    .color(palette.text_primary.to_iced()),
+                text(if self.language == Language::Tr {
+                    format!("Pencere Önizlemesi ({})", target_app_id)
+                } else {
+                    format!("Window Preview ({})", target_app_id)
+                })
+                .size(13.0)
+                .font(corten_theme::NOTO_SANS_BOLD)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(text("✕").size(12.0).color(palette.text_muted.to_iced()))
                     .padding([2, 5])
@@ -7312,9 +7578,12 @@ impl Application for CortenPanelApp {
             if matching_windows.is_empty() {
                 win_row = win_row.push(
                     container(
-                        text("Açık pencere bulunamadı.")
-                            .size(12.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("No open windows found.", "Açık pencere bulunamadı."),
+                        )
+                        .size(12.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .padding([15, 10])
                     .center_x(Length::Fill),
@@ -7360,7 +7629,7 @@ impl Application for CortenPanelApp {
                                     .font(LUCIDE_FONT)
                                     .size(14.0)
                                     .color(palette.primary.to_iced()),
-                                text("Belgeler")
+                                text(self.language.tr_en("Documents", "Belgeler"))
                                     .size(7.0)
                                     .color(palette.text_muted.to_iced())
                             ]
@@ -7370,7 +7639,7 @@ impl Application for CortenPanelApp {
                                     .font(LUCIDE_FONT)
                                     .size(14.0)
                                     .color(palette.primary.to_iced()),
-                                text("İndirilen")
+                                text(self.language.tr_en("Downloads", "İndirilen"))
                                     .size(7.0)
                                     .color(palette.text_muted.to_iced())
                             ]
@@ -7380,7 +7649,7 @@ impl Application for CortenPanelApp {
                                     .font(LUCIDE_FONT)
                                     .size(14.0)
                                     .color(palette.primary.to_iced()),
-                                text("Resimler")
+                                text(self.language.tr_en("Pictures", "Resimler"))
                                     .size(7.0)
                                     .color(palette.text_muted.to_iced())
                             ]
@@ -7393,7 +7662,7 @@ impl Application for CortenPanelApp {
                     } else if lower_aid.contains("setting") {
                         column![
                             row![
-                                text("Ses:").size(8.0),
+                                text(self.language.tr_en("Volume:", "Ses:")).size(8.0),
                                 horizontal_space(),
                                 text("80%").size(8.0).color(palette.primary.to_iced())
                             ],
@@ -7411,7 +7680,7 @@ impl Application for CortenPanelApp {
                                     ..Default::default()
                                 }),
                             row![
-                                text("Parlaklık:").size(8.0),
+                                text(self.language.tr_en("Brightness:", "Parlaklık:")).size(8.0),
                                 horizontal_space(),
                                 text("100%").size(8.0).color(palette.primary.to_iced())
                             ],
@@ -7424,9 +7693,13 @@ impl Application for CortenPanelApp {
                             text(title_clipped.clone())
                                 .size(9.0)
                                 .color(palette.text_primary.to_iced()),
-                            text(format!("Pencere ID #{}", win_id_val))
-                                .size(8.0)
-                                .color(palette.text_muted.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("Pencere ID #{}", win_id_val)
+                            } else {
+                                format!("Window ID #{}", win_id_val)
+                            })
+                            .size(8.0)
+                            .color(palette.text_muted.to_iced()),
                         ]
                         .spacing(3)
                         .padding(6)
@@ -7476,11 +7749,17 @@ impl Application for CortenPanelApp {
                                 ..Default::default()
                             }),
                         row![
-                            text(format!("Masaüstü {}", ws))
-                                .size(9.0)
-                                .color(palette.text_muted.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("Masaüstü {}", ws)
+                            } else {
+                                format!("Workspace {}", ws)
+                            })
+                            .size(9.0)
+                            .color(palette.text_muted.to_iced()),
                             horizontal_space(),
-                            text("Odaklan").size(9.0).color(palette.primary.to_iced()),
+                            text(self.language.tr_en("Focus", "Odaklan"))
+                                .size(9.0)
+                                .color(palette.primary.to_iced()),
                         ]
                         .padding([3, 6])
                         .align_y(Alignment::Center),
@@ -7555,9 +7834,12 @@ impl Application for CortenPanelApp {
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.primary.to_iced()),
-                text("Canlı Ağ ve Trafik Detayı")
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                text(self.language.tr_en(
+                    "Live Network & Traffic Details",
+                    "Canlı Ağ ve Trafik Detayı"
+                ),)
+                .size(13.0)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(text("✕").size(12.0).color(palette.text_muted.to_iced()))
                     .padding([2, 5])
@@ -7569,9 +7851,9 @@ impl Application for CortenPanelApp {
 
             let status_row = row![
                 text(if *is_online {
-                    "Bağlı"
+                    self.language.tr_en("Connected", "Bağlı")
                 } else {
-                    "Çevrimdışı"
+                    self.language.tr_en("Offline", "Çevrimdışı")
                 })
                 .size(12.0)
                 .font(corten_theme::NOTO_SANS_MEDIUM)
@@ -7590,7 +7872,7 @@ impl Application for CortenPanelApp {
             let speed_boxes = row![
                 container(
                     column![
-                        text("İNDİRME (RX)")
+                        text(self.language.tr_en("DOWNLOAD (RX)", "İNDİRME (RX)"))
                             .size(10.0)
                             .color(palette.text_muted.to_iced()),
                         text(&self.net_speed_display.0)
@@ -7613,7 +7895,7 @@ impl Application for CortenPanelApp {
                 }),
                 container(
                     column![
-                        text("YÜKLEME (TX)")
+                        text(self.language.tr_en("UPLOAD (TX)", "YÜKLEME (TX)"))
                             .size(10.0)
                             .color(palette.text_muted.to_iced()),
                         text(&self.net_speed_display.1)
@@ -7694,10 +7976,13 @@ impl Application for CortenPanelApp {
                 };
 
             let header = row![
-                text("Masaüstü Hızlı Tuvali (Desktop Canvas)")
-                    .size(13.0)
-                    .font(corten_theme::NOTO_SANS_BOLD)
-                    .color(palette.text_primary.to_iced()),
+                text(
+                    self.language
+                        .tr_en("Desktop Canvas", "Masaüstü Hızlı Tuvali (Desktop Canvas)"),
+                )
+                .size(13.0)
+                .font(corten_theme::NOTO_SANS_BOLD)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(text("✕").size(12.0).color(palette.text_muted.to_iced()))
                     .padding([2, 5])
@@ -7713,17 +7998,23 @@ impl Application for CortenPanelApp {
                         .size(16.0)
                         .color(palette.primary.to_iced()),
                     column![
-                        text("Duvarkağıdı & Ambiance Uyum")
-                            .size(12.0)
-                            .color(palette.text_primary.to_iced()),
-                        text("Canlı Renk & Atmosferik Senkronizasyon")
-                            .size(9.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("Wallpaper & Ambiance Sync", "Duvarkağıdı & Ambiance Uyum"),
+                        )
+                        .size(12.0)
+                        .color(palette.text_primary.to_iced()),
+                        text(self.language.tr_en(
+                            "Live Color & Atmospheric Sync",
+                            "Canlı Renk & Atmosferik Senkronizasyon",
+                        ))
+                        .size(9.0)
+                        .color(palette.text_muted.to_iced()),
                     ]
                     .spacing(1),
                     horizontal_space(),
                     button(
-                        text("‹ Önceki")
+                        text(self.language.tr_en("‹ Previous", "‹ Önceki"))
                             .size(11.0)
                             .color(palette.text_primary.to_iced())
                     )
@@ -7744,7 +8035,7 @@ impl Application for CortenPanelApp {
                     })
                     .on_press(Message::TriggerWallpaperCycle),
                     button(
-                        text("Sonraki ›")
+                        text(self.language.tr_en("Next ›", "Sonraki ›"))
                             .size(11.0)
                             .color(palette.on_primary().to_iced())
                     )
@@ -7784,7 +8075,7 @@ impl Application for CortenPanelApp {
             let tools_grid = row![
                 hub_action_btn(
                     Icon::CAMERA,
-                    "Ekran Kesiti",
+                    self.language.tr_en("Screenshot", "Ekran Kesiti"),
                     Message::LaunchCommand("corten-snipper".into()),
                     palette
                 ),
@@ -7796,13 +8087,13 @@ impl Application for CortenPanelApp {
                 ),
                 hub_action_btn(
                     Icon::FOLDER,
-                    "Dosyalar",
+                    self.language.tr_en("Files", "Dosyalar"),
                     Message::LaunchCommand("corten-files".into()),
                     palette
                 ),
                 hub_action_btn(
                     Icon::ACTIVITY,
-                    "Monitör",
+                    self.language.tr_en("Monitor", "Monitör"),
                     Message::OpenFullTaskManager,
                     palette
                 ),
@@ -7816,25 +8107,32 @@ impl Application for CortenPanelApp {
                         .font(LUCIDE_FONT)
                         .size(14.0)
                         .color(palette.primary.to_iced()),
-                    text("Bileşen Galerisi (Widget Çekmecesi)")
-                        .size(11.0)
-                        .color(palette.text_primary.to_iced()),
+                    text(self.language.tr_en(
+                        "Widget Gallery (Drawer)",
+                        "Bileşen Galerisi (Widget Çekmecesi)",
+                    ))
+                    .size(11.0)
+                    .color(palette.text_primary.to_iced()),
                     horizontal_space(),
-                    container(text("GALERİ").size(9.0).color(palette.primary.to_iced()))
-                        .padding([2, 5])
-                        .style(move |_| container::Style {
-                            background: Some(iced::Background::Color(iced::Color::from_rgba(
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                0.20
-                            ))),
-                            border: iced::Border {
-                                radius: iced::border::Radius::from(4.0),
-                                ..Default::default()
-                            },
+                    container(
+                        text(self.language.tr_en("GALLERY", "GALERİ"))
+                            .size(9.0)
+                            .color(palette.primary.to_iced())
+                    )
+                    .padding([2, 5])
+                    .style(move |_| container::Style {
+                        background: Some(iced::Background::Color(iced::Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.20
+                        ))),
+                        border: iced::Border {
+                            radius: iced::border::Radius::from(4.0),
                             ..Default::default()
-                        }),
+                        },
+                        ..Default::default()
+                    }),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -7864,9 +8162,12 @@ impl Application for CortenPanelApp {
                         .font(LUCIDE_FONT)
                         .size(14.0)
                         .color(palette.primary.to_iced()),
-                    text("Masaüstü HUD Göstergelerini Değiştir (Zen Modu)")
-                        .size(11.0)
-                        .color(palette.text_primary.to_iced()),
+                    text(self.language.tr_en(
+                        "Toggle Desktop HUD Widgets (Zen Mode)",
+                        "Masaüstü HUD Göstergelerini Değiştir (Zen Modu)",
+                    ))
+                    .size(11.0)
+                    .color(palette.text_primary.to_iced()),
                     horizontal_space(),
                     container(text("HUD").size(9.0).color(palette.primary.to_iced()))
                         .padding([2, 5])
@@ -7951,47 +8252,51 @@ impl Application for CortenPanelApp {
                     .font(LUCIDE_FONT)
                     .size(14.0)
                     .color(palette.primary.to_iced()),
-                text_input("Uygulama ara...", &self.drawer_search)
-                    .on_input(Message::DrawerSearchChanged)
-                    .padding([7, 12])
-                    .size(13.0)
-                    .width(Length::Fill)
-                    .style(move |_, status| {
-                        let focused = matches!(status, text_input::Status::Focused);
-                        let hovered = matches!(status, text_input::Status::Hovered);
-                        text_input::Style {
-                            background: iced::Background::Color(iced::Color::from_rgba(
-                                1.0,
-                                1.0,
-                                1.0,
-                                if focused {
-                                    0.10
-                                } else if hovered {
-                                    0.08
-                                } else {
-                                    0.06
-                                },
-                            )),
-                            border: iced::Border {
-                                color: if focused {
-                                    palette.primary.to_iced()
-                                } else {
-                                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.14)
-                                },
-                                width: if focused { 1.5 } else { 1.0 },
-                                radius: iced::border::Radius::from(10.0),
+                text_input(
+                    self.language
+                        .tr_en("Search applications...", "Uygulama ara..."),
+                    &self.drawer_search,
+                )
+                .on_input(Message::DrawerSearchChanged)
+                .padding([7, 12])
+                .size(13.0)
+                .width(Length::Fill)
+                .style(move |_, status| {
+                    let focused = matches!(status, text_input::Status::Focused);
+                    let hovered = matches!(status, text_input::Status::Hovered);
+                    text_input::Style {
+                        background: iced::Background::Color(iced::Color::from_rgba(
+                            1.0,
+                            1.0,
+                            1.0,
+                            if focused {
+                                0.10
+                            } else if hovered {
+                                0.08
+                            } else {
+                                0.06
                             },
-                            icon: palette.text_muted.to_iced(),
-                            placeholder: palette.text_muted.to_iced(),
-                            value: palette.text_primary.to_iced(),
-                            selection: iced::Color::from_rgba(
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                0.35,
-                            ),
-                        }
-                    }),
+                        )),
+                        border: iced::Border {
+                            color: if focused {
+                                palette.primary.to_iced()
+                            } else {
+                                iced::Color::from_rgba(1.0, 1.0, 1.0, 0.14)
+                            },
+                            width: if focused { 1.5 } else { 1.0 },
+                            radius: iced::border::Radius::from(10.0),
+                        },
+                        icon: palette.text_muted.to_iced(),
+                        placeholder: palette.text_muted.to_iced(),
+                        value: palette.text_primary.to_iced(),
+                        selection: iced::Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.35,
+                        ),
+                    }
+                }),
                 button(
                     text(Icon::X)
                         .font(LUCIDE_FONT)
@@ -8019,11 +8324,11 @@ impl Application for CortenPanelApp {
             .width(Length::Fill);
 
             let cats = [
-                ("all", "Tümü"),
-                ("internet", "İnternet"),
-                ("dev", "Geliştirme"),
-                ("media", "Medya"),
-                ("system", "Sistem"),
+                ("all", self.language.tr_en("All", "Tümü")),
+                ("internet", self.language.tr_en("Internet", "İnternet")),
+                ("dev", self.language.tr_en("Development", "Geliştirme")),
+                ("media", self.language.tr_en("Media", "Medya")),
+                ("system", self.language.tr_en("System", "Sistem")),
             ];
             let mut cat_row = row![].spacing(6).align_y(Alignment::Center);
             for (code, label) in cats {
@@ -8071,9 +8376,12 @@ impl Application for CortenPanelApp {
             let grid_content: Element<'_, Self::Message> =
                 if self.drawer_loading && self.drawer_apps.is_empty() {
                     container(
-                        text("Uygulamalar yükleniyor...")
-                            .size(13.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            self.language
+                                .tr_en("Loading applications...", "Uygulamalar yükleniyor..."),
+                        )
+                        .size(13.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .width(Length::Fill)
                     .height(Length::Fixed(280.0))
@@ -8082,9 +8390,12 @@ impl Application for CortenPanelApp {
                     .into()
                 } else if filtered.is_empty() {
                     container(
-                        text("Eşleşen uygulama bulunamadı")
-                            .size(13.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(self.language.tr_en(
+                            "No matching applications found",
+                            "Eşleşen uygulama bulunamadı",
+                        ))
+                        .size(13.0)
+                        .color(palette.text_muted.to_iced()),
                     )
                     .width(Length::Fill)
                     .height(Length::Fixed(280.0))
@@ -8299,9 +8610,13 @@ impl Application for CortenPanelApp {
                         container(
                             row![
                                 text("⊞").size(14.0).color(palette.primary.to_iced()),
-                                text(format!("Masaüstü {}", ws))
-                                    .size(12.0)
-                                    .color(palette.text_primary.to_iced()),
+                                text(if self.language == Language::Tr {
+                                    format!("Masaüstü {}", ws)
+                                } else {
+                                    format!("Workspace {}", ws)
+                                })
+                                .size(12.0)
+                                .color(palette.text_primary.to_iced()),
                                 ws_chips,
                             ]
                             .spacing(10)
@@ -8364,9 +8679,17 @@ impl Application for CortenPanelApp {
                     }),
                     OsdKind::MicMute(is_muted) => {
                         let (icon, label, color) = if *is_muted {
-                            (Icon::SHIELD, "Mikrofon Susturuldu", palette.danger)
+                            (
+                                Icon::SHIELD,
+                                self.language.tr_en("Mic Muted", "Mikrofon Susturuldu"),
+                                palette.danger,
+                            )
                         } else {
-                            (Icon::MIC, "Mikrofon Aktif", palette.success)
+                            (
+                                Icon::MIC,
+                                self.language.tr_en("Mic Active", "Mikrofon Aktif"),
+                                palette.success,
+                            )
                         };
                         container(
                             row![
@@ -8392,9 +8715,13 @@ impl Application for CortenPanelApp {
                                 .font(LUCIDE_FONT)
                                 .size(15.0)
                                 .color(palette.warning.to_iced()),
-                            text(format!("Düşük Pil Uyarısı: %{} (Şarja Takın)", pct))
-                                .size(12.0)
-                                .color(palette.warning.to_iced()),
+                            text(if self.language == Language::Tr {
+                                format!("Düşük Pil Uyarısı: %{} (Şarja Takın)", pct)
+                            } else {
+                                format!("Low Battery Warning: {}% (Plug In Charger)", pct)
+                            })
+                            .size(12.0)
+                            .color(palette.warning.to_iced()),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -8412,8 +8739,8 @@ impl Application for CortenPanelApp {
                             _ => Icon::VOLUME,
                         };
                         let label = match kind {
-                            OsdKind::Volume => "Ses",
-                            OsdKind::Brightness => "Parlaklık",
+                            OsdKind::Volume => self.language.tr_en("Volume", "Ses"),
+                            OsdKind::Brightness => self.language.tr_en("Brightness", "Parlaklık"),
                             _ => "",
                         };
                         let fill_pct = (self.osd_display_level / 100.0).clamp(0.0, 1.0);
@@ -8472,7 +8799,7 @@ impl Application for CortenPanelApp {
                         let mut win_cards = row![].spacing(8).align_y(Alignment::Center);
                         for (app_id, title, is_active) in windows {
                             let app_name = if app_id.is_empty() {
-                                "Uygulama"
+                                self.language.tr_en("Application", "Uygulama")
                             } else {
                                 app_id.as_str()
                             };

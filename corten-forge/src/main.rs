@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::iced_styles::card_style;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BYTES, Palette, PatinaVariant,
@@ -100,6 +101,7 @@ pub struct CortenForgeApp {
     log_rx: Option<Arc<Mutex<UnboundedReceiver<String>>>>,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
     icon_handles: HashMap<String, image::Handle>,
     icons_requested: HashSet<String>,
     detail_screenshots: HashMap<String, Vec<(image::Handle, Option<String>)>>,
@@ -110,9 +112,24 @@ pub struct CortenForgeApp {
 
 impl Default for CortenForgeApp {
     fn default() -> Self {
-        let active_patina = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-            .map(|c| PatinaVariant::from_code(&c.get().patina))
-            .unwrap_or(PatinaVariant::Rust);
+        let (active_patina, theme_mode, language) =
+            ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                .map(|c| {
+                    let cfg = c.get();
+                    (
+                        PatinaVariant::from_code(&cfg.patina),
+                        match cfg.theme_mode {
+                            corten_config::ThemeModeChoice::Light => ThemeMode::Light,
+                            corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
+                        },
+                        Language::from_code(&cfg.language),
+                    )
+                })
+                .unwrap_or((
+                    PatinaVariant::Rust,
+                    ThemeMode::Dark,
+                    Language::detect_system(),
+                ));
 
         Self {
             current_tab: NavigationTab::Discover,
@@ -125,10 +142,18 @@ impl Default for CortenForgeApp {
             selected_package: None,
             active_logs: Vec::new(),
             is_busy: true,
-            busy_message: Some("Yazılım kataloğu ve sistem paketleri taranıyor...".into()),
+            busy_message: Some(
+                language
+                    .tr_en(
+                        "Scanning software catalog and system packages...",
+                        "Yazılım kataloğu ve sistem paketleri taranıyor...",
+                    )
+                    .into(),
+            ),
             log_rx: None,
-            theme_mode: ThemeMode::Dark,
+            theme_mode,
             active_patina,
+            language,
             icon_handles: HashMap::new(),
             icons_requested: HashSet::new(),
             detail_screenshots: HashMap::new(),
@@ -349,7 +374,11 @@ impl CortenForgeApp {
                 let q = self.search_query.trim().to_string();
                 if !q.is_empty() {
                     self.is_busy = true;
-                    self.busy_message = Some(format!("'{}' için paketler aranıyor...", q));
+                    self.busy_message = Some(if self.language == Language::Tr {
+                        format!("'{}' için paketler aranıyor...", q)
+                    } else {
+                        format!("Searching packages for '{}'...", q)
+                    });
                     return Task::perform(
                         async move { PackageManager::search_packages(&q).await },
                         Message::SearchResultsLoaded,
@@ -392,10 +421,17 @@ impl CortenForgeApp {
             }
             Message::InstallRequested(pkg) => {
                 self.is_busy = true;
-                self.busy_message = Some(format!("{} kuruluyor...", pkg.name));
+                self.busy_message = Some(if self.language == Language::Tr {
+                    format!("{} kuruluyor...", pkg.name)
+                } else {
+                    format!("Installing {}...", pkg.name)
+                });
                 self.active_logs.clear();
-                self.active_logs
-                    .push(format!(">>> {} kurulumu başlatıldı...\n", pkg.name));
+                self.active_logs.push(if self.language == Language::Tr {
+                    format!(">>> {} kurulumu başlatıldı...\n", pkg.name)
+                } else {
+                    format!(">>> Starting installation of {}...\n", pkg.name)
+                });
 
                 let (tx, rx) = unbounded_channel();
                 self.log_rx = Some(Arc::new(Mutex::new(rx)));
@@ -408,10 +444,17 @@ impl CortenForgeApp {
             }
             Message::UninstallRequested(pkg) => {
                 self.is_busy = true;
-                self.busy_message = Some(format!("{} kaldırılıyor...", pkg.name));
+                self.busy_message = Some(if self.language == Language::Tr {
+                    format!("{} kaldırılıyor...", pkg.name)
+                } else {
+                    format!("Removing {}...", pkg.name)
+                });
                 self.active_logs.clear();
-                self.active_logs
-                    .push(format!(">>> {} kaldırma işlemi başlatıldı...\n", pkg.name));
+                self.active_logs.push(if self.language == Language::Tr {
+                    format!(">>> {} kaldırma işlemi başlatıldı...\n", pkg.name)
+                } else {
+                    format!(">>> Starting removal of {}...\n", pkg.name)
+                });
 
                 let (tx, rx) = unbounded_channel();
                 self.log_rx = Some(Arc::new(Mutex::new(rx)));
@@ -470,11 +513,21 @@ impl CortenForgeApp {
                 self.log_rx = None;
                 match res {
                     Ok(()) => {
-                        self.active_logs
-                            .push("\n>>> İşlem başarıyla tamamlandı.\n".into());
+                        self.active_logs.push(
+                            self.language
+                                .tr_en(
+                                    "\n>>> Operation completed successfully.\n",
+                                    "\n>>> İşlem başarıyla tamamlandı.\n",
+                                )
+                                .into(),
+                        );
                     }
                     Err(err) => {
-                        self.active_logs.push(format!("\n>>> Hata: {}\n", err));
+                        self.active_logs.push(if self.language == Language::Tr {
+                            format!("\n>>> Hata: {}\n", err)
+                        } else {
+                            format!("\n>>> Error: {}\n", err)
+                        });
                     }
                 }
                 // Refresh catalog and installed list
@@ -482,7 +535,14 @@ impl CortenForgeApp {
             }
             Message::RefreshAll => {
                 self.is_busy = true;
-                self.busy_message = Some("Sistem paketleri yenileniyor...".into());
+                self.busy_message = Some(
+                    self.language
+                        .tr_en(
+                            "Refreshing system packages...",
+                            "Sistem paketleri yenileniyor...",
+                        )
+                        .into(),
+                );
                 return Task::batch(vec![
                     Task::perform(
                         PackageManager::fetch_curated_catalog(),
@@ -505,6 +565,7 @@ impl CortenForgeApp {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                     };
+                    self.language = Language::from_code(&cfg.get().language);
                 }
             }
             Message::EventTriggered(_) => {}
@@ -557,7 +618,10 @@ impl CortenForgeApp {
             } else {
                 last_line.unwrap_or_default()
             };
-            let is_err = status_text.contains("Hata:") || status_text.contains("başarısız");
+            let is_err = status_text.contains("Error:")
+                || status_text.contains("failed")
+                || status_text.contains("Hata:")
+                || status_text.contains("başarısız");
             let accent = if is_err {
                 palette.danger.to_iced()
             } else if self.is_busy {
@@ -641,6 +705,7 @@ impl CortenForgeApp {
     // ─────────────────────────────────────────────────────────────────────────────
 
     fn render_sidebar<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
+        let lang = self.language;
         // App Branding
         let brand_block = column![
             row![
@@ -654,16 +719,19 @@ impl CortenForgeApp {
             ]
             .spacing(Spacing::XS)
             .align_y(Alignment::Center),
-            text("Wayland Yazılım & Paket Merkezi")
-                .size(11.0)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Wayland Software & Package Center",
+                "Wayland Yazılım & Paket Merkezi",
+            ))
+            .size(11.0)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
         // Navigation Items
         let nav_discover = Self::sidebar_nav_button(
             Icon::SPARKLES,
-            "Keşfet (Vitrin)",
+            lang.tr_en("Discover", "Keşfet (Vitrin)"),
             None,
             matches!(self.current_tab, NavigationTab::Discover),
             palette,
@@ -672,7 +740,7 @@ impl CortenForgeApp {
 
         let nav_installed = Self::sidebar_nav_button(
             Icon::DOWNLOAD,
-            "Yüklü Uygulamalar",
+            lang.tr_en("Installed Apps", "Yüklü Uygulamalar"),
             Some(self.installed.len()),
             matches!(self.current_tab, NavigationTab::Installed),
             palette,
@@ -681,7 +749,7 @@ impl CortenForgeApp {
 
         let nav_updates = Self::sidebar_nav_button(
             Icon::REFRESH,
-            "Güncellemeler",
+            lang.tr_en("Updates", "Güncellemeler"),
             if self.updates.is_empty() {
                 None
             } else {
@@ -693,19 +761,34 @@ impl CortenForgeApp {
         );
 
         // Categories Group
-        let cat_label = text("KATEGORİLER")
+        let cat_label = text(lang.tr_en("CATEGORIES", "KATEGORİLER"))
             .size(10.0)
             .color(palette.text_muted.to_iced());
 
         let categories_col = column![
             cat_label,
-            Self::category_nav_item(ProductCategory::Development, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::Graphics, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::AudioVideo, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::Productivity, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::System, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::Gaming, &self.current_tab, palette),
-            Self::category_nav_item(ProductCategory::Internet, &self.current_tab, palette),
+            Self::category_nav_item(
+                ProductCategory::Development,
+                &self.current_tab,
+                lang,
+                palette
+            ),
+            Self::category_nav_item(ProductCategory::Graphics, &self.current_tab, lang, palette),
+            Self::category_nav_item(
+                ProductCategory::AudioVideo,
+                &self.current_tab,
+                lang,
+                palette
+            ),
+            Self::category_nav_item(
+                ProductCategory::Productivity,
+                &self.current_tab,
+                lang,
+                palette
+            ),
+            Self::category_nav_item(ProductCategory::System, &self.current_tab, lang, palette),
+            Self::category_nav_item(ProductCategory::Gaming, &self.current_tab, lang, palette),
+            Self::category_nav_item(ProductCategory::Internet, &self.current_tab, lang, palette),
         ]
         .spacing(Spacing::XS);
 
@@ -713,18 +796,21 @@ impl CortenForgeApp {
         let sys_info = container(
             column![
                 row![
-                    text("Sistem Durumu")
+                    text(lang.tr_en("System Status", "Sistem Durumu"))
                         .size(11.0)
                         .color(palette.text_primary.to_iced()),
                     horizontal_space(),
-                    text("Çevrimiçi")
+                    text(lang.tr_en("Online", "Çevrimiçi"))
                         .size(10.0)
                         .color(palette.primary.to_iced()),
                 ]
                 .align_y(Alignment::Center),
-                text("Flathub & Arch Resmi Depoları")
-                    .size(10.0)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Flathub & Arch Official Repos",
+                    "Flathub & Arch Resmi Depoları",
+                ))
+                .size(10.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(4),
         )
@@ -773,6 +859,7 @@ impl CortenForgeApp {
     }
 
     fn render_top_bar<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
+        let lang = self.language;
         let is_detail = matches!(self.current_tab, NavigationTab::Detail(_));
         let back_btn: Element<'_, Message> = if is_detail {
             button(
@@ -780,7 +867,7 @@ impl CortenForgeApp {
                     text("←")
                         .size(Typography::BODY)
                         .color(palette.primary.to_iced()),
-                    text("Geri")
+                    text(lang.tr_en("Back", "Geri"))
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -811,7 +898,10 @@ impl CortenForgeApp {
 
         let search_input = container(
             text_input(
-                "Uygulama ara (Blender, Spotify, Neovim)...",
+                lang.tr_en(
+                    "Search apps (Blender, Spotify, Neovim)...",
+                    "Uygulama ara (Blender, Spotify, Neovim)...",
+                ),
                 &self.search_query,
             )
             .padding([8, 12])
@@ -845,7 +935,7 @@ impl CortenForgeApp {
                     .font(LUCIDE_FONT)
                     .size(13.0)
                     .color(palette.on_primary().to_iced()),
-                text("Ara")
+                text(lang.tr_en("Search", "Ara"))
                     .size(Typography::BODY_SM)
                     .color(palette.on_primary().to_iced()),
             ]
@@ -864,8 +954,12 @@ impl CortenForgeApp {
         .on_press(Message::PerformSearch);
 
         // Filter Pills: All | Flatpak | Arch
-        let filter_all =
-            Self::source_filter_chip("Tümü", SourceFilter::All, self.source_filter, palette);
+        let filter_all = Self::source_filter_chip(
+            lang.tr_en("All", "Tümü"),
+            SourceFilter::All,
+            self.source_filter,
+            palette,
+        );
         let filter_flatpak = Self::source_filter_chip(
             "Flatpak",
             SourceFilter::FlatpakOnly,
@@ -881,7 +975,7 @@ impl CortenForgeApp {
                     .font(LUCIDE_FONT)
                     .size(12.0)
                     .color(palette.text_muted.to_iced()),
-                text("Yenile")
+                text(lang.tr_en("Refresh", "Yenile"))
                     .size(Typography::CAPTION)
                     .color(palette.text_muted.to_iced()),
             ]
@@ -934,19 +1028,28 @@ impl CortenForgeApp {
     }
 
     fn render_discover_view<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
+        let lang = self.language;
         let mut col = column![].spacing(Spacing::LG);
 
         // If there are search results, show them first
         if let Some(ref results) = self.search_results {
             col = col.push(
                 row![
-                    text(format!("Arama Sonuçları: \"{}\"", self.search_query))
-                        .size(Typography::TITLE_SM)
-                        .color(palette.text_primary.to_iced()),
+                    text(if lang == Language::Tr {
+                        format!("Arama Sonuçları: \"{}\"", self.search_query)
+                    } else {
+                        format!("Search Results: \"{}\"", self.search_query)
+                    })
+                    .size(Typography::TITLE_SM)
+                    .color(palette.text_primary.to_iced()),
                     horizontal_space(),
-                    text(format!("{} paket bulundu", results.len()))
-                        .size(11.0)
-                        .color(palette.text_muted.to_iced()),
+                    text(if lang == Language::Tr {
+                        format!("{} paket bulundu", results.len())
+                    } else {
+                        format!("{} packages found", results.len())
+                    })
+                    .size(11.0)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .align_y(Alignment::Center),
             );
@@ -961,7 +1064,7 @@ impl CortenForgeApp {
             row![
                 column![
                     container(
-                        text("HAFTANIN SEÇİMİ")
+                        text(lang.tr_en("PICK OF THE WEEK", "HAFTANIN SEÇİMİ"))
                             .size(10.0)
                             .color(palette.primary.to_iced()),
                     )
@@ -980,18 +1083,27 @@ impl CortenForgeApp {
                         },
                         ..Default::default()
                     }),
-                    text("Blender 3D — Yeni Nesil Yaratıcı Stüdyo")
-                        .size(Typography::TITLE)
-                        .color(palette.text_primary.to_iced()),
-                    text("3D modelleme, VFX, heykel ve gerçek zamanlı render için endüstri standardı açık kaynaklı güç. Flathub üzerinden tam sanal alan (sandbox) izolasyonu ile tek tıkla kurun.")
-                        .size(Typography::BODY_SM)
-                        .color(palette.text_muted.to_iced()),
+                    text(lang.tr_en(
+                        "Blender 3D — Next-Gen Creative Studio",
+                        "Blender 3D — Yeni Nesil Yaratıcı Stüdyo",
+                    ))
+                    .size(Typography::TITLE)
+                    .color(palette.text_primary.to_iced()),
+                    text(lang.tr_en(
+                        "Industry-standard open-source powerhouse for 3D modeling, VFX, sculpting, and real-time rendering. Install in one click from Flathub with full sandbox isolation.",
+                        "3D modelleme, VFX, heykel ve gerçek zamanlı render için endüstri standardı açık kaynaklı güç. Flathub üzerinden tam sanal alan (sandbox) izolasyonu ile tek tıkla kurun.",
+                    ))
+                    .size(Typography::BODY_SM)
+                    .color(palette.text_muted.to_iced()),
                     vertical_space().height(4),
                     row![
                         button(
-                            text("Detayları ve Güvenliği İncele →")
-                                .size(Typography::BODY_SM)
-                                .color(palette.text_primary.to_iced()),
+                            text(lang.tr_en(
+                                "Inspect Details & Security →",
+                                "Detayları ve Güvenliği İncele →",
+                            ))
+                            .size(Typography::BODY_SM)
+                            .color(palette.text_primary.to_iced()),
                         )
                         .padding([8, 16])
                         .style(move |_, _| button::Style {
@@ -1005,8 +1117,18 @@ impl CortenForgeApp {
                         .on_press(Message::OpenPackageDetail(PackageItem {
                             id: "org.blender.Blender".into(),
                             name: "Blender 3D".into(),
-                            summary: "Özgür ve açık kaynaklı 3D modelleme & animasyon kiti".into(),
-                            description: "Blender 3D üretim hattının tamamını destekleyen açık kaynaklı bir grafik paketidir.".into(),
+                            summary: lang
+                                .tr_en(
+                                    "Free and open-source 3D modeling & animation suite",
+                                    "Özgür ve açık kaynaklı 3D modelleme & animasyon kiti",
+                                )
+                                .into(),
+                            description: lang
+                                .tr_en(
+                                    "Blender is an open-source 3D graphics suite supporting the entire 3D production pipeline.",
+                                    "Blender 3D üretim hattının tamamını destekleyen açık kaynaklı bir grafik paketidir.",
+                                )
+                                .into(),
                             version: "5.2.0".into(),
                             source: PackageSource::Flatpak,
                             state: PackageState::Available,
@@ -1062,11 +1184,14 @@ impl CortenForgeApp {
             .cloned()
             .collect();
 
-        // Section: Popüler Masaüstü Araçları
+        // Section: Featured and Popular Desktop Tools
         col = col.push(
-            text("Öne Çıkan ve Popüler Uygulamalar")
-                .size(Typography::TITLE_SM)
-                .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "Featured & Popular Apps",
+                "Öne Çıkan ve Popüler Uygulamalar",
+            ))
+            .size(Typography::TITLE_SM)
+            .color(palette.text_primary.to_iced()),
         );
 
         let grid = self.render_package_grid(&filtered_items, palette);
@@ -1080,6 +1205,7 @@ impl CortenForgeApp {
         category: ProductCategory,
         palette: Palette,
     ) -> Element<'a, Message> {
+        let lang = self.language;
         let items: Vec<PackageItem> = self
             .catalog
             .iter()
@@ -1095,12 +1221,16 @@ impl CortenForgeApp {
         let header = row![
             text(category.icon()).size(Typography::TITLE),
             column![
-                text(category.label())
+                text(category.label(lang))
                     .size(Typography::TITLE_SM)
                     .color(palette.text_primary.to_iced()),
-                text(format!("{} adet uygulama listeleniyor", items.len()))
-                    .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                text(if lang == Language::Tr {
+                    format!("{} adet uygulama listeleniyor", items.len())
+                } else {
+                    format!("{} applications listed", items.len())
+                })
+                .size(11.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(2),
         ]
@@ -1115,14 +1245,19 @@ impl CortenForgeApp {
     }
 
     fn render_installed_view<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
-        let count_text = format!("{} adet yerel uygulama kurulu", self.installed.len());
+        let lang = self.language;
+        let count_text = if lang == Language::Tr {
+            format!("{} adet yerel uygulama kurulu", self.installed.len())
+        } else {
+            format!("{} local applications installed", self.installed.len())
+        };
         let header = row![
             row![
                 text(Icon::DOWNLOAD)
                     .font(LUCIDE_FONT)
                     .size(Typography::TITLE_SM)
                     .color(palette.primary.to_iced()),
-                text("Yüklü Uygulamalar")
+                text(lang.tr_en("Installed Apps", "Yüklü Uygulamalar"))
                     .size(Typography::TITLE_SM)
                     .color(palette.text_primary.to_iced()),
             ]
@@ -1161,7 +1296,7 @@ impl CortenForgeApp {
                     )
                     .padding([2, 6]),
                     button(
-                        text("Detay / Güvenlik")
+                        text(lang.tr_en("Details / Security", "Detay / Güvenlik"))
                             .size(11.0)
                             .color(palette.text_primary.to_iced()),
                     )
@@ -1183,7 +1318,7 @@ impl CortenForgeApp {
                     })
                     .on_press(Message::OpenPackageDetail(item_clone)),
                     button(
-                        text("Kaldır")
+                        text(lang.tr_en("Remove", "Kaldır"))
                             .size(11.0)
                             .color(iced::Color::from_rgb(0.95, 0.35, 0.30)),
                     )
@@ -1231,6 +1366,7 @@ impl CortenForgeApp {
     }
 
     fn render_updates_view<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
+        let lang = self.language;
         let is_up_to_date = self.updates.is_empty();
 
         let header = row![
@@ -1239,28 +1375,38 @@ impl CortenForgeApp {
                     .font(LUCIDE_FONT)
                     .size(Typography::TITLE_SM)
                     .color(palette.primary.to_iced()),
-                text("Sistem & Uygulama Güncellemeleri")
-                    .size(Typography::TITLE_SM)
-                    .color(palette.text_primary.to_iced()),
+                text(lang.tr_en(
+                    "System & Application Updates",
+                    "Sistem & Uygulama Güncellemeleri",
+                ))
+                .size(Typography::TITLE_SM)
+                .color(palette.text_primary.to_iced()),
             ]
             .spacing(Spacing::XS)
             .align_y(Alignment::Center),
             horizontal_space(),
             if is_up_to_date {
-                text("✓ Tüm uygulamalarınız güncel")
-                    .size(Typography::BODY_SM)
-                    .color(palette.success.to_iced())
+                text(lang.tr_en(
+                    "✓ All applications are up to date",
+                    "✓ Tüm uygulamalarınız güncel",
+                ))
+                .size(Typography::BODY_SM)
+                .color(palette.success.to_iced())
             } else {
-                text(format!("{} bekleyen güncelleme", self.updates.len()))
-                    .size(Typography::BODY_SM)
-                    .color(palette.warning.to_iced())
+                text(if lang == Language::Tr {
+                    format!("{} bekleyen güncelleme", self.updates.len())
+                } else {
+                    format!("{} pending updates", self.updates.len())
+                })
+                .size(Typography::BODY_SM)
+                .color(palette.warning.to_iced())
             },
         ]
         .align_y(Alignment::Center);
 
         let update_all_btn = if !is_up_to_date {
             button(
-                text("Tümünü Güncelle")
+                text(lang.tr_en("Update All", "Tümünü Güncelle"))
                     .size(Typography::BODY_SM)
                     .color(palette.text_primary.to_iced()),
             )
@@ -1276,7 +1422,7 @@ impl CortenForgeApp {
             .on_press(Message::RefreshAll)
         } else {
             button(
-                text("Güncellemeleri Kontrol Et")
+                text(lang.tr_en("Check for Updates", "Güncellemeleri Kontrol Et"))
                     .size(Typography::BODY_SM)
                     .color(palette.text_muted.to_iced()),
             )
@@ -1298,9 +1444,12 @@ impl CortenForgeApp {
         let mut log_lines = column![].spacing(2);
         if self.active_logs.is_empty() {
             log_lines = log_lines.push(
-                text("İşlem kaydı yok. Kurulum veya güncelleme yapıldığında canlı akış burada görüntülenecektir.")
-                    .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "No operation logs yet. Live output will appear here during installation or updates.",
+                    "İşlem kaydı yok. Kurulum veya güncelleme yapıldığında canlı akış burada görüntülenecektir.",
+                ))
+                .size(11.0)
+                .color(palette.text_muted.to_iced()),
             );
         } else {
             for line in &self.active_logs {
@@ -1312,16 +1461,18 @@ impl CortenForgeApp {
         let terminal_box = container(
             column![
                 row![
-                    text("CANLI TERMİNAL GÜNLÜĞÜ")
+                    text(lang.tr_en("LIVE TERMINAL LOG", "CANLI TERMİNAL GÜNLÜĞÜ"))
                         .size(10.0)
                         .color(palette.text_muted.to_iced()),
                     horizontal_space(),
                     if self.is_busy {
-                        text("İşleniyor...")
+                        text(lang.tr_en("Running...", "İşleniyor..."))
                             .size(10.0)
                             .color(palette.warning.to_iced())
                     } else {
-                        text("Boşta").size(10.0).color(palette.text_muted.to_iced())
+                        text(lang.tr_en("Idle", "Boşta"))
+                            .size(10.0)
+                            .color(palette.text_muted.to_iced())
                     },
                 ]
                 .align_y(Alignment::Center),
@@ -1361,6 +1512,7 @@ impl CortenForgeApp {
         pkg: &'a PackageItem,
         palette: Palette,
     ) -> Element<'a, Message> {
+        let lang = self.language;
         let pkg_clone = pkg.clone();
         let pkg_clone2 = pkg.clone();
         let is_installed = pkg.state == PackageState::Installed;
@@ -1368,7 +1520,7 @@ impl CortenForgeApp {
         // Big App Header
         let (r, g, b) = pkg.source.badge_color();
         let source_badge = container(
-            text(pkg.source.label())
+            text(pkg.source.label(lang))
                 .size(10.5)
                 .color(iced::Color::from_rgb(r, g, b)),
         )
@@ -1393,7 +1545,7 @@ impl CortenForgeApp {
                         .font(LUCIDE_FONT)
                         .size(13.0)
                         .color(palette.on_primary().to_iced()),
-                    text("Aç")
+                    text(lang.tr_en("Launch", "Aç"))
                         .size(Typography::BODY)
                         .color(palette.on_primary().to_iced()),
                 ]
@@ -1412,7 +1564,7 @@ impl CortenForgeApp {
             .on_press(Message::LaunchApp(pkg_clone3));
 
             let remove_btn = button(
-                text("Kaldır")
+                text(lang.tr_en("Remove", "Kaldır"))
                     .size(Typography::BODY)
                     .color(iced::Color::from_rgb(0.95, 0.35, 0.30)),
             )
@@ -1440,7 +1592,7 @@ impl CortenForgeApp {
                 .into()
         } else {
             button(
-                text("Kurulum Yap")
+                text(lang.tr_en("Install", "Kurulum Yap"))
                     .size(Typography::BODY)
                     .color(palette.on_primary().to_iced()),
             )
@@ -1473,14 +1625,14 @@ impl CortenForgeApp {
                     .color(palette.text_muted.to_iced()),
                 {
                     let clean_license = match pkg.license.as_deref() {
-                        None => "Açık Kaynak".to_string(),
+                        None => lang.tr_en("Open Source", "Açık Kaynak").to_string(),
                         Some(l) if l.starts_with("LicenseRef-proprietary") => {
-                            "Özel Mülk".to_string()
+                            lang.tr_en("Proprietary", "Özel Mülk").to_string()
                         }
                         Some(l) if l.contains("http://") || l.contains("https://") => {
                             let base = l.split('=').next().unwrap_or(l).trim();
                             if base.is_empty() || base.starts_with("LicenseRef-") {
-                                "Özel Lisans".to_string()
+                                lang.tr_en("Custom License", "Özel Lisans").to_string()
                             } else {
                                 base.to_string()
                             }
@@ -1491,13 +1643,21 @@ impl CortenForgeApp {
                         Some(l) => l.to_string(),
                     };
                     let meta_row_1 = row![
-                        text(format!("Sürüm: {}", pkg.version))
-                            .size(11.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(if lang == Language::Tr {
+                            format!("Sürüm: {}", pkg.version)
+                        } else {
+                            format!("Version: {}", pkg.version)
+                        })
+                        .size(11.0)
+                        .color(palette.text_muted.to_iced()),
                         text("•").size(11.0).color(palette.text_muted.to_iced()),
-                        text(pkg.developer.as_deref().unwrap_or("Topluluk"))
-                            .size(11.0)
-                            .color(palette.text_muted.to_iced()),
+                        text(
+                            pkg.developer
+                                .as_deref()
+                                .unwrap_or(lang.tr_en("Community", "Topluluk"))
+                        )
+                        .size(11.0)
+                        .color(palette.text_muted.to_iced()),
                         text("•").size(11.0).color(palette.text_muted.to_iced()),
                         text(clean_license)
                             .size(11.0)
@@ -1511,9 +1671,13 @@ impl CortenForgeApp {
                     let mut has_row_2 = false;
                     if let Some(ref dl) = pkg.download_size {
                         meta_row_2 = meta_row_2.push(
-                            text(format!("İndirme: {}", dl))
-                                .size(11.0)
-                                .color(palette.text_muted.to_iced()),
+                            text(if lang == Language::Tr {
+                                format!("İndirme: {}", dl)
+                            } else {
+                                format!("Download: {}", dl)
+                            })
+                            .size(11.0)
+                            .color(palette.text_muted.to_iced()),
                         );
                         has_row_2 = true;
                     }
@@ -1525,7 +1689,7 @@ impl CortenForgeApp {
                                         .font(LUCIDE_FONT)
                                         .size(11.0)
                                         .color(palette.primary.to_iced()),
-                                    text("Web Sitesi")
+                                    text(lang.tr_en("Website", "Web Sitesi"))
                                         .size(11.0)
                                         .color(palette.primary.to_iced()),
                                 ]
@@ -1596,7 +1760,7 @@ impl CortenForgeApp {
 
                 let mut gallery_col = column![
                     row![
-                        text("Ekran Görüntüleri")
+                        text(lang.tr_en("Screenshots", "Ekran Görüntüleri"))
                             .size(Typography::TITLE_SM)
                             .color(palette.text_primary.to_iced()),
                         horizontal_space(),
@@ -1663,29 +1827,32 @@ impl CortenForgeApp {
             }
         } else if self.detail_loading && pkg.source == PackageSource::Flatpak {
             Some(
-                    container(
-                        row![
-                            text(Icon::CAMERA)
-                                .font(LUCIDE_FONT)
-                                .size(16.0)
-                                .color(palette.primary.to_iced()),
-                            text("Flathub üzerinden ekran görüntüleri ve uygulama detayları yükleniyor...")
-                                .size(Typography::BODY_SM)
-                                .color(palette.text_muted.to_iced()),
-                        ]
-                        .spacing(Spacing::SM)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding(Spacing::MD)
-                    .width(Length::Fill)
-                    .style(move |_| card_style(palette))
-                    .into(),
+                container(
+                    row![
+                        text(Icon::CAMERA)
+                            .font(LUCIDE_FONT)
+                            .size(16.0)
+                            .color(palette.primary.to_iced()),
+                        text(lang.tr_en(
+                            "Loading screenshots and application details from Flathub...",
+                            "Flathub üzerinden ekran görüntüleri ve uygulama detayları yükleniyor...",
+                        ))
+                        .size(Typography::BODY_SM)
+                        .color(palette.text_muted.to_iced()),
+                    ]
+                    .spacing(Spacing::SM)
+                    .align_y(Alignment::Center),
                 )
+                .padding(Spacing::MD)
+                .width(Length::Fill)
+                .style(move |_| card_style(palette))
+                .into(),
+            )
         } else {
             None
         };
 
-        // Security / Sandbox Röntgen Card
+        // Security / Sandbox X-Ray Card
         let security_card = if let Some(ref perm) = pkg.permissions {
             let score_color = if perm.safety_score >= 85 {
                 palette.success.to_iced()
@@ -1696,9 +1863,13 @@ impl CortenForgeApp {
             };
 
             let score_badge = container(
-                text(format!("Güvenlik Skoru: {} / 100", perm.safety_score))
-                    .size(11.0)
-                    .color(score_color),
+                text(if lang == Language::Tr {
+                    format!("Güvenlik Skoru: {} / 100", perm.safety_score)
+                } else {
+                    format!("Security Score: {} / 100", perm.safety_score)
+                })
+                .size(11.0)
+                .color(score_color),
             )
             .padding([3, 8])
             .style(move |_| container::Style {
@@ -1716,9 +1887,12 @@ impl CortenForgeApp {
             if perm.filesystems.is_empty() {
                 fs_chips = fs_chips.push(
                     container(
-                        text("Tamamen İzole (Dosya erişimi yok)")
-                            .size(10.5)
-                            .color(palette.success.to_iced()),
+                        text(lang.tr_en(
+                            "Fully Isolated (No file access)",
+                            "Tamamen İzole (Dosya erişimi yok)",
+                        ))
+                        .size(10.5)
+                        .color(palette.success.to_iced()),
                     )
                     .padding([2, 6])
                     .style(|_| container::Style::default()),
@@ -1754,9 +1928,12 @@ impl CortenForgeApp {
                                 .font(LUCIDE_FONT)
                                 .size(13.0)
                                 .color(palette.primary.to_iced()),
-                            text("CORTEN AI GÜVENLİK VE SANDBOX RÖNTGENİ")
-                                .size(11.5)
-                                .color(palette.primary.to_iced()),
+                            text(lang.tr_en(
+                                "CORTEN AI SECURITY & SANDBOX X-RAY",
+                                "CORTEN AI GÜVENLİK VE SANDBOX RÖNTGENİ",
+                            ))
+                            .size(11.5)
+                            .color(palette.primary.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_y(Alignment::Center),
@@ -1769,15 +1946,27 @@ impl CortenForgeApp {
                         .color(palette.text_primary.to_iced()),
                     vertical_space().height(2),
                     row![
-                        Self::perm_pill("Ağ Erişimi", perm.network, palette),
-                        Self::perm_pill("Ses & Mikrofon", perm.pulseaudio, palette),
+                        Self::perm_pill(
+                            lang.tr_en("Network Access", "Ağ Erişimi"),
+                            perm.network,
+                            palette
+                        ),
+                        Self::perm_pill(
+                            lang.tr_en("Audio & Mic", "Ses & Mikrofon"),
+                            perm.pulseaudio,
+                            palette
+                        ),
                         Self::perm_pill("Wayland", perm.wayland, palette),
-                        Self::perm_pill("3D Hızlandırma", perm.dri, palette),
+                        Self::perm_pill(
+                            lang.tr_en("3D Acceleration", "3D Hızlandırma"),
+                            perm.dri,
+                            palette
+                        ),
                     ]
                     .spacing(Spacing::XS),
                     vertical_space().height(2),
                     row![
-                        text("Erişilen Dizinler:")
+                        text(lang.tr_en("Accessed Directories:", "Erişilen Dizinler:"))
                             .size(10.5)
                             .color(palette.text_muted.to_iced()),
                         fs_chips,
@@ -1803,10 +1992,16 @@ impl CortenForgeApp {
         } else {
             container(
                 row![
-                    text(Icon::SHIELD).font(LUCIDE_FONT).size(Typography::TITLE_SM).color(palette.primary.to_iced()),
-                    text("Bu paket yerel sistem depolarından (Arch Repo) sağlandığı için doğrudan sistem ayrıcalıklarıyla çalıştırılır.")
-                        .size(11.5)
-                        .color(palette.text_muted.to_iced()),
+                    text(Icon::SHIELD)
+                        .font(LUCIDE_FONT)
+                        .size(Typography::TITLE_SM)
+                        .color(palette.primary.to_iced()),
+                    text(lang.tr_en(
+                        "This package comes from native system repositories (Arch Repo) and runs directly with standard system privileges.",
+                        "Bu paket yerel sistem depolarından (Arch Repo) sağlandığı için doğrudan sistem ayrıcalıklarıyla çalıştırılır.",
+                    ))
+                    .size(11.5)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(Spacing::SM)
                 .align_y(Alignment::Center),
@@ -1814,7 +2009,9 @@ impl CortenForgeApp {
             .padding(Spacing::MD)
             .width(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.02))),
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    1.0, 1.0, 1.0, 0.02,
+                ))),
                 border: iced::Border {
                     color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.05),
                     width: 1.0,
@@ -1827,7 +2024,7 @@ impl CortenForgeApp {
         // Description Section
         let desc_section = container(
             column![
-                text("Açıklama")
+                text(lang.tr_en("Description", "Açıklama"))
                     .size(Typography::TITLE_SM)
                     .color(palette.text_primary.to_iced()),
                 vertical_space().height(2),
@@ -1910,35 +2107,44 @@ impl CortenForgeApp {
             ..Default::default()
         });
 
+        let lang = self.language;
         let is_installed = item.state == PackageState::Installed;
 
         let action_btn = if is_installed {
-            button(text("Kurulu").size(11.0).color(palette.success.to_iced()))
-                .padding([4, 10])
-                .style(move |_, _| button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        0.2, 0.8, 0.4, 0.15,
-                    ))),
-                    border: iced::Border {
-                        color: iced::Color::from_rgba(0.2, 0.8, 0.4, 0.4),
-                        width: 1.0,
-                        radius: iced::border::Radius::from(Radius::SM),
-                    },
-                    ..Default::default()
-                })
-                .on_press(Message::OpenPackageDetail(item_clone))
+            button(
+                text(lang.tr_en("Installed", "Kurulu"))
+                    .size(11.0)
+                    .color(palette.success.to_iced()),
+            )
+            .padding([4, 10])
+            .style(move |_, _| button::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    0.2, 0.8, 0.4, 0.15,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(0.2, 0.8, 0.4, 0.4),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(Radius::SM),
+                },
+                ..Default::default()
+            })
+            .on_press(Message::OpenPackageDetail(item_clone))
         } else {
-            button(text("Kur").size(11.0).color(palette.text_primary.to_iced()))
-                .padding([4, 12])
-                .style(move |_, _| button::Style {
-                    background: Some(iced::Background::Color(palette.primary.to_iced())),
-                    border: iced::Border {
-                        radius: iced::border::Radius::from(Radius::SM),
-                        ..Default::default()
-                    },
+            button(
+                text(lang.tr_en("Install", "Kur"))
+                    .size(11.0)
+                    .color(palette.text_primary.to_iced()),
+            )
+            .padding([4, 12])
+            .style(move |_, _| button::Style {
+                background: Some(iced::Background::Color(palette.primary.to_iced())),
+                border: iced::Border {
+                    radius: iced::border::Radius::from(Radius::SM),
                     ..Default::default()
-                })
-                .on_press(Message::InstallRequested(item_clone))
+                },
+                ..Default::default()
+            })
+            .on_press(Message::InstallRequested(item_clone))
         };
 
         button(
@@ -2140,6 +2346,7 @@ impl CortenForgeApp {
     fn category_nav_item<'a>(
         cat: ProductCategory,
         active_tab: &NavigationTab,
+        lang: Language,
         palette: Palette,
     ) -> Element<'a, Message> {
         let is_active = matches!(active_tab, NavigationTab::Categories(c) if *c == cat);
@@ -2154,7 +2361,7 @@ impl CortenForgeApp {
                         } else {
                             palette.text_muted.to_iced()
                         }),
-                    text(cat.label()).size(11.5).color(if is_active {
+                    text(cat.label(lang)).size(11.5).color(if is_active {
                         palette.primary.to_iced()
                     } else {
                         palette.text_muted.to_iced()

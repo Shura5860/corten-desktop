@@ -615,8 +615,14 @@ fn resolve_desktop_icon_uncached(
     None
 }
 
-/// Scans standard XDG data directories for .desktop files and parses them
+/// Scans standard XDG data directories for .desktop files and parses them (English defaults).
+#[allow(dead_code)]
 pub fn scan_desktop_entries() -> Vec<AppEntry> {
+    scan_desktop_entries_for(corten_i18n::Language::En)
+}
+
+/// Scans standard XDG data directories for .desktop files and localizes built-in Corten entries.
+pub fn scan_desktop_entries_for(lang: corten_i18n::Language) -> Vec<AppEntry> {
     let mut search_paths = Vec::new();
 
     // 1. User local applications & user Flatpak exports
@@ -683,7 +689,13 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
         id: "corten-terminal.desktop".to_string(),
         name: "Corten Terminal".to_string(),
         generic_name: Some("Terminal".to_string()),
-        comment: Some("Corten Wayland yerel GPU-hızlandırmalı rust terminali".to_string()),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland native GPU-accelerated Rust terminal",
+                "Corten Wayland yerel GPU-hızlandırmalı rust terminali",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-terminal"),
         icon: Some("corten-terminal".to_string()),
         icon_path: resolve_desktop_icon(
@@ -699,8 +711,14 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-files.desktop".to_string(),
         name: "Corten Files".to_string(),
-        generic_name: Some("Dosya Yöneticisi".to_string()),
-        comment: Some("Corten Wayland yerel dosya gezgini ve yöneticisi".to_string()),
+        generic_name: Some(lang.tr_en("File Manager", "Dosya Yöneticisi").to_string()),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland native file explorer and manager",
+                "Corten Wayland yerel dosya gezgini ve yöneticisi",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-files"),
         icon: Some("corten-files".to_string()),
         icon_path: resolve_desktop_icon(Some("corten-files"), "Corten Files", "corten-files"),
@@ -716,8 +734,14 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-settings.desktop".to_string(),
         name: "Corten Settings".to_string(),
-        generic_name: Some("Sistem Ayarları".to_string()),
-        comment: Some("Corten Wayland masaüstü ayarları ve yapılandırması".to_string()),
+        generic_name: Some(lang.tr_en("System Settings", "Sistem Ayarları").to_string()),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland desktop settings and configuration",
+                "Corten Wayland masaüstü ayarları ve yapılandırması",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-settings"),
         icon: Some("corten-settings".to_string()),
         icon_path: resolve_desktop_icon(
@@ -733,8 +757,14 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-monitor.desktop".to_string(),
         name: "Corten Monitor".to_string(),
-        generic_name: Some("Görev Yöneticisi".to_string()),
-        comment: Some("Corten Wayland sistem kaynak izleyici ve görev yöneticisi".to_string()),
+        generic_name: Some(lang.tr_en("Task Manager", "Görev Yöneticisi").to_string()),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland system resource monitor and task manager",
+                "Corten Wayland sistem kaynak izleyici ve görev yöneticisi",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-monitor"),
         icon: Some("corten-monitor".to_string()),
         icon_path: resolve_desktop_icon(Some("corten-monitor"), "Corten Monitor", "corten-monitor"),
@@ -746,8 +776,17 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-welcome.desktop".to_string(),
         name: "Corten Welcome".to_string(),
-        generic_name: Some("Hoş Geldiniz Sihirbazı".to_string()),
-        comment: Some("Corten Wayland ilk açılış rehberi ve tanıtım sihirbazı".to_string()),
+        generic_name: Some(
+            lang.tr_en("Welcome Wizard", "Hoş Geldiniz Sihirbazı")
+                .to_string(),
+        ),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland first-boot guide and tour",
+                "Corten Wayland ilk açılış rehberi ve tanıtım sihirbazı",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-welcome"),
         icon: Some("corten-welcome".to_string()),
         icon_path: resolve_desktop_icon(Some("corten-welcome"), "Corten Welcome", "corten-welcome"),
@@ -763,8 +802,17 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-ai.desktop".to_string(),
         name: "Corten AI".to_string(),
-        generic_name: Some("Yapay Zeka Asistanı".to_string()),
-        comment: Some("Corten Wayland yerel AI masaüstü asistanı".to_string()),
+        generic_name: Some(
+            lang.tr_en("AI Assistant", "Yapay Zeka Asistanı")
+                .to_string(),
+        ),
+        comment: Some(
+            lang.tr_en(
+                "Corten Wayland local AI desktop assistant",
+                "Corten Wayland yerel AI masaüstü asistanı",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-ai"),
         icon: Some("corten-ai".to_string()),
         icon_path: resolve_desktop_icon(Some("corten-ai"), "Corten AI", "corten-ai"),
@@ -780,8 +828,17 @@ pub fn scan_desktop_entries() -> Vec<AppEntry> {
     entries.push(AppEntry {
         id: "corten-forge.desktop".to_string(),
         name: "Corten Forge".to_string(),
-        generic_name: Some("Yazılım & Paket Merkezi".to_string()),
-        comment: Some("Wayland Yazılım & Paket Merkezi (Flatpak, Arch & AI)".to_string()),
+        generic_name: Some(
+            lang.tr_en("Software & Package Center", "Yazılım & Paket Merkezi")
+                .to_string(),
+        ),
+        comment: Some(
+            lang.tr_en(
+                "Wayland Software & Package Center (Flatpak, Arch & AI)",
+                "Wayland Yazılım & Paket Merkezi (Flatpak, Arch & AI)",
+            )
+            .to_string(),
+        ),
         exec: resolve_bin("corten-forge"),
         icon: Some("corten-forge".to_string()),
         icon_path: resolve_desktop_icon(Some("corten-forge"), "Corten Forge", "corten-forge"),

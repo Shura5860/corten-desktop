@@ -9,6 +9,7 @@ description = "Minimal, security-focused screen lock for Wayland using ext-sessi
 
 [dependencies]
 corten-auth = { path = "../crates/auth" }
+corten-i18n = { path = "../crates/i18n" }
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
 corten-services = { path = "../crates/services" }

@@ -7,6 +7,7 @@ use zbus::interface;
 use zbus::zvariant::{OwnedValue, Value};
 
 use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::iced_styles::{m3_dialog_style, m3_tonal_button, primary_button_style};
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, Palette, PatinaVariant, Spacing, ThemeMode, Typography,
@@ -212,6 +213,7 @@ pub struct CortenPolkitApp {
     error_message: Option<String>,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
 }
 
 impl Drop for CortenPolkitApp {
@@ -227,7 +229,7 @@ impl Application for CortenPolkitApp {
     type Executor = iced::executor::Default;
 
     fn new(shared: Self::Flags) -> (Self, Task<Self::Message>) {
-        let (active_patina, theme_mode) =
+        let (active_patina, theme_mode, language) =
             ConfigManager::<AppearanceConfig>::load_or_default("appearance")
                 .map(|c| {
                     let p = PatinaVariant::from_code(&c.get().patina);
@@ -235,9 +237,16 @@ impl Application for CortenPolkitApp {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                     };
-                    (p, m)
+                    let l = Language::from_code(&c.get().language);
+                    (p, m, l)
                 })
-                .unwrap_or((PatinaVariant::Rust, ThemeMode::Dark));
+                .unwrap_or_else(|_| {
+                    (
+                        PatinaVariant::Rust,
+                        ThemeMode::Dark,
+                        Language::detect_system(),
+                    )
+                });
 
         (
             Self {
@@ -248,6 +257,7 @@ impl Application for CortenPolkitApp {
                 error_message: None,
                 theme_mode,
                 active_patina,
+                language,
             },
             iced::font::load(LUCIDE_FONT_BYTES).map(|_| Message::CheckPending),
         )
@@ -307,6 +317,7 @@ impl Application for CortenPolkitApp {
                                     corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                                     corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                                 };
+                                self.language = Language::from_code(&app_cfg.get().language);
                             }
                             self.current_request = Some(req.clone());
                             secure_wipe(&mut self.password_input);
@@ -432,7 +443,14 @@ impl Application for CortenPolkitApp {
                         ]);
                     } else {
                         warn!("Polkit authentication failed for user '{}'", user);
-                        self.error_message = Some("Hatalı parola, lütfen tekrar deneyin".into());
+                        self.error_message = Some(
+                            self.language
+                                .tr_en(
+                                    "Wrong password, please try again",
+                                    "Hatalı parola, lütfen tekrar deneyin",
+                                )
+                                .into(),
+                        );
                         secure_wipe(&mut self.password_input);
                     }
                 }
@@ -470,7 +488,10 @@ impl Application for CortenPolkitApp {
         };
 
         let title = if req.message.is_empty() {
-            "Sistem Kimlik Doğrulaması Gerekli"
+            self.language.tr_en(
+                "System Authentication Required",
+                "Sistem Kimlik Doğrulaması Gerekli",
+            )
         } else {
             &req.message
         };
@@ -486,10 +507,11 @@ impl Application for CortenPolkitApp {
                         text(title)
                             .size(Typography::TITLE)
                             .color(palette.text_primary.to_iced()),
-                        text(format!(
-                            "Eylem: {} • Kullanıcı: {}",
-                            req.action_id, req.target_user
-                        ))
+                        text(if matches!(self.language, Language::Tr) {
+                            format!("Eylem: {} • Kullanıcı: {}", req.action_id, req.target_user)
+                        } else {
+                            format!("Action: {} • User: {}", req.action_id, req.target_user)
+                        })
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced()),
                     ]
@@ -500,26 +522,32 @@ impl Application for CortenPolkitApp {
                 vertical_space().height(Spacing::XS),
                 container(
                     row![
-                        text_input("Yönetici parolanızı girin...", &self.password_input)
-                            .id(text_input::Id::new("polkit_password_input"))
-                            .secure(!self.show_password)
-                            .padding([Spacing::SM, Spacing::MD])
-                            .on_input(Message::PasswordChanged)
-                            .on_submit(Message::SubmitAuth)
-                            .width(Length::Fill)
-                            .style(move |_, _| text_input::Style {
-                                background: iced::Background::Color(iced::Color::TRANSPARENT),
-                                border: iced::Border::default(),
-                                icon: palette.primary.to_iced(),
-                                placeholder: palette.text_muted.to_iced(),
-                                value: palette.text_primary.to_iced(),
-                                selection: iced::Color::from_rgba(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    0.4
-                                ),
-                            }),
+                        text_input(
+                            self.language.tr_en(
+                                "Enter administrator password...",
+                                "Yönetici parolanızı girin...",
+                            ),
+                            &self.password_input,
+                        )
+                        .id(text_input::Id::new("polkit_password_input"))
+                        .secure(!self.show_password)
+                        .padding([Spacing::SM, Spacing::MD])
+                        .on_input(Message::PasswordChanged)
+                        .on_submit(Message::SubmitAuth)
+                        .width(Length::Fill)
+                        .style(move |_, _| text_input::Style {
+                            background: iced::Background::Color(iced::Color::TRANSPARENT),
+                            border: iced::Border::default(),
+                            icon: palette.primary.to_iced(),
+                            placeholder: palette.text_muted.to_iced(),
+                            value: palette.text_primary.to_iced(),
+                            selection: iced::Color::from_rgba(
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                0.4
+                            ),
+                        }),
                         button(
                             row![
                                 text(if self.show_password {
@@ -531,9 +559,9 @@ impl Application for CortenPolkitApp {
                                 .size(13.0)
                                 .color(palette.text_muted.to_iced()),
                                 text(if self.show_password {
-                                    "Gizle"
+                                    self.language.tr_en("Hide", "Gizle")
                                 } else {
-                                    "Göster"
+                                    self.language.tr_en("Show", "Göster")
                                 })
                                 .size(11.0)
                                 .color(palette.text_muted.to_iced()),
@@ -563,19 +591,22 @@ impl Application for CortenPolkitApp {
                         .size(Typography::CAPTION)
                         .color(palette.danger.to_iced())
                 } else {
-                    text("Devam etmek için oturum açma parolanızı onaylayın")
-                        .size(Typography::CAPTION)
-                        .color(palette.text_muted.to_iced())
+                    text(self.language.tr_en(
+                        "Confirm your login password to continue",
+                        "Devam etmek için oturum açma parolanızı onaylayın",
+                    ))
+                    .size(Typography::CAPTION)
+                    .color(palette.text_muted.to_iced())
                 },
                 vertical_space().height(Spacing::SM),
                 row![
-                    button(text("İptal").size(Typography::BODY_SM))
+                    button(text(self.language.tr_en("Cancel", "İptal")).size(Typography::BODY_SM))
                         .padding([Spacing::SM, Spacing::LG])
                         .style(move |_, status| m3_tonal_button(palette, false, status))
                         .on_press(Message::CancelAuth),
                     horizontal_space(),
                     button(
-                        text("Kimliği Doğrula")
+                        text(self.language.tr_en("Authenticate", "Kimliği Doğrula"))
                             .size(Typography::BODY_SM)
                             .color(palette.on_primary().to_iced())
                     )

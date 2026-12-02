@@ -1,3 +1,4 @@
+use corten_i18n::Language;
 use std::process::Command;
 use tracing::info;
 
@@ -48,6 +49,7 @@ impl ActionExecutor {
         if q.contains("genel bakış")
             || q == "overview"
             || q == "exposé"
+            || q.contains("show all windows")
             || q.contains("tüm pencereleri göster")
         {
             return DesktopAction::ToggleOverview;
@@ -57,6 +59,8 @@ impl ActionExecutor {
         if q.contains("terminal aç")
             || q.contains("konsol aç")
             || q.contains("terminal başlat")
+            || q.contains("open terminal")
+            || q.contains("launch terminal")
             || q == "terminal"
         {
             return DesktopAction::LaunchTerminal;
@@ -64,13 +68,19 @@ impl ActionExecutor {
         if q.contains("dosya yöneticisi aç")
             || q.contains("dosyaları aç")
             || q.contains("dosya yöneticisini aç")
+            || q.contains("open files")
+            || q.contains("open file manager")
             || q == "dosyalar"
+            || q == "files"
         {
             return DesktopAction::LaunchFileManager;
         }
         if q.contains("ayarları aç")
             || q.contains("sistem ayarları")
+            || q.contains("open settings")
+            || q.contains("system settings")
             || q == "ayarlar"
+            || q == "settings"
             || q == "ayarları başlat"
         {
             return DesktopAction::LaunchSettings;
@@ -79,11 +89,15 @@ impl ActionExecutor {
         // Disk summary
         if q == "disk"
             || q == "depolama"
-            || (q.contains("disk") || q.contains("depolama"))
+            || q == "storage"
+            || (q.contains("disk") || q.contains("depolama") || q.contains("storage"))
                 && (q.contains("alan")
                     || q.contains("durum")
                     || q.contains("boş")
-                    || q.contains("doluluk"))
+                    || q.contains("doluluk")
+                    || q.contains("usage")
+                    || q.contains("space")
+                    || q.contains("status"))
         {
             return DesktopAction::DiskSummary;
         }
@@ -92,6 +106,7 @@ impl ActionExecutor {
         if q.contains("masaüstünü göster")
             || q.contains("tüm pencereleri küçült")
             || q == "show desktop"
+            || q.contains("minimize all")
         {
             return DesktopAction::ToggleShowDesktop;
         }
@@ -107,6 +122,7 @@ impl ActionExecutor {
             || q == "tam ekran"
             || q.contains("pencereyi büyüt")
             || q == "maximize"
+            || q == "fullscreen"
         {
             return DesktopAction::MaximizeWindow;
         }
@@ -120,7 +136,10 @@ impl ActionExecutor {
                 || q.contains("kapat")
                 || q.contains("değiştir")
                 || q.contains("toggle")
-                || q == "gece ışığı")
+                || q.contains("enable")
+                || q.contains("disable")
+                || q == "gece ışığı"
+                || q == "night light")
         {
             return DesktopAction::ToggleNightLight;
         }
@@ -130,6 +149,7 @@ impl ActionExecutor {
             || q.contains("en çok bellek")
             || q.contains("ağır uygulama")
             || q.contains("top ram")
+            || q.contains("top memory")
         {
             return DesktopAction::TopMemoryApp;
         }
@@ -194,6 +214,8 @@ impl ActionExecutor {
             || q.contains("sistem durumunu göster")
             || q.contains("donanım durumu")
             || q == "cpu ve ram"
+            || q == "system status"
+            || q == "system info"
         {
             return DesktopAction::SystemSummary;
         }
@@ -201,8 +223,13 @@ impl ActionExecutor {
         DesktopAction::None
     }
 
-    /// Execute the parsed action and return a human-readable confirmation
+    /// Execute the parsed action and return a human-readable confirmation (defaults to English).
     pub async fn execute(action: DesktopAction) -> Option<String> {
+        Self::execute_for(action, Language::En).await
+    }
+
+    /// Execute the parsed action and return a localized confirmation.
+    pub async fn execute_for(action: DesktopAction, lang: Language) -> Option<String> {
         match action {
             DesktopAction::SetVolume(level) => {
                 let bounded = level.min(100);
@@ -211,10 +238,11 @@ impl ActionExecutor {
                 let _ = Command::new("wpctl")
                     .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", dec)])
                     .output();
-                Some(format!(
-                    "🔊 Corten ses seviyesi %{} olarak ayarlandı.",
-                    bounded
-                ))
+                Some(if lang == Language::Tr {
+                    format!("Corten ses seviyesi %{} olarak ayarlandı.", bounded)
+                } else {
+                    format!("Corten volume set to {}%.", bounded)
+                })
             }
             DesktopAction::SetBrightness(level) => {
                 let bounded = level.clamp(5, 100);
@@ -222,30 +250,35 @@ impl ActionExecutor {
                 let _ = Command::new("brightnessctl")
                     .args(["s", &format!("{}%", bounded)])
                     .output();
-                Some(format!(
-                    "💡 Ekran parlaklığı %{} olarak ayarlandı.",
-                    bounded
-                ))
+                Some(if lang == Language::Tr {
+                    format!("Ekran parlaklığı %{} olarak ayarlandı.", bounded)
+                } else {
+                    format!("Display brightness set to {}%.", bounded)
+                })
             }
             DesktopAction::TakeScreenshot => {
                 info!("Spawning corten-snipper for fullscreen capture");
                 let snipper = resolve_corten_bin("corten-snipper");
                 if snipper.exists() {
                     let _ = Command::new(snipper).arg("--fullscreen").spawn();
-                } else {
-                    if let Ok(conn) = zbus::Connection::session().await
-                        && let Ok(proxy) = corten_ipc::CompositorControlProxy::new(&conn).await
-                    {
-                        let _ = proxy.take_screenshot(false).await;
-                    }
+                } else if let Ok(conn) = zbus::Connection::session().await
+                    && let Ok(proxy) = corten_ipc::CompositorControlProxy::new(&conn).await
+                {
+                    let _ = proxy.take_screenshot(false).await;
                 }
-                Some("📸 Tam ekran görüntüsü başarıyla alındı ve panoya kopyalandı.".into())
+                Some(
+                    lang.tr_en(
+                        "Fullscreen screenshot captured and copied to clipboard.",
+                        "Tam ekran görüntüsü başarıyla alındı ve panoya kopyalandı.",
+                    )
+                    .into(),
+                )
             }
             DesktopAction::LockScreen => {
                 info!("Locking Corten session via corten-lock");
                 let lock_bin = resolve_corten_bin("corten-lock");
                 let _ = Command::new(lock_bin).spawn();
-                Some("🔒 Oturum kilitlendi.".into())
+                Some(lang.tr_en("Session locked.", "Oturum kilitlendi.").into())
             }
             DesktopAction::SystemSummary => {
                 let mem_info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
@@ -268,16 +301,22 @@ impl ActionExecutor {
                 }
                 let used_gb = (total_kb.saturating_sub(avail_kb)) as f32 / 1024.0 / 1024.0;
                 let total_gb = total_kb as f32 / 1024.0 / 1024.0;
-                Some(format!(
-                    "📊 Corten Sistem Özeti:\n• Bellek Kullanımı: {:.1} GB / {:.1} GB (%{:.0})\n• Kompozitör: Saf Rust Smithay (Wayland)\n• AI Motoru: AURA-CORE / Local GGUF",
-                    used_gb,
-                    total_gb,
-                    if total_gb > 0.0 {
-                        (used_gb / total_gb) * 100.0
-                    } else {
-                        0.0
-                    }
-                ))
+                let pct = if total_gb > 0.0 {
+                    (used_gb / total_gb) * 100.0
+                } else {
+                    0.0
+                };
+                Some(if lang == Language::Tr {
+                    format!(
+                        "Corten Sistem Özeti:\n• Bellek Kullanımı: {:.1} GB / {:.1} GB (%{:.0})\n• Kompozitör: Saf Rust Smithay (Wayland)\n• AI Motoru: AURA-CORE / Local GGUF",
+                        used_gb, total_gb, pct
+                    )
+                } else {
+                    format!(
+                        "Corten System Summary:\n• Memory Usage: {:.1} GB / {:.1} GB ({:.0}%)\n• Compositor: Pure Rust Smithay (Wayland)\n• AI Engine: AURA-CORE / Local GGUF",
+                        used_gb, total_gb, pct
+                    )
+                })
             }
             DesktopAction::TopMemoryApp => {
                 let output = Command::new("ps")
@@ -293,13 +332,24 @@ impl ActionExecutor {
                                 let mut parts = l.split_whitespace();
                                 let name = parts.next().unwrap_or("app");
                                 let pct = parts.next().unwrap_or("0");
-                                format!("• {}: %{}", name, pct)
+                                if lang == Language::Tr {
+                                    format!("• {}: %{}", name, pct)
+                                } else {
+                                    format!("• {}: {}%", name, pct)
+                                }
                             })
                             .collect::<Vec<_>>()
                             .join("\n")
                     })
-                    .unwrap_or_else(|| "Bilgi alınamadı".into());
-                Some(format!("🧠 En Çok Bellek Kullanan Süreçler:\n{}", output))
+                    .unwrap_or_else(|| {
+                        lang.tr_en("Information unavailable", "Bilgi alınamadı")
+                            .into()
+                    });
+                Some(if lang == Language::Tr {
+                    format!("En Çok Bellek Kullanan Süreçler:\n{}", output)
+                } else {
+                    format!("Top Memory-Consuming Processes:\n{}", output)
+                })
             }
             DesktopAction::ToggleNightLight => {
                 let is_running = Command::new("pgrep")
@@ -310,12 +360,24 @@ impl ActionExecutor {
                     .unwrap_or(false);
                 if is_running {
                     let _ = Command::new("pkill").args(["-f", "wlsunset"]).spawn();
-                    Some("☀️ Gece Işığı devre dışı bırakıldı (Doğal renkler).".into())
+                    Some(
+                        lang.tr_en(
+                            "Night Light disabled (natural colors).",
+                            "Gece Işığı devre dışı bırakıldı (Doğal renkler).",
+                        )
+                        .into(),
+                    )
                 } else {
                     let _ = Command::new("wlsunset")
                         .args(["-t", "4000", "-T", "6500"])
                         .spawn();
-                    Some("🌙 Gece Işığı aktif edildi (Göz yormayan sıcak tonlar).".into())
+                    Some(
+                        lang.tr_en(
+                            "Night Light enabled (warm low-blue tones).",
+                            "Gece Işığı aktif edildi (Göz yormayan sıcak tonlar).",
+                        )
+                        .into(),
+                    )
                 }
             }
             DesktopAction::SwitchWorkspace(ws) => {
@@ -325,7 +387,11 @@ impl ActionExecutor {
                 {
                     let _ = proxy.switch_workspace(ws as u32).await;
                 }
-                Some(format!("🚀 {}. çalışma alanına geçildi.", ws))
+                Some(if lang == Language::Tr {
+                    format!("{}. çalışma alanına geçildi.", ws)
+                } else {
+                    format!("Switched to workspace {}.", ws)
+                })
             }
             DesktopAction::ToggleShowDesktop => {
                 info!("Toggling show desktop via D-Bus");
@@ -334,17 +400,32 @@ impl ActionExecutor {
                 {
                     let _ = proxy.toggle_show_desktop().await;
                 }
-                Some("🖥️ Masaüstü görünümü değiştirildi.".into())
+                Some(
+                    lang.tr_en("Show desktop toggled.", "Masaüstü görünümü değiştirildi.")
+                        .into(),
+                )
             }
-            DesktopAction::SnapLeft => {
-                Some("🪟 Aktif pencere ekranın sol yarısına (1/2) hizalandı.".into())
-            }
-            DesktopAction::SnapRight => {
-                Some("🪟 Aktif pencere ekranın sağ yarısına (1/2) hizalandı.".into())
-            }
-            DesktopAction::MaximizeWindow => {
-                Some("🪟 Aktif pencere tam ekran olarak kaplandı.".into())
-            }
+            DesktopAction::SnapLeft => Some(
+                lang.tr_en(
+                    "Active window snapped to the left half (1/2) of the screen.",
+                    "Aktif pencere ekranın sol yarısına (1/2) hizalandı.",
+                )
+                .into(),
+            ),
+            DesktopAction::SnapRight => Some(
+                lang.tr_en(
+                    "Active window snapped to the right half (1/2) of the screen.",
+                    "Aktif pencere ekranın sağ yarısına (1/2) hizalandı.",
+                )
+                .into(),
+            ),
+            DesktopAction::MaximizeWindow => Some(
+                lang.tr_en(
+                    "Active window maximized.",
+                    "Aktif pencere tam ekran olarak kaplandı.",
+                )
+                .into(),
+            ),
             DesktopAction::DiskSummary => {
                 let output = Command::new("df")
                     .args(["-h", "/"])
@@ -357,18 +438,35 @@ impl ActionExecutor {
                             .map(|l| {
                                 let parts: Vec<&str> = l.split_whitespace().collect();
                                 if parts.len() >= 5 {
-                                    format!(
-                                        "Kullanılan: {}, Boş Alan: {}, Doluluk: {}",
-                                        parts[2], parts[3], parts[4]
-                                    )
+                                    if lang == Language::Tr {
+                                        format!(
+                                            "Kullanılan: {}, Boş Alan: {}, Doluluk: {}",
+                                            parts[2], parts[3], parts[4]
+                                        )
+                                    } else {
+                                        format!(
+                                            "Used: {}, Available: {}, Usage: {}",
+                                            parts[2], parts[3], parts[4]
+                                        )
+                                    }
                                 } else {
                                     l.to_string()
                                 }
                             })
-                            .unwrap_or_else(|| "Disk bilgisi okunamadı".into())
+                            .unwrap_or_else(|| {
+                                lang.tr_en("Could not read disk info", "Disk bilgisi okunamadı")
+                                    .into()
+                            })
                     })
-                    .unwrap_or_else(|| "Disk bilgisi alınamadı".into());
-                Some(format!("💾 Kök Disk Durumu (/):\n• {}", output))
+                    .unwrap_or_else(|| {
+                        lang.tr_en("Disk info unavailable", "Disk bilgisi alınamadı")
+                            .into()
+                    });
+                Some(if lang == Language::Tr {
+                    format!("Kök Disk Durumu (/):\n• {}", output)
+                } else {
+                    format!("Root Disk Status (/):\n• {}", output)
+                })
             }
             DesktopAction::ToggleOverview => {
                 info!("Toggling overview / exposé via IPC");
@@ -377,7 +475,13 @@ impl ActionExecutor {
                 {
                     let _ = proxy.toggle_overview().await;
                 }
-                Some("🪟 Genel bakış (Exposé) modu değiştirildi.".into())
+                Some(
+                    lang.tr_en(
+                        "Overview (Expose) mode toggled.",
+                        "Genel bakış (Exposé) modu değiştirildi.",
+                    )
+                    .into(),
+                )
             }
             DesktopAction::LaunchTerminal => {
                 let term = resolve_corten_bin("corten-terminal");
@@ -386,17 +490,23 @@ impl ActionExecutor {
                 } else {
                     let _ = Command::new("alacritty").spawn();
                 }
-                Some("🚀 Terminal başlatıldı.".into())
+                Some(lang.tr_en("Terminal launched.", "Terminal başlatıldı.").into())
             }
             DesktopAction::LaunchFileManager => {
                 let files = resolve_corten_bin("corten-files");
                 let _ = Command::new(files).spawn();
-                Some("📁 Dosya yöneticisi başlatıldı.".into())
+                Some(
+                    lang.tr_en("File manager launched.", "Dosya yöneticisi başlatıldı.")
+                        .into(),
+                )
             }
             DesktopAction::LaunchSettings => {
                 let settings = resolve_corten_bin("corten-settings");
                 let _ = Command::new(settings).spawn();
-                Some("⚙️ Corten Sistem Ayarları açıldı.".into())
+                Some(
+                    lang.tr_en("Corten System Settings opened.", "Corten Sistem Ayarları açıldı.")
+                        .into(),
+                )
             }
             DesktopAction::None => None,
         }
@@ -560,11 +670,11 @@ mod tests {
     async fn test_action_executor_execute_async() {
         let res = ActionExecutor::execute(DesktopAction::SystemSummary).await;
         assert!(res.is_some());
-        assert!(res.unwrap().contains("Corten Sistem Özeti"));
+        assert!(res.unwrap().contains("Corten System Summary"));
 
         let disk_res = ActionExecutor::execute(DesktopAction::DiskSummary).await;
         assert!(disk_res.is_some());
-        assert!(disk_res.unwrap().contains("Disk Durumu"));
+        assert!(disk_res.unwrap().contains("Root Disk Status"));
     }
 
     #[test]

@@ -59,7 +59,7 @@ impl GgufHeader {
     pub fn parse(reader: &mut Cursor<&[u8]>) -> Result<Self> {
         let magic = reader.read_u32::<LittleEndian>()?;
         if magic != GGUF_MAGIC {
-            return Err(anyhow!("Geçersiz GGUF Magic Number: 0x{:X}", magic));
+            return Err(anyhow!("Invalid GGUF magic number: 0x{:X}", magic));
         }
 
         let version = reader.read_u32::<LittleEndian>()?;

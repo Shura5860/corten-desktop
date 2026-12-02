@@ -4,6 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::iced_styles::{
     card_style, input_style, primary_button_style, secondary_button_style,
 };
@@ -483,7 +484,7 @@ pub fn main() -> iced::Result {
     tracing_subscriber::fmt::init();
 
     iced::application(
-        "Corten Monitor — Sistem Görev Yöneticisi",
+        "Corten Monitor",
         CortenMonitorApp::update,
         CortenMonitorApp::view,
     )
@@ -515,6 +516,7 @@ pub struct CortenMonitorApp {
     status_message: String,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
     current_tab: MonitorTab,
     services: Vec<ServiceEntry>,
 }
@@ -526,9 +528,15 @@ impl Default for CortenMonitorApp {
         let _ = sampler.sample();
         let snapshot = sampler.sample();
         let services = list_systemd_services();
-        let active_patina = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-            .map(|c| PatinaVariant::from_code(&c.get().patina))
-            .unwrap_or(PatinaVariant::Rust);
+        let (active_patina, language) =
+            ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                .map(|c| {
+                    (
+                        PatinaVariant::from_code(&c.get().patina),
+                        Language::from_code(&c.get().language),
+                    )
+                })
+                .unwrap_or((PatinaVariant::Rust, Language::detect_system()));
 
         Self {
             sampler,
@@ -537,9 +545,15 @@ impl Default for CortenMonitorApp {
             sort_col: ProcSortColumn::Memory,
             sort_desc: true,
             selected_pid: None,
-            status_message: "Sistem kaynakları canlı izleniyor (1.5sn yenileme)".to_string(),
+            status_message: language
+                .tr_en(
+                    "Monitoring live system resources (1.5s refresh)",
+                    "Sistem kaynakları canlı izleniyor (1.5sn yenileme)",
+                )
+                .to_string(),
             theme_mode: ThemeMode::Dark,
             active_patina,
+            language,
             current_tab: MonitorTab::Processes,
             services,
         }
@@ -591,6 +605,7 @@ impl CortenMonitorApp {
                     if self.active_patina != new_patina {
                         self.active_patina = new_patina;
                     }
+                    self.language = Language::from_code(&cfg.get().language);
                 }
             }
             Message::SwitchTab(tab) => {
@@ -652,18 +667,32 @@ impl CortenMonitorApp {
                 );
             }
             Message::SignalResult { pid, sig, success } => {
+                let lang = self.language;
                 if success {
-                    self.status_message =
-                        format!("PID {pid} sürecine SIG{sig} sinyali gönderildi.");
+                    self.status_message = if lang == Language::Tr {
+                        format!("PID {pid} sürecine SIG{sig} sinyali gönderildi.")
+                    } else {
+                        format!("Sent SIG{sig} signal to PID {pid}.")
+                    };
                     self.snapshot = self.sampler.sample();
                 } else {
-                    self.status_message = format!(
-                        "PID {pid} sonlandırılamadı (Erişim engellendi veya süreç sonlandı)."
-                    );
+                    self.status_message = if lang == Language::Tr {
+                        format!(
+                            "PID {pid} sonlandırılamadı (Erişim engellendi veya süreç sonlandı)."
+                        )
+                    } else {
+                        format!(
+                            "Failed to terminate PID {pid} (permission denied or process exited)."
+                        )
+                    };
                 }
             }
             Message::RestartService(unit) => {
                 let unit_clone = unit.clone();
+                let action = self
+                    .language
+                    .tr_en("restarted", "yeniden başlatıldı")
+                    .to_string();
                 return Task::perform(
                     async move {
                         let res = tokio::process::Command::new("systemctl")
@@ -673,7 +702,7 @@ impl CortenMonitorApp {
                             .await;
                         (
                             unit_clone,
-                            "yeniden başlatıldı".to_string(),
+                            action,
                             res.map(|s| s.success()).unwrap_or(false),
                         )
                     },
@@ -686,6 +715,7 @@ impl CortenMonitorApp {
             }
             Message::StopService(unit) => {
                 let unit_clone = unit.clone();
+                let action = self.language.tr_en("stopped", "durduruldu").to_string();
                 return Task::perform(
                     async move {
                         let res = tokio::process::Command::new("systemctl")
@@ -695,7 +725,7 @@ impl CortenMonitorApp {
                             .await;
                         (
                             unit_clone,
-                            "durduruldu".to_string(),
+                            action,
                             res.map(|s| s.success()).unwrap_or(false),
                         )
                     },
@@ -711,10 +741,15 @@ impl CortenMonitorApp {
                 action,
                 success,
             } => {
+                let lang = self.language;
                 if success {
-                    self.status_message = format!("Servis {action}: {unit}");
+                    self.status_message =
+                        format!("{} {action}: {unit}", lang.tr_en("Service", "Servis"));
                 } else {
-                    self.status_message = format!("Servis işlemi başarısız: {unit} ({action})");
+                    self.status_message = format!(
+                        "{}: {unit} ({action})",
+                        lang.tr_en("Service action failed", "Servis işlemi başarısız")
+                    );
                 }
                 self.services = list_systemd_services();
             }
@@ -755,6 +790,7 @@ impl CortenMonitorApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let lang = self.language;
         let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
 
         let mem_pct = if self.snapshot.mem_total_bytes > 0 {
@@ -763,19 +799,23 @@ impl CortenMonitorApp {
             0.0
         };
 
+        let unit_s = lang.tr_en("s", "sn");
         let gauges_row = row![
             self.view_gauge_card(
-                "CPU Kullanımı",
+                lang.tr_en("CPU Usage", "CPU Kullanımı"),
                 format!("{:.1}%", self.snapshot.cpu_percent),
                 format!(
-                    "Yük: {:.2} / {:.2} / {:.2}",
-                    self.snapshot.load_avg.0, self.snapshot.load_avg.1, self.snapshot.load_avg.2
+                    "{}: {:.2} / {:.2} / {:.2}",
+                    lang.tr_en("Load", "Yük"),
+                    self.snapshot.load_avg.0,
+                    self.snapshot.load_avg.1,
+                    self.snapshot.load_avg.2
                 ),
                 self.snapshot.cpu_percent,
                 palette,
             ),
             self.view_gauge_card(
-                "Bellek (RAM)",
+                lang.tr_en("Memory (RAM)", "Bellek (RAM)"),
                 format!("{:.1}%", mem_pct),
                 format!(
                     "{} / {}",
@@ -786,21 +826,29 @@ impl CortenMonitorApp {
                 palette,
             ),
             self.view_gauge_card(
-                "Ağ Trafiği",
-                format!("↓ {}/sn", format_bytes(self.snapshot.net_rx_speed)),
+                lang.tr_en("Network Traffic", "Ağ Trafiği"),
+                format!("↓ {}/{}", format_bytes(self.snapshot.net_rx_speed), unit_s),
                 format!(
-                    "↑ {}/sn (Gönderim)",
-                    format_bytes(self.snapshot.net_tx_speed)
+                    "↑ {}/{} ({})",
+                    format_bytes(self.snapshot.net_tx_speed),
+                    unit_s,
+                    lang.tr_en("Upload", "Gönderim")
                 ),
                 ((self.snapshot.net_rx_speed as f32 / 10_000_000.0) * 100.0).clamp(0.0, 100.0),
                 palette,
             ),
             self.view_gauge_card(
-                "Disk I/O",
-                format!("R: {}/sn", format_bytes(self.snapshot.disk_read_speed)),
+                lang.tr_en("Disk I/O", "Disk I/O"),
                 format!(
-                    "W: {}/sn • Açık: {}",
+                    "R: {}/{}",
+                    format_bytes(self.snapshot.disk_read_speed),
+                    unit_s
+                ),
+                format!(
+                    "W: {}/{} • {}: {}",
                     format_bytes(self.snapshot.disk_write_speed),
+                    unit_s,
+                    lang.tr_en("Up", "Açık"),
                     format_uptime(self.snapshot.uptime_secs)
                 ),
                 ((self.snapshot.disk_read_speed as f32 / 50_000_000.0) * 100.0).clamp(0.0, 100.0),
@@ -837,22 +885,31 @@ impl CortenMonitorApp {
             .and_then(|pid| processes.iter().find(|p| p.pid == pid).cloned());
 
         let mut toolbar = row![
-            tab_btn(MonitorTab::Processes, "İşlemler"),
-            tab_btn(MonitorTab::Services, "Sistem Servisleri"),
+            tab_btn(MonitorTab::Processes, lang.tr_en("Processes", "İşlemler")),
+            tab_btn(
+                MonitorTab::Services,
+                lang.tr_en("System Services", "Sistem Servisleri")
+            ),
             container(
                 row![
                     text(Icon::SEARCH)
                         .font(LUCIDE_FONT)
                         .size(14)
                         .color(palette.text_muted.to_iced()),
-                    text_input("Süreç, PID veya servis ara...", &self.search_query)
-                        .on_input(Message::SearchChanged)
-                        .padding([7, 12])
-                        .size(Typography::BODY_SM)
-                        .width(Length::Fixed(240.0))
-                        .style(move |_, status| {
-                            corten_theme::iced_styles::corten_text_input_style(palette, status)
-                        }),
+                    text_input(
+                        lang.tr_en(
+                            "Search process, PID, or service...",
+                            "Süreç, PID veya servis ara...",
+                        ),
+                        &self.search_query
+                    )
+                    .on_input(Message::SearchChanged)
+                    .padding([7, 12])
+                    .size(Typography::BODY_SM)
+                    .width(Length::Fixed(240.0))
+                    .style(move |_, status| {
+                        corten_theme::iced_styles::corten_text_input_style(palette, status)
+                    }),
                 ]
                 .spacing(Spacing::XS)
                 .align_y(Alignment::Center),
@@ -860,9 +917,13 @@ impl CortenMonitorApp {
             .padding([2, 8])
             .style(move |_| input_style(palette)),
             text(if self.current_tab == MonitorTab::Processes {
-                format!("{} süreç", processes.len())
+                format!("{} {}", processes.len(), lang.tr_en("processes", "süreç"))
             } else {
-                format!("{} servis", self.services.len())
+                format!(
+                    "{} {}",
+                    self.services.len(),
+                    lang.tr_en("services", "servis")
+                )
             })
             .size(Typography::BODY_SM)
             .color(palette.text_muted.to_iced()),
@@ -877,27 +938,35 @@ impl CortenMonitorApp {
             toolbar = toolbar
                 .push(
                     text(format!(
-                        "Seçili: {} (PID {})",
-                        proc_info.name, proc_info.pid
+                        "{}: {} (PID {})",
+                        lang.tr_en("Selected", "Seçili"),
+                        proc_info.name,
+                        proc_info.pid
                     ))
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
                 )
                 .push(
-                    button(text("Sonlandır (SIGTERM)").size(Typography::CAPTION))
-                        .padding([6, 12])
-                        .on_press(Message::SendSignal(proc_info.pid, "TERM"))
-                        .style(move |_, status| secondary_button_style(palette, status)),
+                    button(
+                        text(lang.tr_en("Terminate (SIGTERM)", "Sonlandır (SIGTERM)"))
+                            .size(Typography::CAPTION),
+                    )
+                    .padding([6, 12])
+                    .on_press(Message::SendSignal(proc_info.pid, "TERM"))
+                    .style(move |_, status| secondary_button_style(palette, status)),
                 )
                 .push(
-                    button(text("Zorla Kapat (SIGKILL)").size(Typography::CAPTION))
-                        .padding([6, 12])
-                        .on_press(Message::SendSignal(proc_info.pid, "KILL"))
-                        .style(move |_, status| {
-                            let mut s = primary_button_style(palette, status);
-                            s.background = Some(palette.danger.to_iced().into());
-                            s
-                        }),
+                    button(
+                        text(lang.tr_en("Force Kill (SIGKILL)", "Zorla Kapat (SIGKILL)"))
+                            .size(Typography::CAPTION),
+                    )
+                    .padding([6, 12])
+                    .on_press(Message::SendSignal(proc_info.pid, "KILL"))
+                    .style(move |_, status| {
+                        let mut s = primary_button_style(palette, status);
+                        s.background = Some(palette.danger.to_iced().into());
+                        s
+                    }),
                 );
         }
 
@@ -913,7 +982,7 @@ impl CortenMonitorApp {
                         palette
                     ),
                     Self::sort_button(
-                        "Süreç Adı",
+                        lang.tr_en("Process Name", "Süreç Adı"),
                         ProcSortColumn::Name,
                         self.sort_col,
                         self.sort_desc,
@@ -929,14 +998,14 @@ impl CortenMonitorApp {
                         palette
                     ),
                     Self::sort_button(
-                        "Bellek (PSS)",
+                        lang.tr_en("Memory (PSS)", "Bellek (PSS)"),
                         ProcSortColumn::Memory,
                         self.sort_col,
                         self.sort_desc,
                         Length::Fixed(130.0),
                         palette
                     ),
-                    text("Durum / İş Parçacığı")
+                    text(lang.tr_en("Status / Threads", "Durum / İş Parçacığı"))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced())
                         .width(Length::Fixed(130.0)),
@@ -1032,19 +1101,19 @@ impl CortenMonitorApp {
             // Services View
             let header = container(
                 row![
-                    text("Servis Adı (Birim)")
+                    text(lang.tr_en("Service Name (Unit)", "Servis Adı (Birim)"))
                         .size(Typography::CAPTION)
                         .color(palette.primary.to_iced())
                         .width(Length::FillPortion(3)),
-                    text("Durum")
+                    text(lang.tr_en("Status", "Durum"))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced())
                         .width(Length::Fixed(120.0)),
-                    text("Açıklama")
+                    text(lang.tr_en("Description", "Açıklama"))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced())
                         .width(Length::FillPortion(4)),
-                    text("İşlemler")
+                    text(lang.tr_en("Actions", "İşlemler"))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced())
                         .width(Length::Fixed(160.0)),
@@ -1093,11 +1162,11 @@ impl CortenMonitorApp {
                             .color(palette.text_muted.to_iced())
                             .width(Length::FillPortion(4)),
                         row![
-                            button(text("Yeniden Başlat").size(10.0))
+                            button(text(lang.tr_en("Restart", "Yeniden Başlat")).size(10.0))
                                 .padding([3, 6])
                                 .style(move |_, st| secondary_button_style(palette, st))
                                 .on_press(Message::RestartService(unit.clone())),
-                            button(text("Durdur").size(10.0))
+                            button(text(lang.tr_en("Stop", "Durdur")).size(10.0))
                                 .padding([3, 6])
                                 .style(move |_, st| {
                                     let mut b = secondary_button_style(palette, st);
@@ -1132,9 +1201,12 @@ impl CortenMonitorApp {
                     .size(Typography::CAPTION)
                     .color(palette.text_muted.to_iced()),
                 horizontal_space(),
-                text("Corten Sistem İzleyici • /proc doğrudan okuma")
-                    .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Corten System Monitor • direct /proc reading",
+                    "Corten Sistem İzleyici • /proc doğrudan okuma",
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
             ]
             .align_y(Alignment::Center),
         )

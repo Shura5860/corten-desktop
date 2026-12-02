@@ -29,7 +29,7 @@ impl Default for LauncherConfig {
             style: LauncherStyle::StartMenu,
             width: 740,
             max_results: 16,
-            placeholder: "Uygulama, komut veya panoda ara...".into(),
+            placeholder: "Search apps, commands, or clipboard...".into(),
             enable_clipboard_history: true,
         }
     }

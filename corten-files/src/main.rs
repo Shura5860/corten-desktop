@@ -3,6 +3,7 @@ mod fs_ops;
 use std::path::PathBuf;
 
 use corten_config::ConfigManager;
+use corten_i18n::Language;
 use corten_theme::iced_styles::{
     card_style, input_style, primary_button_style, secondary_button_style,
 };
@@ -240,6 +241,7 @@ pub struct CortenFilesApp {
     terminal_log: Vec<String>,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
     context_menu: Option<ContextMenuTarget>,
     breadcrumb_dropdown: Option<PathBuf>,
     disk_usage: Option<(u64, u64, f32)>,
@@ -255,7 +257,7 @@ impl Default for CortenFilesApp {
             .map(|c| c.get().clone())
             .unwrap_or_default();
 
-        let (active_patina, theme_mode) = corten_config::ConfigManager::<
+        let (active_patina, theme_mode, language) = corten_config::ConfigManager::<
             corten_config::AppearanceConfig,
         >::load_or_default("appearance")
         .map(|c| {
@@ -264,9 +266,14 @@ impl Default for CortenFilesApp {
                 corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                 corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
             };
-            (p, tm)
+            let lang = Language::from_code(&c.get().language);
+            (p, tm, lang)
         })
-        .unwrap_or((PatinaVariant::Rust, ThemeMode::Dark));
+        .unwrap_or((
+            PatinaVariant::Rust,
+            ThemeMode::Dark,
+            Language::detect_system(),
+        ));
 
         // Allow passing initial directory as CLI argument (e.g. `corten-files ~/Pictures`)
         let initial_dir = std::env::args()
@@ -290,7 +297,7 @@ impl Default for CortenFilesApp {
             current_dir: initial_dir.clone(),
             history_back: Vec::new(),
             history_forward: Vec::new(),
-            places: standard_places(),
+            places: standard_places(language),
             entries: Vec::new(),
             selected_index: None,
             inspection: None,
@@ -299,7 +306,7 @@ impl Default for CortenFilesApp {
             address_input: initial_dir.to_string_lossy().to_string(),
             clipboard: None,
             modal: None,
-            status_message: "Hazır".to_string(),
+            status_message: language.tr_en("Ready", "Hazır").to_string(),
             context_menu: None,
             breadcrumb_dropdown: None,
             disk_usage: None,
@@ -313,6 +320,7 @@ impl Default for CortenFilesApp {
             terminal_log: Vec::new(),
             theme_mode,
             active_patina,
+            language,
         };
         app.reload_entries();
         app.reload_devices();
@@ -361,7 +369,7 @@ impl CortenFilesApp {
         (is_executable_ext || is_exec_perm) && (in_downloads || is_executable_ext)
     }
 
-    fn compute_sha256(path: &std::path::Path) -> String {
+    fn compute_sha256(path: &std::path::Path, lang: Language) -> String {
         if let Ok(out) = std::process::Command::new("sha256sum").arg(path).output() {
             let text = String::from_utf8_lossy(&out.stdout);
             if let Some(hash) = text.split_whitespace().next() {
@@ -369,9 +377,9 @@ impl CortenFilesApp {
             }
         }
         if let Ok(meta) = std::fs::metadata(path) {
-            return format!("boyut: {} B", meta.len());
+            return format!("{}: {} B", lang.tr_en("size", "boyut"), meta.len());
         }
-        "bilinmiyor".to_string()
+        lang.tr_en("unknown", "bilinmiyor").to_string()
     }
 
     fn save_config(&self) {
@@ -391,7 +399,7 @@ impl CortenFilesApp {
     }
 
     fn reload_entries(&mut self) {
-        self.places = standard_places();
+        self.places = standard_places(self.language);
         self.disk_usage = query_disk_usage(&self.current_dir);
         self.breadcrumb_dropdown = None;
         let prev_selected_path = self.selected_entry().map(|e| e.path.clone());
@@ -414,7 +422,11 @@ impl CortenFilesApp {
                     });
                 self.refresh_inspection();
                 self.address_input = self.current_dir.to_string_lossy().to_string();
-                self.status_message = format!("{} öğe listeleniyor", self.entries.len());
+                self.status_message = format!(
+                    "{} {}",
+                    self.entries.len(),
+                    self.language.tr_en("items listed", "öğe listeleniyor")
+                );
             }
             Err(err) => {
                 self.status_message = err;
@@ -447,7 +459,8 @@ impl CortenFilesApp {
     }
 
     fn refresh_inspection(&mut self) {
-        self.inspection = self.selected_entry().map(inspect_entry);
+        let lang = self.language;
+        self.inspection = self.selected_entry().map(|e| inspect_entry(e, lang));
     }
 
     fn selected_entry(&self) -> Option<&FileEntry> {
@@ -476,7 +489,11 @@ impl CortenFilesApp {
 
     fn navigate_to(&mut self, target: PathBuf, record_history: bool) {
         if !target.exists() || !target.is_dir() {
-            self.status_message = format!("Klasör bulunamadı: {}", target.display());
+            self.status_message = format!(
+                "{}: {}",
+                self.language.tr_en("Folder not found", "Klasör bulunamadı"),
+                target.display()
+            );
             return;
         }
         if record_history && target != self.current_dir {
@@ -534,11 +551,11 @@ impl CortenFilesApp {
                                     }
                                     Ok((stdout_lines, stderr_lines, out.status.success()))
                                 }
-                                Err(e) => Err(format!("Komut hatası: {}", e)),
+                                Err(e) => Err(format!("Command error: {}", e)),
                             }
                         })
                         .await
-                        .unwrap_or_else(|e| Err(format!("Task hatası: {}", e)))
+                        .unwrap_or_else(|e| Err(format!("Task error: {}", e)))
                     },
                     Message::TerminalCommandFinished,
                 )
@@ -554,6 +571,12 @@ impl CortenFilesApp {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                     };
+                    let new_lang = Language::from_code(&cfg.get().language);
+                    if new_lang != self.language {
+                        self.language = new_lang;
+                        self.places = standard_places(self.language);
+                        self.refresh_inspection();
+                    }
                 }
                 iced::Task::perform(
                     async {
@@ -631,7 +654,12 @@ impl CortenFilesApp {
                 });
                 self.active_tab = self.tabs.len() - 1;
                 self.load_active_tab();
-                self.status_message = format!("Yeni sekme açıldı ({} sekme)", self.tabs.len());
+                self.status_message = format!(
+                    "{} ({} {})",
+                    self.language.tr_en("New tab opened", "Yeni sekme açıldı"),
+                    self.tabs.len(),
+                    self.language.tr_en("tabs", "sekme")
+                );
             }
             Message::CloseTab(idx) => {
                 if self.tabs.len() <= 1 {
@@ -664,7 +692,12 @@ impl CortenFilesApp {
                 });
                 self.active_tab = self.tabs.len() - 1;
                 self.load_active_tab();
-                self.status_message = format!("Yeni sekmede açıldı: {}", path.display());
+                self.status_message = format!(
+                    "{}: {}",
+                    self.language
+                        .tr_en("Opened in new tab", "Yeni sekmede açıldı"),
+                    path.display()
+                );
             }
             Message::DuplicateTab(idx) => {
                 if let Some(tab) = self.tabs.get(idx).cloned() {
@@ -672,7 +705,12 @@ impl CortenFilesApp {
                     self.tabs.push(tab);
                     self.active_tab = self.tabs.len() - 1;
                     self.load_active_tab();
-                    self.status_message = format!("Sekme çoğaltıldı ({} sekme)", self.tabs.len());
+                    self.status_message = format!(
+                        "{} ({} {})",
+                        self.language.tr_en("Tab duplicated", "Sekme çoğaltıldı"),
+                        self.tabs.len(),
+                        self.language.tr_en("tabs", "sekme")
+                    );
                 }
             }
             Message::CloseOtherTabs(idx) => {
@@ -681,7 +719,10 @@ impl CortenFilesApp {
                     self.tabs = vec![keep];
                     self.active_tab = 0;
                     self.load_active_tab();
-                    self.status_message = "Diğer sekmeler kapatıldı".into();
+                    self.status_message = self
+                        .language
+                        .tr_en("Other tabs closed", "Diğer sekmeler kapatıldı")
+                        .into();
                 }
             }
             Message::ToggleSplitView => {
@@ -693,10 +734,22 @@ impl CortenFilesApp {
                         self.right_pane.dir = parent.to_path_buf();
                     }
                     self.reload_entries();
-                    self.status_message = "Çift Panel (Dual-Pane) modu aktif (F3 / Tab)".into();
+                    self.status_message = self
+                        .language
+                        .tr_en(
+                            "Dual-pane mode active (F3 / Tab)",
+                            "Çift Panel (Dual-Pane) modu aktif (F3 / Tab)",
+                        )
+                        .into();
                 } else {
                     self.active_pane = ActivePane::Left;
-                    self.status_message = "Tek Panel görünümüne dönüldü".into();
+                    self.status_message = self
+                        .language
+                        .tr_en(
+                            "Returned to single-pane view",
+                            "Tek Panel görünümüne dönüldü",
+                        )
+                        .into();
                 }
             }
             Message::FocusPane(pane) => {
@@ -721,8 +774,12 @@ impl CortenFilesApp {
                     match copy_entry_recursive(&entry.path, &target_dir) {
                         Ok(dst) => {
                             self.reload_entries();
-                            self.status_message =
-                                format!("Diğer panele kopyalandı: {}", dst.display());
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language
+                                    .tr_en("Copied to other pane", "Diğer panele kopyalandı"),
+                                dst.display()
+                            );
                         }
                         Err(e) => self.status_message = e,
                     }
@@ -747,8 +804,12 @@ impl CortenFilesApp {
                     match move_entry(&entry.path, &target_dir) {
                         Ok(dst) => {
                             self.reload_entries();
-                            self.status_message =
-                                format!("Diğer panele taşındı: {}", dst.display());
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language
+                                    .tr_en("Moved to other pane", "Diğer panele taşındı"),
+                                dst.display()
+                            );
                         }
                         Err(e) => self.status_message = e,
                     }
@@ -829,10 +890,12 @@ impl CortenFilesApp {
                             .args(["-USR1", "-x", "corten-wallpaper"])
                             .spawn();
                         self.status_message = format!(
-                            "Duvar kağıdı uygulandı: {}",
+                            "{}: {}",
+                            self.language
+                                .tr_en("Wallpaper applied", "Duvar kağıdı uygulandı"),
                             path.file_name()
                                 .and_then(|n| n.to_str())
-                                .unwrap_or("görsel")
+                                .unwrap_or(self.language.tr_en("image", "görsel"))
                         );
                     }
                 }
@@ -879,7 +942,7 @@ impl CortenFilesApp {
                         self.navigate_to(entry.path, true);
                     } else {
                         if Self::should_gatekeep(&entry.path) {
-                            let sha = Self::compute_sha256(&entry.path);
+                            let sha = Self::compute_sha256(&entry.path, self.language);
                             self.modal = Some(InlineModal::SecurityGatekeeper {
                                 path: entry.path,
                                 sha256: sha,
@@ -888,7 +951,11 @@ impl CortenFilesApp {
                         }
                         match open_with_system(&entry.path) {
                             Ok(()) => {
-                                self.status_message = format!("Açıldı: {}", entry.name);
+                                self.status_message = format!(
+                                    "{}: {}",
+                                    self.language.tr_en("Opened", "Açıldı"),
+                                    entry.name
+                                );
                             }
                             Err(e) => {
                                 self.status_message = e;
@@ -937,25 +1004,40 @@ impl CortenFilesApp {
             Message::CopySelected => {
                 if let Some(entry) = self.selected_entry().cloned() {
                     self.clipboard = Some(ClipboardOp::Copy(entry.path));
-                    self.status_message = format!("Panoya kopyalandı: {}", entry.name);
+                    self.status_message = format!(
+                        "{}: {}",
+                        self.language
+                            .tr_en("Copied to clipboard", "Panoya kopyalandı"),
+                        entry.name
+                    );
                 }
             }
             Message::CutSelected => {
                 if let Some(entry) = self.selected_entry().cloned() {
                     self.clipboard = Some(ClipboardOp::Cut(entry.path));
-                    self.status_message = format!("Taşımak için kesildi: {}", entry.name);
+                    self.status_message = format!(
+                        "{}: {}",
+                        self.language
+                            .tr_en("Cut for moving", "Taşımak için kesildi"),
+                        entry.name
+                    );
                 }
             }
             Message::PasteClipboard => {
                 let Some(op) = self.clipboard.clone() else {
-                    self.status_message = "Pano boş".into();
+                    self.status_message =
+                        self.language.tr_en("Clipboard is empty", "Pano boş").into();
                     return;
                 };
                 match op {
                     ClipboardOp::Copy(src) => match copy_entry_recursive(&src, &self.current_dir) {
                         Ok(dst) => {
                             self.reload_entries();
-                            self.status_message = format!("Yapıştırıldı: {}", dst.display());
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language.tr_en("Pasted", "Yapıştırıldı"),
+                                dst.display()
+                            );
                         }
                         Err(e) => self.status_message = e,
                     },
@@ -963,17 +1045,25 @@ impl CortenFilesApp {
                         Ok(dst) => {
                             self.clipboard = None;
                             self.reload_entries();
-                            self.status_message = format!("Taşındı: {}", dst.display());
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language.tr_en("Moved", "Taşındı"),
+                                dst.display()
+                            );
                         }
                         Err(e) => self.status_message = e,
                     },
                 }
             }
             Message::PromptNewFolder => {
-                self.modal = Some(InlineModal::NewFolder("Yeni Klasör".into()));
+                self.modal = Some(InlineModal::NewFolder(
+                    self.language.tr_en("New Folder", "Yeni Klasör").into(),
+                ));
             }
             Message::PromptNewFile => {
-                self.modal = Some(InlineModal::NewFile("yeni_dosya.txt".into()));
+                self.modal = Some(InlineModal::NewFile(
+                    self.language.tr_en("new_file.txt", "yeni_dosya.txt").into(),
+                ));
             }
             Message::PromptRename => {
                 if let Some(entry) = self.selected_entry() {
@@ -1004,7 +1094,10 @@ impl CortenFilesApp {
                             self.selected_index =
                                 self.entries.iter().position(|e| e.path == created);
                             self.refresh_inspection();
-                            self.status_message = format!("Klasör oluşturuldu: {name}");
+                            self.status_message = format!(
+                                "{}: {name}",
+                                self.language.tr_en("Folder created", "Klasör oluşturuldu")
+                            );
                         }
                         Err(e) => self.status_message = e,
                     },
@@ -1014,7 +1107,10 @@ impl CortenFilesApp {
                             self.selected_index =
                                 self.entries.iter().position(|e| e.path == created);
                             self.refresh_inspection();
-                            self.status_message = format!("Dosya oluşturuldu: {name}");
+                            self.status_message = format!(
+                                "{}: {name}",
+                                self.language.tr_en("File created", "Dosya oluşturuldu")
+                            );
                         }
                         Err(e) => self.status_message = e,
                     },
@@ -1024,21 +1120,31 @@ impl CortenFilesApp {
                             self.selected_index =
                                 self.entries.iter().position(|e| e.path == renamed);
                             self.refresh_inspection();
-                            self.status_message = format!("Yeniden adlandırıldı: {new_name}");
+                            self.status_message = format!(
+                                "{}: {new_name}",
+                                self.language.tr_en("Renamed", "Yeniden adlandırıldı")
+                            );
                         }
                         Err(e) => self.status_message = e,
                     },
                     InlineModal::ConfirmPermanentDelete(path) => match delete_permanently(&path) {
                         Ok(()) => {
                             self.reload_entries();
-                            self.status_message = "Kalıcı olarak silindi".into();
+                            self.status_message = self
+                                .language
+                                .tr_en("Permanently deleted", "Kalıcı olarak silindi")
+                                .into();
                         }
                         Err(e) => self.status_message = e,
                     },
                     InlineModal::SecurityGatekeeper { path, .. } => match open_with_system(&path) {
                         Ok(()) => {
-                            self.status_message =
-                                format!("Güvenle çalıştırıldı: {}", path.display());
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language
+                                    .tr_en("Safely executed", "Güvenle çalıştırıldı"),
+                                path.display()
+                            );
                         }
                         Err(e) => {
                             self.status_message = e;
@@ -1051,8 +1157,14 @@ impl CortenFilesApp {
                     .arg("--audit")
                     .arg(&path)
                     .spawn();
-                self.status_message =
-                    format!("Corten AI güvenlik denetimi başlatıldı: {}", path.display());
+                self.status_message = format!(
+                    "{}: {}",
+                    self.language.tr_en(
+                        "Corten AI security audit started",
+                        "Corten AI güvenlik denetimi başlatıldı"
+                    ),
+                    path.display()
+                );
             }
             Message::CancelModal => {
                 self.modal = None;
@@ -1067,7 +1179,12 @@ impl CortenFilesApp {
                     match move_to_trash(&entry.path) {
                         Ok(_) => {
                             self.reload_entries();
-                            self.status_message = format!("Çöp kutusuna taşındı: {}", entry.name);
+                            self.status_message = format!(
+                                "{}: {}",
+                                self.language
+                                    .tr_en("Moved to trash", "Çöp kutusuna taşındı"),
+                                entry.name
+                            );
                         }
                         Err(e) => self.status_message = e,
                     }
@@ -1080,8 +1197,11 @@ impl CortenFilesApp {
                 match restore_from_trash(&entry.path) {
                     Ok(restored) => {
                         self.reload_entries();
-                        self.status_message =
-                            format!("Geri yüklendi: {}", restored.to_string_lossy());
+                        self.status_message = format!(
+                            "{}: {}",
+                            self.language.tr_en("Restored", "Geri yüklendi"),
+                            restored.to_string_lossy()
+                        );
                     }
                     Err(e) => self.status_message = e,
                 }
@@ -1089,7 +1209,10 @@ impl CortenFilesApp {
             Message::EmptyTrash => match empty_trash() {
                 Ok(()) => {
                     self.reload_entries();
-                    self.status_message = "Çöp kutusu boşaltıldı".into();
+                    self.status_message = self
+                        .language
+                        .tr_en("Trash emptied", "Çöp kutusu boşaltıldı")
+                        .into();
                 }
                 Err(e) => self.status_message = e,
             },
@@ -1100,8 +1223,11 @@ impl CortenFilesApp {
                 match extract_archive(&entry.path, &self.current_dir) {
                     Ok(out_dir) => {
                         self.reload_entries();
-                        self.status_message =
-                            format!("Arşiv çıkartıldı: {}", out_dir.to_string_lossy());
+                        self.status_message = format!(
+                            "{}: {}",
+                            self.language.tr_en("Archive extracted", "Arşiv çıkartıldı"),
+                            out_dir.to_string_lossy()
+                        );
                     }
                     Err(e) => self.status_message = e,
                 }
@@ -1116,16 +1242,29 @@ impl CortenFilesApp {
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
-                        self.status_message = format!("Arşiv oluşturuldu: {}", name);
+                        self.status_message = format!(
+                            "{}: {}",
+                            self.language.tr_en("Archive created", "Arşiv oluşturuldu"),
+                            name
+                        );
                         self.reload_entries();
                     }
-                    Err(e) => self.status_message = format!("Arşivleme hatası: {}", e),
+                    Err(e) => {
+                        self.status_message = format!(
+                            "{}: {}",
+                            self.language.tr_en("Archive error", "Arşivleme hatası"),
+                            e
+                        )
+                    }
                 }
             }
             Message::OpenTerminalHere => match spawn_terminal_in(&self.current_dir) {
                 Ok(()) => {
-                    self.status_message =
-                        format!("Terminal açıldı: {}", self.current_dir.display());
+                    self.status_message = format!(
+                        "{}: {}",
+                        self.language.tr_en("Terminal opened", "Terminal açıldı"),
+                        self.current_dir.display()
+                    );
                 }
                 Err(e) => self.status_message = e,
             },
@@ -1161,10 +1300,16 @@ impl CortenFilesApp {
                 let current_str = self.current_dir.to_string_lossy().to_string();
                 if let Some(pos) = self.config.bookmarks.iter().position(|b| b == &current_str) {
                     self.config.bookmarks.remove(pos);
-                    self.status_message = "Yer imlerinden kaldırıldı".into();
+                    self.status_message = self
+                        .language
+                        .tr_en("Removed from bookmarks", "Yer imlerinden kaldırıldı")
+                        .into();
                 } else {
                     self.config.bookmarks.push(current_str);
-                    self.status_message = "Yer imlerine eklendi".into();
+                    self.status_message = self
+                        .language
+                        .tr_en("Added to bookmarks", "Yer imlerine eklendi")
+                        .into();
                 }
                 self.save_config();
             }
@@ -1173,17 +1318,27 @@ impl CortenFilesApp {
             }
             Message::DeviceMounted(res) => match res {
                 Ok(mount_path) => {
-                    self.status_message = format!("Aygıt bağlandı: {}", mount_path.display());
+                    self.status_message = format!(
+                        "{}: {}",
+                        self.language.tr_en("Device mounted", "Aygıt bağlandı"),
+                        mount_path.display()
+                    );
                     self.reload_devices();
                     self.navigate_to(mount_path, true);
                 }
                 Err(e) => {
-                    self.status_message = format!("Bağlama hatası: {e}");
+                    self.status_message = format!(
+                        "{}: {e}",
+                        self.language.tr_en("Mount error", "Bağlama hatası")
+                    );
                 }
             },
             Message::DeviceUnmounted(res) => match res {
                 Ok(()) => {
-                    self.status_message = "Aygıt güvenle çıkarıldı".into();
+                    self.status_message = self
+                        .language
+                        .tr_en("Device safely ejected", "Aygıt güvenle çıkarıldı")
+                        .into();
                     self.reload_devices();
                     if let Some(home) =
                         directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
@@ -1193,7 +1348,10 @@ impl CortenFilesApp {
                     }
                 }
                 Err(e) => {
-                    self.status_message = format!("Çıkarma hatası: {e}");
+                    self.status_message = format!(
+                        "{}: {e}",
+                        self.language.tr_en("Eject error", "Çıkarma hatası")
+                    );
                 }
             },
             Message::ExecuteTerminalCommand
@@ -1566,14 +1724,15 @@ impl CortenFilesApp {
         let Some(entry) = self.selected_entry() else {
             return column![].into();
         };
+        let lang = self.language;
         let icon_char = Self::entry_icon(entry.kind);
         let icon_color = Self::entry_color(entry.kind, palette);
         let size_str = if entry.is_dir {
-            "Klasör".to_string()
+            lang.tr_en("Folder", "Klasör").to_string()
         } else {
             format_size(entry.size)
         };
-        let modified_str = format_relative_time(entry.modified_secs);
+        let modified_str = format_relative_time(entry.modified_secs, lang);
 
         let header = row![
             container(text(icon_char).font(LUCIDE_FONT).size(18).color(icon_color),)
@@ -1626,11 +1785,16 @@ impl CortenFilesApp {
             .spacing(2),
             horizontal_space(),
             Self::accent_button(
-                "Uygulama İle Aç (Enter)",
+                lang.tr_en("Open With App (Enter)", "Uygulama İle Aç (Enter)"),
                 Message::ActivateSelected,
-                palette
+                palette,
             ),
-            Self::small_button("✕ Kapat (Space)", "", Message::CloseQuickLook, palette),
+            Self::small_button(
+                lang.tr_en("✕ Close (Space)", "✕ Kapat (Space)"),
+                "",
+                Message::CloseQuickLook,
+                palette,
+            ),
         ]
         .spacing(Spacing::SM)
         .align_y(Alignment::Center);
@@ -1670,9 +1834,14 @@ impl CortenFilesApp {
                 )
                 .unwrap_or_default();
                 let mut list_col = column![
-                    text(format!("KLASÖR İÇERİĞİ ({} öğe)", children.len()))
-                        .size(Typography::CAPTION)
-                        .color(palette.text_muted.to_iced()),
+                    text(format!(
+                        "{} ({} {})",
+                        lang.tr_en("FOLDER CONTENTS", "KLASÖR İÇERİĞİ"),
+                        children.len(),
+                        lang.tr_en("items", "öğe")
+                    ))
+                    .size(Typography::CAPTION)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(6);
                 for child in children.iter().take(24) {
@@ -1686,7 +1855,7 @@ impl CortenFilesApp {
                                 .color(palette.text_primary.to_iced())
                                 .width(Length::Fill),
                             text(if child.is_dir {
-                                "Klasör".to_string()
+                                lang.tr_en("Folder", "Klasör").to_string()
                             } else {
                                 format_size(child.size)
                             })
@@ -1753,10 +1922,14 @@ impl CortenFilesApp {
                         text(entry.name.clone())
                             .size(Typography::TITLE)
                             .color(palette.text_primary.to_iced()),
-                        Self::meta_row("Tür", entry.kind.label(), palette),
-                        Self::meta_row("Boyut", &size_str, palette),
-                        Self::meta_row("İzinler", perms, palette),
-                        Self::meta_row("Değiştirilme", &modified_str, palette),
+                        Self::meta_row(lang.tr_en("Type", "Tür"), entry.kind.label(lang), palette),
+                        Self::meta_row(lang.tr_en("Size", "Boyut"), &size_str, palette),
+                        Self::meta_row(lang.tr_en("Permissions", "İzinler"), perms, palette),
+                        Self::meta_row(
+                            lang.tr_en("Modified", "Değiştirilme"),
+                            &modified_str,
+                            palette
+                        ),
                     ]
                     .spacing(Spacing::SM)
                     .align_x(Alignment::Center),
@@ -1774,9 +1947,12 @@ impl CortenFilesApp {
                 .size(Typography::CAPTION)
                 .color(palette.text_muted.to_iced()),
             horizontal_space(),
-            text("↑/↓ Dosya Değiştir • Space / Esc Kapat • Enter Aç")
-                .size(Typography::CAPTION)
-                .color(palette.primary.to_iced()),
+            text(lang.tr_en(
+                "↑/↓ Switch File • Space / Esc Close • Enter Open",
+                "↑/↓ Dosya Değiştir • Space / Esc Kapat • Enter Aç"
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.primary.to_iced()),
         ]
         .align_y(Alignment::Center);
 
@@ -1927,6 +2103,7 @@ impl CortenFilesApp {
         let Some(entry) = self.entries.get(idx) else {
             return column![].into();
         };
+        let lang = self.language;
 
         let ext_lower = entry
             .path
@@ -1960,22 +2137,34 @@ impl CortenFilesApp {
 
         // Quick Action Ribbon (Cut / Copy / Rename / Trash)
         let quick_ribbon = row![
-            Self::ribbon_action_btn(Icon::CLIPBOARD, "Kes", false, Message::CutSelected, palette),
             Self::ribbon_action_btn(
                 Icon::CLIPBOARD,
-                "Kopyala",
+                lang.tr_en("Cut", "Kes"),
+                false,
+                Message::CutSelected,
+                palette,
+            ),
+            Self::ribbon_action_btn(
+                Icon::CLIPBOARD,
+                lang.tr_en("Copy", "Kopyala"),
                 false,
                 Message::CopySelected,
                 palette,
             ),
             Self::ribbon_action_btn(
                 Icon::CODE,
-                "Adlandır",
+                lang.tr_en("Rename", "Adlandır"),
                 false,
                 Message::PromptRename,
                 palette,
             ),
-            Self::ribbon_action_btn(Icon::TRASH, "Sil", true, Message::TrashSelected, palette),
+            Self::ribbon_action_btn(
+                Icon::TRASH,
+                lang.tr_en("Delete", "Sil"),
+                true,
+                Message::TrashSelected,
+                palette,
+            ),
         ]
         .spacing(4)
         .width(Length::Fill);
@@ -1997,7 +2186,7 @@ impl CortenFilesApp {
         // 1. Open & Quick Look
         items = items.push(Self::context_menu_item(
             Icon::CHEVRON_RIGHT,
-            "Aç",
+            lang.tr_en("Open", "Aç"),
             "Enter",
             false,
             Message::ActivateIndex(idx),
@@ -2006,8 +2195,8 @@ impl CortenFilesApp {
         if is_image {
             items = items.push(Self::context_menu_item(
                 Icon::SUN,
-                "Duvar Kağıdı Yap",
-                "Anlık",
+                lang.tr_en("Set as Wallpaper", "Duvar Kağıdı Yap"),
+                lang.tr_en("Instant", "Anlık"),
                 false,
                 Message::SetAsWallpaper(entry.path.clone()),
                 palette,
@@ -2015,7 +2204,7 @@ impl CortenFilesApp {
         }
         items = items.push(Self::context_menu_item(
             Icon::SEARCH,
-            "Hızlı Bakış",
+            lang.tr_en("Quick Look", "Hızlı Bakış"),
             "Space",
             false,
             Message::ToggleQuickLook,
@@ -2026,7 +2215,7 @@ impl CortenFilesApp {
         if entry.is_dir {
             items = items.push(Self::context_menu_item(
                 Icon::FOLDER,
-                "Yeni Sekmede Aç",
+                lang.tr_en("Open in New Tab", "Yeni Sekmede Aç"),
                 "Ctrl+T",
                 false,
                 Message::OpenInNewTab(entry.path.clone()),
@@ -2038,7 +2227,7 @@ impl CortenFilesApp {
         if is_archive {
             items = items.push(Self::context_menu_item(
                 Icon::DOWNLOAD,
-                "Arşivi Buraya Çıkar",
+                lang.tr_en("Extract Archive Here", "Arşivi Buraya Çıkar"),
                 "",
                 false,
                 Message::ExtractSelectedArchive,
@@ -2047,7 +2236,7 @@ impl CortenFilesApp {
         } else {
             items = items.push(Self::context_menu_item(
                 Icon::CLIPBOARD,
-                "ZIP Olarak Arşivle",
+                lang.tr_en("Compress as ZIP", "ZIP Olarak Arşivle"),
                 "",
                 false,
                 Message::CompressSelectedArchive("zip".into()),
@@ -2060,7 +2249,7 @@ impl CortenFilesApp {
         // 4. Terminal & AI Analysis
         items = items.push(Self::context_menu_item(
             Icon::TERMINAL,
-            "Terminalde Aç",
+            lang.tr_en("Open in Terminal", "Terminalde Aç"),
             "F4",
             false,
             Message::OpenTerminalHere,
@@ -2068,7 +2257,7 @@ impl CortenFilesApp {
         ));
         items = items.push(Self::context_menu_item(
             Icon::SHIELD,
-            "Corten AI ile İncele",
+            lang.tr_en("Inspect with Corten AI", "Corten AI ile İncele"),
             "",
             false,
             Message::AnalyzeWithAi(entry.path.clone()),
@@ -2081,9 +2270,9 @@ impl CortenFilesApp {
         items = items.push(Self::context_menu_item(
             Icon::TRASH,
             if self.is_in_trash() {
-                "Kalıcı Olarak Sil"
+                lang.tr_en("Delete Permanently", "Kalıcı Olarak Sil")
             } else {
-                "Çöp Kutusuna Gönder"
+                lang.tr_en("Move to Trash", "Çöp Kutusuna Gönder")
             },
             "Del",
             true,
@@ -2100,13 +2289,15 @@ impl CortenFilesApp {
     }
 
     fn view_terminal_drawer(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let title_row = row![
             text(Icon::TERMINAL)
                 .font(LUCIDE_FONT)
                 .size(13.0)
                 .color(palette.primary.to_iced()),
             text(format!(
-                "Hızlı Komut & Terminal — {}",
+                "{} — {}",
+                lang.tr_en("Quick Command & Terminal", "Hızlı Komut & Terminal"),
                 self.current_dir.display()
             ))
             .size(11.0)
@@ -2123,7 +2314,10 @@ impl CortenFilesApp {
         let mut log_col = column![].spacing(2);
         if self.terminal_log.is_empty() {
             log_col = log_col.push(
-                text("Komut çalıştırmak için aşağıya yazın (örn: git status, cargo test, ls -la, mkdir test)...")
+                text(lang.tr_en(
+                    "Type below to run a command (e.g. git status, cargo test, ls -la, mkdir test)...",
+                    "Komut çalıştırmak için aşağıya yazın (örn: git status, cargo test, ls -la, mkdir test)...",
+                ))
                     .size(11.0)
                     .color(palette.text_muted.to_iced()),
             );
@@ -2141,18 +2335,21 @@ impl CortenFilesApp {
 
         let input_row = row![
             text("$").size(12.0).color(palette.primary.to_iced()),
-            text_input("Komut girin...", &self.terminal_input)
-                .size(12.0)
-                .padding([5, 10])
-                .style(
-                    move |_, status| corten_theme::iced_styles::corten_text_input_style(
-                        palette, status
-                    )
+            text_input(
+                lang.tr_en("Enter command...", "Komut girin..."),
+                &self.terminal_input
+            )
+            .size(12.0)
+            .padding([5, 10])
+            .style(
+                move |_, status| corten_theme::iced_styles::corten_text_input_style(
+                    palette, status
                 )
-                .on_input(Message::TerminalInputChanged)
-                .on_submit(Message::ExecuteTerminalCommand),
+            )
+            .on_input(Message::TerminalInputChanged)
+            .on_submit(Message::ExecuteTerminalCommand),
             button(
-                text("Çalıştır")
+                text(lang.tr_en("Run", "Çalıştır"))
                     .size(11.0)
                     .color(palette.background.to_iced())
             )
@@ -2288,11 +2485,16 @@ impl CortenFilesApp {
     }
 
     fn view_search_strip(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let match_label: Element<'_, Message> = if !self.search_query.trim().is_empty() {
-            text(format!("{} öğe", self.entries.len()))
-                .size(11.0)
-                .color(palette.text_muted.to_iced())
-                .into()
+            text(format!(
+                "{} {}",
+                self.entries.len(),
+                lang.tr_en("items", "öğe")
+            ))
+            .size(11.0)
+            .color(palette.text_muted.to_iced())
+            .into()
         } else {
             horizontal_space().width(Length::Shrink).into()
         };
@@ -2303,14 +2505,17 @@ impl CortenFilesApp {
                     .font(LUCIDE_FONT)
                     .size(14.0)
                     .color(palette.primary.to_iced()),
-                text_input("Bu klasörde ara...", &self.search_query)
-                    .on_input(Message::SearchChanged)
-                    .padding([6, 10])
-                    .size(13.0)
-                    .width(Length::Fill)
-                    .style(move |_, status| {
-                        corten_theme::iced_styles::m3_text_input_style(palette, status)
-                    }),
+                text_input(
+                    lang.tr_en("Search in this folder...", "Bu klasörde ara..."),
+                    &self.search_query
+                )
+                .on_input(Message::SearchChanged)
+                .padding([6, 10])
+                .size(13.0)
+                .width(Length::Fill)
+                .style(move |_, status| {
+                    corten_theme::iced_styles::m3_text_input_style(palette, status)
+                }),
                 match_label,
                 button(
                     text(Icon::X)
@@ -2334,6 +2539,7 @@ impl CortenFilesApp {
     }
 
     fn view_overflow_menu(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let current_bookmarked = self
             .config
             .bookmarks
@@ -2352,7 +2558,7 @@ impl CortenFilesApp {
         let mut items = column![
             Self::context_menu_item(
                 Icon::FOLDER,
-                "Yeni Klasör",
+                lang.tr_en("New Folder", "Yeni Klasör"),
                 "Ctrl+Shift+N",
                 false,
                 Message::PromptNewFolder,
@@ -2360,7 +2566,7 @@ impl CortenFilesApp {
             ),
             Self::context_menu_item(
                 Icon::FILE_TEXT,
-                "Yeni Dosya",
+                lang.tr_en("New File", "Yeni Dosya"),
                 "",
                 false,
                 Message::PromptNewFile,
@@ -2368,7 +2574,7 @@ impl CortenFilesApp {
             ),
             Self::context_menu_item(
                 Icon::APP_WINDOW,
-                "Yeni Sekme",
+                lang.tr_en("New Tab", "Yeni Sekme"),
                 "Ctrl+T",
                 false,
                 Message::NewTab,
@@ -2378,9 +2584,9 @@ impl CortenFilesApp {
             Self::context_menu_item(
                 Icon::LAYERS,
                 if self.config.view_mode == ViewMode::Columns {
-                    "Sütun Görünümü (Aktif)"
+                    lang.tr_en("Column View (Active)", "Sütun Görünümü (Aktif)")
                 } else {
-                    "Sütun Görünümü"
+                    lang.tr_en("Column View", "Sütun Görünümü")
                 },
                 "Ctrl+3",
                 false,
@@ -2390,9 +2596,9 @@ impl CortenFilesApp {
             Self::context_menu_item(
                 Icon::LAYOUT_GRID,
                 if self.split_view {
-                    "İkili Paneli Kapat"
+                    lang.tr_en("Close Dual Pane", "İkili Paneli Kapat")
                 } else {
-                    "İkili Panel"
+                    lang.tr_en("Dual Pane", "İkili Panel")
                 },
                 "F3",
                 false,
@@ -2406,9 +2612,9 @@ impl CortenFilesApp {
                     Icon::EYE_OFF
                 },
                 if self.config.show_hidden {
-                    "Gizli Dosyaları Gizle"
+                    lang.tr_en("Hide Hidden Files", "Gizli Dosyaları Gizle")
                 } else {
-                    "Gizli Dosyaları Göster"
+                    lang.tr_en("Show Hidden Files", "Gizli Dosyaları Göster")
                 },
                 "Ctrl+H",
                 false,
@@ -2419,9 +2625,9 @@ impl CortenFilesApp {
             Self::context_menu_item(
                 Icon::PIN,
                 if current_bookmarked {
-                    "Yer İminden Kaldır"
+                    lang.tr_en("Remove Bookmark", "Yer İminden Kaldır")
                 } else {
-                    "Yer İmine Ekle"
+                    lang.tr_en("Add Bookmark", "Yer İmine Ekle")
                 },
                 "",
                 false,
@@ -2431,9 +2637,9 @@ impl CortenFilesApp {
             Self::context_menu_item(
                 Icon::TERMINAL,
                 if self.show_terminal_drawer {
-                    "Gömülü Terminali Gizle"
+                    lang.tr_en("Hide Embedded Terminal", "Gömülü Terminali Gizle")
                 } else {
-                    "Gömülü Terminal"
+                    lang.tr_en("Embedded Terminal", "Gömülü Terminal")
                 },
                 "F4",
                 false,
@@ -2442,7 +2648,7 @@ impl CortenFilesApp {
             ),
             Self::context_menu_item(
                 Icon::ARROW_UP_RIGHT,
-                "Burada Terminal Aç",
+                lang.tr_en("Open Terminal Here", "Burada Terminal Aç"),
                 "Shift+F4",
                 false,
                 Message::OpenTerminalHere,
@@ -2450,7 +2656,7 @@ impl CortenFilesApp {
             ),
             Self::context_menu_item(
                 Icon::REFRESH,
-                "Yenile",
+                lang.tr_en("Refresh", "Yenile"),
                 "F5",
                 false,
                 Message::Refresh,
@@ -2462,7 +2668,7 @@ impl CortenFilesApp {
         if self.is_in_trash() {
             items = items.push(divider()).push(Self::context_menu_item(
                 Icon::TRASH,
-                "Çöp Kutusunu Boşalt",
+                lang.tr_en("Empty Trash", "Çöp Kutusunu Boşalt"),
                 "",
                 true,
                 Message::EmptyTrash,
@@ -2478,6 +2684,7 @@ impl CortenFilesApp {
     }
 
     fn view_background_context_menu(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let current_bookmarked = self
             .config
             .bookmarks
@@ -2496,7 +2703,7 @@ impl CortenFilesApp {
         let mut items = column![
             Self::context_menu_item(
                 Icon::FOLDER,
-                "Yeni Klasör",
+                lang.tr_en("New Folder", "Yeni Klasör"),
                 "Ctrl+Shift+N",
                 false,
                 Message::PromptNewFolder,
@@ -2504,7 +2711,7 @@ impl CortenFilesApp {
             ),
             Self::context_menu_item(
                 Icon::FILE_TEXT,
-                "Yeni Dosya",
+                lang.tr_en("New File", "Yeni Dosya"),
                 "",
                 false,
                 Message::PromptNewFile,
@@ -2516,7 +2723,7 @@ impl CortenFilesApp {
         if self.clipboard.is_some() {
             items = items.push(Self::context_menu_item(
                 Icon::CLIPBOARD,
-                "Buraya Yapıştır",
+                lang.tr_en("Paste Here", "Buraya Yapıştır"),
                 "Ctrl+V",
                 false,
                 Message::PasteClipboard,
@@ -2528,7 +2735,7 @@ impl CortenFilesApp {
             .push(divider())
             .push(Self::context_menu_item(
                 Icon::TERMINAL,
-                "Burada Terminal Aç",
+                lang.tr_en("Open Terminal Here", "Burada Terminal Aç"),
                 "Shift+F4",
                 false,
                 Message::OpenTerminalHere,
@@ -2537,9 +2744,9 @@ impl CortenFilesApp {
             .push(Self::context_menu_item(
                 Icon::PIN,
                 if current_bookmarked {
-                    "Yer İminden Kaldır"
+                    lang.tr_en("Remove Bookmark", "Yer İminden Kaldır")
                 } else {
-                    "Yer İmine Ekle"
+                    lang.tr_en("Add Bookmark", "Yer İmine Ekle")
                 },
                 "",
                 false,
@@ -2553,9 +2760,9 @@ impl CortenFilesApp {
                     Icon::EYE_OFF
                 },
                 if self.config.show_hidden {
-                    "Gizli Dosyaları Gizle"
+                    lang.tr_en("Hide Hidden Files", "Gizli Dosyaları Gizle")
                 } else {
-                    "Gizli Dosyaları Göster"
+                    lang.tr_en("Show Hidden Files", "Gizli Dosyaları Göster")
                 },
                 "Ctrl+H",
                 false,
@@ -2564,7 +2771,7 @@ impl CortenFilesApp {
             ))
             .push(Self::context_menu_item(
                 Icon::REFRESH,
-                "Yenile",
+                lang.tr_en("Refresh", "Yenile"),
                 "F5",
                 false,
                 Message::Refresh,
@@ -2574,7 +2781,7 @@ impl CortenFilesApp {
         if self.is_in_trash() {
             items = items.push(divider()).push(Self::context_menu_item(
                 Icon::TRASH,
-                "Çöp Kutusunu Boşalt",
+                lang.tr_en("Empty Trash", "Çöp Kutusunu Boşalt"),
                 "",
                 true,
                 Message::EmptyTrash,
@@ -2636,15 +2843,19 @@ impl CortenFilesApp {
 
         let path_widget: Element<'_, Message> = if self.editing_address {
             row![
-                text_input("Dizin yolunu girin...", &self.address_input)
-                    .on_input(Message::AddressInputChanged)
-                    .on_submit(Message::AddressSubmitted)
-                    .padding([6, 12])
-                    .size(Typography::BODY_SM)
-                    .width(Length::Fill)
-                    .style(move |_, status| {
-                        corten_theme::iced_styles::m3_text_input_style(palette, status)
-                    }),
+                text_input(
+                    self.language
+                        .tr_en("Enter directory path...", "Dizin yolunu girin..."),
+                    &self.address_input
+                )
+                .on_input(Message::AddressInputChanged)
+                .on_submit(Message::AddressSubmitted)
+                .padding([6, 12])
+                .size(Typography::BODY_SM)
+                .width(Length::Fill)
+                .style(move |_, status| {
+                    corten_theme::iced_styles::m3_text_input_style(palette, status)
+                }),
                 icon_btn(Icon::CHECK, true, Message::AddressSubmitted),
                 icon_btn(Icon::X, false, Message::ToggleAddressEdit),
             ]
@@ -2858,9 +3069,13 @@ impl CortenFilesApp {
             .unwrap_or_else(|| "/".to_string());
 
         let mut pills = row![
-            text(format!("{} içindeki klasörler:", parent_name))
-                .size(11.0)
-                .color(palette.text_muted.to_iced()),
+            text(if self.language == Language::Tr {
+                format!("{parent_name} içindeki klasörler:")
+            } else {
+                format!("Folders in {parent_name}:")
+            })
+            .size(11.0)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -2939,12 +3154,13 @@ impl CortenFilesApp {
         modal: &'a InlineModal,
         palette: Palette,
     ) -> Element<'a, Message> {
+        let lang = self.language;
         let content: Element<'a, Message> = match modal {
             InlineModal::NewFolder(val) => row![
-                text("Yeni Klasör Adı:")
+                text(lang.tr_en("New Folder Name:", "Yeni Klasör Adı:"))
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
-                text_input("Klasör adı...", val)
+                text_input(lang.tr_en("Folder name...", "Klasör adı..."), val)
                     .on_input(Message::ModalInputChanged)
                     .on_submit(Message::ConfirmModal)
                     .padding([6, 10])
@@ -2955,17 +3171,26 @@ impl CortenFilesApp {
                             palette, status
                         )
                     ),
-                Self::accent_button("Oluştur", Message::ConfirmModal, palette),
-                Self::small_button("İptal", "", Message::CancelModal, palette),
+                Self::accent_button(
+                    lang.tr_en("Create", "Oluştur"),
+                    Message::ConfirmModal,
+                    palette
+                ),
+                Self::small_button(
+                    lang.tr_en("Cancel", "İptal"),
+                    "",
+                    Message::CancelModal,
+                    palette
+                ),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center)
             .into(),
             InlineModal::NewFile(val) => row![
-                text("Yeni Dosya Adı:")
+                text(lang.tr_en("New File Name:", "Yeni Dosya Adı:"))
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
-                text_input("Dosya adı...", val)
+                text_input(lang.tr_en("File name...", "Dosya adı..."), val)
                     .on_input(Message::ModalInputChanged)
                     .on_submit(Message::ConfirmModal)
                     .padding([6, 10])
@@ -2976,17 +3201,26 @@ impl CortenFilesApp {
                             palette, status
                         )
                     ),
-                Self::accent_button("Oluştur", Message::ConfirmModal, palette),
-                Self::small_button("İptal", "", Message::CancelModal, palette),
+                Self::accent_button(
+                    lang.tr_en("Create", "Oluştur"),
+                    Message::ConfirmModal,
+                    palette
+                ),
+                Self::small_button(
+                    lang.tr_en("Cancel", "İptal"),
+                    "",
+                    Message::CancelModal,
+                    palette
+                ),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center)
             .into(),
             InlineModal::Rename(_, val) => row![
-                text("Yeni İsim:")
+                text(lang.tr_en("New Name:", "Yeni İsim:"))
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
-                text_input("Yeni ad...", val)
+                text_input(lang.tr_en("New name...", "Yeni ad..."), val)
                     .on_input(Message::ModalInputChanged)
                     .on_submit(Message::ConfirmModal)
                     .padding([6, 10])
@@ -2997,15 +3231,21 @@ impl CortenFilesApp {
                             palette, status
                         )
                     ),
-                Self::accent_button("Kaydet", Message::ConfirmModal, palette),
-                Self::small_button("İptal", "", Message::CancelModal, palette),
+                Self::accent_button(lang.tr_en("Save", "Kaydet"), Message::ConfirmModal, palette),
+                Self::small_button(
+                    lang.tr_en("Cancel", "İptal"),
+                    "",
+                    Message::CancelModal,
+                    palette
+                ),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center)
             .into(),
             InlineModal::ConfirmPermanentDelete(path) => row![
                 text(format!(
-                    "Kalıcı olarak silinsin mi? ({})",
+                    "{} ({})",
+                    lang.tr_en("Delete permanently?", "Kalıcı olarak silinsin mi?"),
                     path.file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default()
@@ -3013,8 +3253,17 @@ impl CortenFilesApp {
                 .size(Typography::BODY_SM)
                 .color(palette.danger.to_iced()),
                 horizontal_space(),
-                Self::accent_button("Evet, Kalıcı Sil", Message::ConfirmModal, palette),
-                Self::small_button("Vazgeç", "", Message::CancelModal, palette),
+                Self::accent_button(
+                    lang.tr_en("Yes, Delete Permanently", "Evet, Kalıcı Sil"),
+                    Message::ConfirmModal,
+                    palette
+                ),
+                Self::small_button(
+                    lang.tr_en("Cancel", "Vazgeç"),
+                    "",
+                    Message::CancelModal,
+                    palette
+                ),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center)
@@ -3043,20 +3292,34 @@ impl CortenFilesApp {
                         .size(Typography::BODY_SM)
                         .color(palette.warning.to_iced()),
                     text(format!(
-                        "\"{}\" (SHA256: {}) dış kaynaktan indirildi veya çalıştırılabilir betik.",
-                        name, short_hash
+                        "\"{}\" (SHA256: {}) {}",
+                        name,
+                        short_hash,
+                        lang.tr_en(
+                            "was downloaded externally or is an executable script.",
+                            "dış kaynaktan indirildi veya çalıştırılabilir betik."
+                        )
                     ))
                     .size(Typography::BODY_SM)
                     .color(palette.text_primary.to_iced()),
                     horizontal_space(),
                     Self::small_button(
-                        "AI Analizi",
+                        lang.tr_en("AI Analysis", "AI Analizi"),
                         "",
                         Message::AnalyzeWithAi(path_clone),
                         palette
                     ),
-                    Self::accent_button("Yine de Çalıştır", Message::ConfirmModal, palette),
-                    Self::small_button("İptal", "", Message::CancelModal, palette),
+                    Self::accent_button(
+                        lang.tr_en("Run Anyway", "Yine de Çalıştır"),
+                        Message::ConfirmModal,
+                        palette
+                    ),
+                    Self::small_button(
+                        lang.tr_en("Cancel", "İptal"),
+                        "",
+                        Message::CancelModal,
+                        palette
+                    ),
                 ]
                 .spacing(Spacing::SM)
                 .align_y(Alignment::Center)
@@ -3080,8 +3343,9 @@ impl CortenFilesApp {
     }
 
     fn view_sidebar(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let mut col = column![
-            text("KONUMLAR")
+            text(lang.tr_en("PLACES", "KONUMLAR"))
                 .size(10.5)
                 .color(palette.text_muted.to_iced()),
         ]
@@ -3093,13 +3357,13 @@ impl CortenFilesApp {
                 Icon::TRASH
             } else if place.is_mount {
                 Icon::CPU
-            } else if place.label.starts_with("Ev") {
+            } else if place.label.starts_with("Home") || place.label.starts_with("Ev") {
                 Icon::USER
-            } else if place.label.starts_with("İndir") {
+            } else if place.label.starts_with("Download") || place.label.starts_with("İndir") {
                 Icon::DOWNLOAD
-            } else if place.label.starts_with("Resim") {
+            } else if place.label.starts_with("Picture") || place.label.starts_with("Resim") {
                 Icon::MONITOR
-            } else if place.label.starts_with("Proje") {
+            } else if place.label.starts_with("Project") || place.label.starts_with("Proje") {
                 Icon::CODE
             } else {
                 Icon::FOLDER
@@ -3159,7 +3423,7 @@ impl CortenFilesApp {
 
         if !self.config.bookmarks.is_empty() {
             col = col.push(vertical_space().height(Spacing::XS)).push(
-                text("YER İMLERİ")
+                text(lang.tr_en("BOOKMARKS", "YER İMLERİ"))
                     .size(10.5)
                     .color(palette.text_muted.to_iced()),
             );
@@ -3199,7 +3463,7 @@ impl CortenFilesApp {
 
         if !self.devices.is_empty() {
             col = col.push(vertical_space().height(Spacing::XS)).push(
-                text("DEPOLAMA & AYGITLAR")
+                text(lang.tr_en("STORAGE & DEVICES", "DEPOLAMA & AYGITLAR"))
                     .size(10.5)
                     .color(palette.text_muted.to_iced()),
             );
@@ -3269,7 +3533,7 @@ impl CortenFilesApp {
                             .color(palette.text_muted.to_iced())
                             .width(Length::Fill),
                         button(
-                            text("Bağla")
+                            text(lang.tr_en("Mount", "Bağla"))
                                 .size(Typography::CAPTION)
                                 .color(palette.primary.to_iced()),
                         )
@@ -3305,14 +3569,18 @@ impl CortenFilesApp {
                             .font(LUCIDE_FONT)
                             .size(12.0)
                             .color(bar_color),
-                        text("Sistem Diski")
+                        text(lang.tr_en("System Disk", "Sistem Diski"))
                             .size(11.0)
                             .color(palette.text_primary.to_iced())
                             .width(Length::Fill),
-                        text(format!("%{pct}"))
-                            .size(10.5)
-                            .font(iced::Font::MONOSPACE)
-                            .color(bar_color),
+                        text(if lang == Language::Tr {
+                            format!("%{pct}")
+                        } else {
+                            format!("{pct}%")
+                        })
+                        .size(10.5)
+                        .font(iced::Font::MONOSPACE)
+                        .color(bar_color),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -3342,8 +3610,9 @@ impl CortenFilesApp {
                         ..Default::default()
                     }),
                     text(format!(
-                        "{} boş / {}",
+                        "{} {} / {}",
                         format_size(free),
+                        lang.tr_en("free", "boş"),
                         format_size(total)
                     ))
                     .size(10.0)
@@ -3391,10 +3660,11 @@ impl CortenFilesApp {
         if self.config.view_mode == ViewMode::Columns {
             return self.view_miller_columns_pane(palette);
         }
+        let lang = self.language;
 
         let header = row![
             Self::sort_header_btn(
-                "İsim",
+                lang.tr_en("Name", "İsim"),
                 SortColumn::Name,
                 self.config.sort_column,
                 self.config.sort_direction,
@@ -3402,7 +3672,7 @@ impl CortenFilesApp {
                 palette,
             ),
             Self::sort_header_btn(
-                "Tür",
+                lang.tr_en("Type", "Tür"),
                 SortColumn::Kind,
                 self.config.sort_column,
                 self.config.sort_direction,
@@ -3410,7 +3680,7 @@ impl CortenFilesApp {
                 palette,
             ),
             Self::sort_header_btn(
-                "Boyut",
+                lang.tr_en("Size", "Boyut"),
                 SortColumn::Size,
                 self.config.sort_column,
                 self.config.sort_direction,
@@ -3418,7 +3688,7 @@ impl CortenFilesApp {
                 palette,
             ),
             Self::sort_header_btn(
-                "Değiştirilme",
+                lang.tr_en("Modified", "Değiştirilme"),
                 SortColumn::Modified,
                 self.config.sort_column,
                 self.config.sort_direction,
@@ -3436,7 +3706,7 @@ impl CortenFilesApp {
                         .font(LUCIDE_FONT)
                         .size(36)
                         .color(palette.text_muted.to_iced()),
-                    text("Bu klasör boş")
+                    text(lang.tr_en("This folder is empty", "Bu klasör boş"))
                         .size(Typography::BODY)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -3459,7 +3729,7 @@ impl CortenFilesApp {
                 } else {
                     format_size(entry.size)
                 };
-                let time_text = format_relative_time(entry.modified_secs);
+                let time_text = format_relative_time(entry.modified_secs, lang);
 
                 let row_btn = button(
                     row![
@@ -3484,7 +3754,7 @@ impl CortenFilesApp {
                         .spacing(10)
                         .align_y(Alignment::Center)
                         .width(Length::FillPortion(5)),
-                        text(entry.kind.label())
+                        text(entry.kind.label(lang))
                             .size(11.5)
                             .color(if is_selected {
                                 palette.on_primary_container().to_iced()
@@ -3539,12 +3809,16 @@ impl CortenFilesApp {
                     let accent = Self::entry_accent_color(entry, palette);
                     let badge_txt = Self::entry_badge_text(entry);
                     let subtitle = if entry.is_dir {
-                        format!("Klasör • {}", format_relative_time(entry.modified_secs))
+                        format!(
+                            "{} • {}",
+                            lang.tr_en("Folder", "Klasör"),
+                            format_relative_time(entry.modified_secs, lang)
+                        )
                     } else {
                         format!(
                             "{} • {}",
                             format_size(entry.size),
-                            format_relative_time(entry.modified_secs)
+                            format_relative_time(entry.modified_secs, lang)
                         )
                     };
 
@@ -3660,6 +3934,7 @@ impl CortenFilesApp {
     }
 
     fn view_miller_columns_pane<'a>(&'a self, palette: Palette) -> Element<'a, Message> {
+        let lang = self.language;
         // Column 1: Parent directory sibling folders
         let siblings = sibling_directories(&self.current_dir, self.config.show_hidden);
         let parent_title = self
@@ -3670,9 +3945,13 @@ impl CortenFilesApp {
             .unwrap_or_else(|| "/".to_string());
 
         let mut col1_list = column![
-            text(format!("ÜST DİZİN ({})", parent_title))
-                .size(10.5)
-                .color(palette.text_muted.to_iced()),
+            text(format!(
+                "{} ({})",
+                lang.tr_en("PARENT", "ÜST DİZİN"),
+                parent_title
+            ))
+            .size(10.5)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(3);
 
@@ -3730,7 +4009,8 @@ impl CortenFilesApp {
 
         let mut col2_list = column![
             text(format!(
-                "AKTİF KLASÖR: {} ({})",
+                "{}: {} ({})",
+                lang.tr_en("ACTIVE FOLDER", "AKTİF KLASÖR"),
                 current_title,
                 self.entries.len()
             ))
@@ -3808,7 +4088,8 @@ impl CortenFilesApp {
 
                 let mut child_col = column![
                     text(format!(
-                        "ALT KLASÖR: {} ({})",
+                        "{}: {} ({})",
+                        lang.tr_en("SUBFOLDER", "ALT KLASÖR"),
                         selected.name,
                         children.len()
                     ))
@@ -3819,7 +4100,7 @@ impl CortenFilesApp {
 
                 if children.is_empty() {
                     child_col = child_col.push(
-                        text("(Boş klasör)")
+                        text(lang.tr_en("(Empty folder)", "(Boş klasör)"))
                             .size(11.5)
                             .color(palette.text_muted.to_iced()),
                     );
@@ -3863,7 +4144,7 @@ impl CortenFilesApp {
             }
         } else {
             container(
-                text("Önizleme için bir öğe seçin")
+                text(lang.tr_en("Select an item to preview", "Önizleme için bir öğe seçin"))
                     .size(12.0)
                     .color(palette.text_muted.to_iced()),
             )
@@ -3909,18 +4190,31 @@ impl CortenFilesApp {
     }
 
     fn view_right_explorer_pane(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let entries_count = self.right_pane.entries.len();
         let header = row![
             text(format!(
-                "Sağ Panel: {} ({} öğe)",
+                "{}: {} ({} {})",
+                lang.tr_en("Right Pane", "Sağ Panel"),
                 self.right_pane.dir.display(),
-                entries_count
+                entries_count,
+                lang.tr_en("items", "öğe")
             ))
             .size(Typography::BODY_SM)
             .color(palette.primary.to_iced()),
             horizontal_space(),
-            Self::small_button("Taşı (F6)", "", Message::MoveToOtherPane, palette),
-            Self::small_button("Kopyala (F5)", "", Message::CopyToOtherPane, palette),
+            Self::small_button(
+                lang.tr_en("Move (F6)", "Taşı (F6)"),
+                "",
+                Message::MoveToOtherPane,
+                palette
+            ),
+            Self::small_button(
+                lang.tr_en("Copy (F5)", "Kopyala (F5)"),
+                "",
+                Message::CopyToOtherPane,
+                palette
+            ),
         ]
         .spacing(Spacing::XS)
         .align_y(Alignment::Center);
@@ -3986,6 +4280,7 @@ impl CortenFilesApp {
     }
 
     fn view_inspector_pane(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let content: Element<'_, Message> = if let Some(ref info) = self.inspection {
             let selected = self.selected_entry();
             let icon_ch = selected
@@ -4079,8 +4374,8 @@ impl CortenFilesApp {
 
             let tab_switcher = container(
                 row![
-                    tab_btn("Bilgi", InspectorTab::Info),
-                    tab_btn("Araçlar", InspectorTab::Tools),
+                    tab_btn(lang.tr_en("Info", "Bilgi"), InspectorTab::Info),
+                    tab_btn(lang.tr_en("Tools", "Araçlar"), InspectorTab::Tools),
                 ]
                 .spacing(4),
             )
@@ -4102,7 +4397,7 @@ impl CortenFilesApp {
                     hero_header,
                     Self::context_menu_item(
                         Icon::SHIELD,
-                        "Güvenlik Analizi (AI)",
+                        lang.tr_en("Security Audit (AI)", "Güvenlik Analizi (AI)"),
                         "",
                         false,
                         Message::AnalyzeWithAi(PathBuf::from(&info.full_path)),
@@ -4110,7 +4405,7 @@ impl CortenFilesApp {
                     ),
                     Self::context_menu_item(
                         Icon::PEN,
-                        "Yeniden Adlandır",
+                        lang.tr_en("Rename", "Yeniden Adlandır"),
                         "F2",
                         false,
                         Message::PromptRename,
@@ -4118,7 +4413,7 @@ impl CortenFilesApp {
                     ),
                     Self::context_menu_item(
                         Icon::COPY,
-                        "Kopyala",
+                        lang.tr_en("Copy", "Kopyala"),
                         "Ctrl+C",
                         false,
                         Message::CopySelected,
@@ -4131,7 +4426,7 @@ impl CortenFilesApp {
                 if is_archive {
                     tools_col = tools_col.push(Self::context_menu_item(
                         Icon::DOWNLOAD,
-                        "Arşivi Buraya Çıkar",
+                        lang.tr_en("Extract Archive Here", "Arşivi Buraya Çıkar"),
                         "",
                         false,
                         Message::ExtractSelectedArchive,
@@ -4140,7 +4435,7 @@ impl CortenFilesApp {
                 } else {
                     tools_col = tools_col.push(Self::context_menu_item(
                         Icon::CLIPBOARD,
-                        "ZIP Olarak Arşivle",
+                        lang.tr_en("Compress as ZIP", "ZIP Olarak Arşivle"),
                         "",
                         false,
                         Message::CompressSelectedArchive("zip".into()),
@@ -4153,9 +4448,9 @@ impl CortenFilesApp {
                     .push(Self::context_menu_item(
                         Icon::TRASH,
                         if self.is_in_trash() {
-                            "Kalıcı Sil"
+                            lang.tr_en("Delete Permanently", "Kalıcı Sil")
                         } else {
-                            "Çöp Kutusuna Gönder"
+                            lang.tr_en("Move to Trash", "Çöp Kutusuna Gönder")
                         },
                         "Del",
                         true,
@@ -4167,25 +4462,33 @@ impl CortenFilesApp {
                 let mut col = column![
                     tab_switcher,
                     hero_header,
-                    Self::meta_row("Boyut", &info.size_display, palette),
-                    Self::meta_row("Erişim", info.human_permissions, palette),
-                    Self::meta_row("Mod", &info.permissions, palette),
-                    Self::meta_row("Değiştirilme", &info.modified_display, palette),
+                    Self::meta_row(lang.tr_en("Size", "Boyut"), &info.size_display, palette),
+                    Self::meta_row(
+                        lang.tr_en("Access", "Erişim"),
+                        info.human_permissions,
+                        palette
+                    ),
+                    Self::meta_row(lang.tr_en("Mode", "Mod"), &info.permissions, palette),
+                    Self::meta_row(
+                        lang.tr_en("Modified", "Değiştirilme"),
+                        &info.modified_display,
+                        palette
+                    ),
                 ]
                 .spacing(5)
                 .height(Length::Fill);
 
                 if let Some((w, h)) = info.image_dimensions {
                     col = col.push(Self::meta_row(
-                        "Çözünürlük",
+                        lang.tr_en("Resolution", "Çözünürlük"),
                         &format!("{w} × {h} px"),
                         palette,
                     ));
                 }
                 if let Some(lines) = info.line_count {
                     col = col.push(Self::meta_row(
-                        "Satır Sayısı",
-                        &format!("{lines} satır"),
+                        lang.tr_en("Line Count", "Satır Sayısı"),
+                        &format!("{lines} {}", lang.tr_en("lines", "satır")),
                         palette,
                     ));
                 }
@@ -4275,8 +4578,17 @@ impl CortenFilesApp {
 
                 col.push(
                     row![
-                        Self::small_button("Önizle", "", Message::ToggleQuickLook, palette),
-                        Self::accent_button("Aç", Message::ActivateSelected, palette),
+                        Self::small_button(
+                            lang.tr_en("Preview", "Önizle"),
+                            "",
+                            Message::ToggleQuickLook,
+                            palette
+                        ),
+                        Self::accent_button(
+                            lang.tr_en("Open", "Aç"),
+                            Message::ActivateSelected,
+                            palette
+                        ),
                     ]
                     .spacing(6),
                 )
@@ -4284,12 +4596,15 @@ impl CortenFilesApp {
             }
         } else {
             column![
-                text("Detaylar")
+                text(lang.tr_en("Details", "Detaylar"))
                     .size(Typography::CAPTION)
                     .color(palette.text_muted.to_iced()),
-                text("Önizleme ve özellikleri görmek için bir öğe seçin.")
-                    .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Select an item to view preview and properties.",
+                    "Önizleme ve özellikleri görmek için bir öğe seçin."
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(Spacing::SM)
             .into()
@@ -4312,11 +4627,12 @@ impl CortenFilesApp {
     }
 
     fn view_status_bar(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let mut bar_row = row![].spacing(Spacing::SM).align_y(Alignment::Center);
 
         if let Some(entry) = self.selected_entry() {
             let meta = if entry.is_dir {
-                format!("{} · Klasör", entry.name)
+                format!("{} · {}", entry.name, lang.tr_en("Folder", "Klasör"))
             } else {
                 format!("{} · {}", entry.name, format_size(entry.size))
             };
@@ -4356,19 +4672,19 @@ impl CortenFilesApp {
                 .push(horizontal_space())
                 .push(pill_btn(
                     Icon::EYE,
-                    "Önizle",
+                    lang.tr_en("Preview", "Önizle"),
                     false,
                     Message::ToggleQuickLook,
                 ))
                 .push(pill_btn(
                     Icon::COPY,
-                    "Kopyala",
+                    lang.tr_en("Copy", "Kopyala"),
                     false,
                     Message::CopySelected,
                 ))
                 .push(pill_btn(
                     Icon::PEN,
-                    "Adlandır",
+                    lang.tr_en("Rename", "Adlandır"),
                     false,
                     Message::PromptRename,
                 ));
@@ -4376,7 +4692,7 @@ impl CortenFilesApp {
             if is_archive {
                 bar_row = bar_row.push(pill_btn(
                     Icon::DOWNLOAD,
-                    "Çıkar",
+                    lang.tr_en("Extract", "Çıkar"),
                     false,
                     Message::ExtractSelectedArchive,
                 ));
@@ -4384,7 +4700,7 @@ impl CortenFilesApp {
             if in_trash {
                 bar_row = bar_row.push(pill_btn(
                     Icon::UNDO,
-                    "Geri Yükle",
+                    lang.tr_en("Restore", "Geri Yükle"),
                     false,
                     Message::RestoreSelectedFromTrash,
                 ));
@@ -4392,7 +4708,11 @@ impl CortenFilesApp {
             bar_row = bar_row
                 .push(pill_btn(
                     Icon::TRASH,
-                    if in_trash { "Sil" } else { "Çöp" },
+                    if in_trash {
+                        lang.tr_en("Delete", "Sil")
+                    } else {
+                        lang.tr_en("Trash", "Çöp")
+                    },
                     true,
                     Message::TrashSelected,
                 ))
@@ -4411,12 +4731,19 @@ impl CortenFilesApp {
                 );
         } else {
             bar_row = bar_row.push(
-                text(format!("{} öğe", self.entries.len()))
-                    .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
+                text(format!(
+                    "{} {}",
+                    self.entries.len(),
+                    lang.tr_en("items", "öğe")
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
             );
 
-            if !self.status_message.is_empty() && self.status_message != "Hazır" {
+            if !self.status_message.is_empty()
+                && self.status_message != "Hazır"
+                && self.status_message != "Ready"
+            {
                 bar_row = bar_row.push(
                     text(format!("·  {}", self.status_message))
                         .size(Typography::CAPTION)
@@ -4436,13 +4763,13 @@ impl CortenFilesApp {
                 };
                 bar_row = bar_row
                     .push(
-                        text(format!("Panoda: {name}"))
+                        text(format!("{}: {name}", lang.tr_en("Clipboard", "Panoda")))
                             .size(Typography::CAPTION)
                             .color(palette.text_muted.to_iced()),
                     )
                     .push(
                         button(
-                            text("Yapıştır")
+                            text(lang.tr_en("Paste", "Yapıştır"))
                                 .size(11.5)
                                 .color(palette.on_primary_container().to_iced()),
                         )

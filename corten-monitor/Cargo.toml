@@ -10,6 +10,7 @@ description = "Native System Resource Monitor and Task Manager for the Corten Wa
 [dependencies]
 corten-config = { path = "../crates/config" }
 corten-theme = { path = "../crates/theme" }
+corten-i18n = { path = "../crates/i18n" }
 
 iced = { workspace = true, features = ["tiny-skia", "tokio"] }
 tokio = { version = "1.0", features = ["rt", "process"] }

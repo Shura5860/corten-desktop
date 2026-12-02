@@ -1478,10 +1478,16 @@ pub fn run_drm(
                     drm_outputs.push(secondary);
                     drm_mode_lists.push(info.modes().to_vec());
                     state.sync_ipc_snapshot();
+                    let lang = crate::current_language();
+                    let body = if lang == corten_i18n::Language::Tr {
+                        format!("{} ({}x{}) aktif", output_name, width, height)
+                    } else {
+                        format!("{} ({}x{}) active", output_name, width, height)
+                    };
                     crate::send_osd_notification(
                         "display",
-                        "Yeni Ekran Bağlandı",
-                        &format!("{} ({}x{}) aktif", output_name, width, height),
+                        lang.tr_en("New Display Connected", "Yeni Ekran Bağlandı"),
+                        &body,
                         100,
                     );
                     if let Some(ref tx) = state.event_broadcaster {
@@ -1521,12 +1527,7 @@ pub fn run_drm(
                 crate::CompositorIpcCommand::ToggleOverview => {
                     state.overview_mode = !state.overview_mode;
                     if state.overview_mode {
-                        crate::send_osd_notification(
-                            "overview",
-                            "Pencere Genel Bakışı",
-                            "Exposé Modu Aktif",
-                            100,
-                        );
+                        crate::send_overview_osd();
                     }
                     continue;
                 }
@@ -1761,7 +1762,13 @@ pub fn run_drm(
                                                 Size::from((half_w, usable_area.size.h)),
                                             );
                                             state.layout_for_output_mut(&target_output).set_floating_geometry(&active, snap_rect);
-                                            crate::send_osd_notification("snap", "Magnetic Snap", "Sol Tarafa Hizalandı (1/2)", 100);
+                                            let lang = crate::current_language();
+                                            crate::send_osd_notification(
+                                                "snap",
+                                                "Magnetic Snap",
+                                                lang.tr_en("Snapped Left (1/2)", "Sol Tarafa Hizalandı (1/2)"),
+                                                100,
+                                            );
                                         }
                                         return FilterResult::Intercept(());
                                     }
@@ -1780,7 +1787,13 @@ pub fn run_drm(
                                                 Size::from((half_w, usable_area.size.h)),
                                             );
                                             state.layout_for_output_mut(&target_output).set_floating_geometry(&active, snap_rect);
-                                            crate::send_osd_notification("snap", "Magnetic Snap", "Sağ Tarafa Hizalandı (1/2)", 100);
+                                            let lang = crate::current_language();
+                                            crate::send_osd_notification(
+                                                "snap",
+                                                "Magnetic Snap",
+                                                lang.tr_en("Snapped Right (1/2)", "Sağ Tarafa Hizalandı (1/2)"),
+                                                100,
+                                            );
                                         }
                                         return FilterResult::Intercept(());
                                     }
@@ -1794,7 +1807,13 @@ pub fn run_drm(
                                                 map.non_exclusive_zone()
                                             };
                                             state.layout_for_output_mut(&target_output).set_floating_geometry(&active, usable_area);
-                                            crate::send_osd_notification("snap", "Magnetic Snap", "Tam Ekran Kaplandı", 100);
+                                            let lang = crate::current_language();
+                                            crate::send_osd_notification(
+                                                "snap",
+                                                "Magnetic Snap",
+                                                lang.tr_en("Maximized", "Tam Ekran Kaplandı"),
+                                                100,
+                                            );
                                         }
                                         return FilterResult::Intercept(());
                                     }
@@ -1816,7 +1835,13 @@ pub fn run_drm(
                                                 Size::from((w, h)),
                                             );
                                             state.layout_for_output_mut(&target_output).set_floating_geometry(&active, restore_rect);
-                                            crate::send_osd_notification("snap", "Magnetic Snap", "Standart Boyuta Geri Yüklendi", 100);
+                                            let lang = crate::current_language();
+                                            crate::send_osd_notification(
+                                                "snap",
+                                                "Magnetic Snap",
+                                                lang.tr_en("Restored to Default Size", "Standart Boyuta Geri Yüklendi"),
+                                                100,
+                                            );
                                         }
                                         return FilterResult::Intercept(());
                                     }
@@ -1914,7 +1939,7 @@ pub fn run_drm(
                                         info!("Compositor Hotkey: Super+W (Toggle Window Overview)");
                                         state.overview_mode = !state.overview_mode;
                                         if state.overview_mode {
-                                            crate::send_osd_notification("overview", "Pencere Genel Bakışı", "Exposé Modu Aktif", 100);
+                                            crate::send_overview_osd();
                                         }
                                         return FilterResult::Intercept(());
                                     }
@@ -2943,12 +2968,7 @@ pub fn run_drm(
                                                 );
                                                 state.overview_mode = !state.overview_mode;
                                                 if state.overview_mode {
-                                                    crate::send_osd_notification(
-                                                        "overview",
-                                                        "Pencere Genel Bakışı",
-                                                        "Exposé Modu Aktif",
-                                                        100,
-                                                    );
+                                                    crate::send_overview_osd();
                                                 }
                                             } else {
                                                 info!(
@@ -3002,12 +3022,7 @@ pub fn run_drm(
                                             "Touchpad 3+ finger Pinch IN: Activating Window Overview"
                                         );
                                         state.overview_mode = true;
-                                        crate::send_osd_notification(
-                                            "overview",
-                                            "Pencere Genel Bakışı",
-                                            "Exposé Modu Aktif",
-                                            100,
-                                        );
+                                        crate::send_overview_osd();
                                     } else if update.scale() > 1.25 && state.overview_mode {
                                         info!(
                                             "Touchpad 3+ finger Pinch OUT: Exiting Window Overview"
@@ -3428,7 +3443,7 @@ pub fn run_drm(
                     } else if !app_id.trim().is_empty() {
                         app_id.trim()
                     } else {
-                        "Pencere"
+                        crate::current_language().tr_en("Window", "Pencere")
                     };
                     let text_color = if is_active {
                         [255, 255, 255]

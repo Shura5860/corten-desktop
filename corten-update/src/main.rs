@@ -12,80 +12,99 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match command {
         "check" | "--check" | "-c" => {
-            println!("Corten Desktop OTA Güncelleme Kontrolü");
+            println!("Corten Desktop OTA Update Check");
             println!("--------------------------------------------------");
-            println!("Mevcut Sürüm : v{}", CURRENT_VERSION);
+            println!("Current Version : v{}", CURRENT_VERSION);
 
             match CortenUpdater::check_for_updates().await {
                 Ok(info) => {
-                    println!("En Son Sürüm : {}", info.latest_version);
-                    println!("Yayın Tarihi : {}", info.published_at);
+                    println!("Latest Version  : {}", info.latest_version);
+                    println!("Published At    : {}", info.published_at);
                     if let Some(bytes) = info.asset_size_bytes {
-                        println!("Paket Boyutu : {:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+                        println!(
+                            "Package Size    : {:.1} MB",
+                            bytes as f64 / (1024.0 * 1024.0)
+                        );
                     }
                     println!("--------------------------------------------------");
                     if info.has_update {
-                        println!("★ YENİ BİR GÜNCELLEME MEVCUT!");
-                        println!("\nDeğişiklik Notları:\n{}", info.release_notes);
-                        println!("\nGüncellemeyi uygulamak için: corten-update apply");
+                        println!("* NEW UPDATE AVAILABLE!");
+                        println!("\nRelease Notes:\n{}", info.release_notes);
+                        println!("\nTo apply the update, run: corten-update apply");
                     } else {
-                        println!("✓ Sisteminiz güncel.");
+                        println!("Your system is up to date.");
                     }
                 }
                 Err(err) => {
-                    eprintln!("Güncelleme kontrolü başarısız: {}", err);
+                    eprintln!("Update check failed: {}", err);
                 }
             }
         }
         "apply" | "--apply" | "-a" | "upgrade" => {
-            println!("Corten Desktop Güncelleme Uygulanıyor...");
+            println!("Applying Corten Desktop Update...");
             println!("--------------------------------------------------");
 
             match CortenUpdater::check_for_updates().await {
                 Ok(info) => {
                     if !info.has_update && !args.iter().any(|a| a == "--force") {
                         println!(
-                            "✓ Sisteminiz zaten en son sürümde ({}).",
+                            "Your system is already on the latest version ({}).",
                             info.current_version
                         );
-                        println!("Yine de yeniden kurmak için: corten-update apply --force");
+                        println!("To reinstall anyway, run: corten-update apply --force");
                         return Ok(());
                     }
 
-                    println!("Yeni Sürüm : {}", info.latest_version);
+                    println!("New Version : {}", info.latest_version);
                     let res = CortenUpdater::apply_update(&info, |msg| {
                         println!("==> {}", msg);
                     })
                     .await;
 
                     match res {
-                        Ok(()) => println!("\n✓ Güncelleme başarıyla tamamlandı!"),
-                        Err(e) => eprintln!("\n✗ Güncelleme başarısız: {}", e),
+                        Ok(()) => println!("\nUpdate completed successfully!"),
+                        Err(e) => eprintln!("\nUpdate failed: {}", e),
                     }
                 }
                 Err(err) => {
-                    eprintln!("Güncelleme bilgisi alınamadı: {}", err);
+                    eprintln!("Failed to fetch update info: {}", err);
                 }
             }
         }
         "daemon" | "--daemon" => {
-            info!("Corten OTA Update Daemon başlatıldı (periyot: 4 saat)...");
+            info!("Corten OTA Update Daemon started (interval: 4 hours)...");
             loop {
                 if let Ok(info) = CortenUpdater::check_for_updates().await
                     && info.has_update
                 {
-                    info!("Yeni güncelleme tespit edildi: {}", info.latest_version);
+                    info!("New update detected: {}", info.latest_version);
+                    let lang = corten_config::ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
+                        "appearance",
+                    )
+                    .map(|c| corten_i18n::Language::from_code(&c.get().language))
+                    .unwrap_or_else(|_| corten_i18n::Language::detect_system());
+                    let body = if lang == corten_i18n::Language::Tr {
+                        format!(
+                            "Yeni sürüm ({}) yayınlandı. Güncellemek için Corten Forge'u açın.",
+                            info.latest_version
+                        )
+                    } else {
+                        format!(
+                            "Version {} is available. Open Corten Forge to update.",
+                            info.latest_version
+                        )
+                    };
                     let _ = std::process::Command::new("notify-send")
                         .args([
                             "-a",
                             "Corten OTA",
                             "-i",
                             "system-software-update",
-                            "Corten Desktop Güncellemesi Mevcut",
-                            &format!(
-                                "Yeni sürüm ({}) yayınlandı. Güncellemek için Corten Forge'u açın.",
-                                info.latest_version
+                            lang.tr_en(
+                                "Corten Desktop Update Available",
+                                "Corten Desktop Güncellemesi Mevcut",
                             ),
+                            &body,
                         ])
                         .spawn();
                 }
@@ -97,13 +116,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("corten-update v{}", CURRENT_VERSION);
         }
         _ => {
-            println!("Corten Desktop OTA Güncelleyici (corten-update)");
-            println!("Kullanım: corten-update [KOMUT]\n");
-            println!("Komutlar:");
-            println!("  check     En son sürümü ve değişiklikleri kontrol eder (varsayılan)");
-            println!("  apply     Yeni güncellemeyi indirir ve sisteme kurar");
-            println!("  daemon    Arka planda sessizce güncellemeleri tarar");
-            println!("  version   Sürüm numarasını gösterir");
+            println!("Corten Desktop OTA Updater (corten-update)");
+            println!("Usage: corten-update [COMMAND]\n");
+            println!("Commands:");
+            println!("  check     Check latest release version and release notes (default)");
+            println!("  apply     Download and install the latest update");
+            println!("  daemon    Periodically check for updates in the background");
+            println!("  version   Show version information");
         }
     }
 

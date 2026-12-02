@@ -80,20 +80,20 @@ impl SystemDoctor {
                 "/dev/dri/card1"
             };
             self.add_check(
-                "KMS / DRM Grafik",
-                "KMS Görüntüleme Aygıtı",
+                "KMS / DRM Graphics",
+                "KMS Display Device",
                 CheckStatus::Pass,
-                format!("Aktif DRM düğümü bulundu ({})", active_card),
+                format!("Active DRM node found ({})", active_card),
                 None,
                 15,
             );
         } else {
             self.add_check(
-                "KMS / DRM Grafik",
-                "KMS Görüntüleme Aygıtı",
+                "KMS / DRM Graphics",
+                "KMS Display Device",
                 CheckStatus::Fail,
-                "/dev/dri/card* bulunamadı. DRM/KMS çekirdek modülleri yüklenmemiş.".into(),
-                Some("Çekirdek grafik modüllerinizi kontrol edin (amdgpu, i915 veya nvidia-drm)."),
+                "/dev/dri/card* not found. DRM/KMS kernel modules are not loaded.".into(),
+                Some("Check your kernel graphics modules (amdgpu, i915, or nvidia-drm)."),
                 15,
             );
         }
@@ -103,30 +103,30 @@ impl SystemDoctor {
             let can_read = fs::File::open(render_node).is_ok();
             if can_read {
                 self.add_check(
-                    "KMS / DRM Grafik",
-                    "Doğrudan Donanım Render Düğümü",
+                    "KMS / DRM Graphics",
+                    "Direct Hardware Render Node",
                     CheckStatus::Pass,
-                    "renderD128 mevcut ve kullanıcı tarafından okunabiliyor".into(),
+                    "renderD128 exists and is readable by the user".into(),
                     None,
                     10,
                 );
             } else {
                 self.add_check(
-                    "KMS / DRM Grafik",
-                    "Doğrudan Donanım Render Düğümü",
+                    "KMS / DRM Graphics",
+                    "Direct Hardware Render Node",
                     CheckStatus::Warn,
-                    "renderD128 mevcut ancak doğrudan erişim izni yok".into(),
-                    Some("Kullanıcınızı 'render' ve 'video' gruplarına ekleyin: sudo usermod -aG render,video $USER"),
+                    "renderD128 exists but direct access permission is missing".into(),
+                    Some("Add your user to 'render' and 'video' groups: sudo usermod -aG render,video $USER"),
                     10,
                 );
             }
         } else {
             self.add_check(
-                "KMS / DRM Grafik",
-                "Doğrudan Donanım Render Düğümü",
+                "KMS / DRM Graphics",
+                "Direct Hardware Render Node",
                 CheckStatus::Warn,
-                "renderD128 bulunamadı; donanımsal hızlandırma sınırlı olabilir".into(),
-                Some("GPU sürücülerinin (mesa, vulkan) kurulu olduğundan emin olun."),
+                "renderD128 not found; hardware acceleration may be limited".into(),
+                Some("Ensure GPU drivers (mesa, vulkan) are installed."),
                 10,
             );
         }
@@ -151,20 +151,20 @@ impl SystemDoctor {
         }
 
         let driver_desc = if is_nvidia && (is_amd || is_intel) {
-            "Hibrit Grafik (Nvidia dGPU + iGPU)"
+            "Hybrid Graphics (Nvidia dGPU + iGPU)"
         } else if is_nvidia {
-            "Nvidia Bağımsız Grafik"
+            "Nvidia Discrete Graphics"
         } else if is_amd {
             "AMD Radeon (Mesa RADV/amdgpu)"
         } else if is_intel {
             "Intel Graphics (i915/xe)"
         } else {
-            "Standart / Sanal Grafik Sürücüsü"
+            "Standard / Virtual Graphics Driver"
         };
 
         self.add_check(
-            "Ekran Kartı & Sürücüler",
-            "Aktif GPU Mimarisi",
+            "GPU & Drivers",
+            "Active GPU Architecture",
             CheckStatus::Pass,
             driver_desc.into(),
             None,
@@ -178,30 +178,30 @@ impl SystemDoctor {
                 let trimmed = content.trim();
                 if trimmed == "Y" || trimmed == "1" {
                     self.add_check(
-                        "Ekran Kartı & Sürücüler",
+                        "GPU & Drivers",
                         "Nvidia DRM Modesetting",
                         CheckStatus::Pass,
-                        "nvidia-drm.modeset=1 aktif (KMS etkin)".into(),
+                        "nvidia-drm.modeset=1 active (KMS enabled)".into(),
                         None,
                         15,
                     );
                 } else {
                     self.add_check(
-                        "Ekran Kartı & Sürücüler",
+                        "GPU & Drivers",
                         "Nvidia DRM Modesetting",
                         CheckStatus::Fail,
-                        "nvidia-drm.modeset pasif (Değer: 0/N). Wayland oturumu başlatılamaz!".into(),
-                        Some("/etc/modprobe.d/nvidia.conf dosyasına 'options nvidia-drm modeset=1' ekleyin ve initramfs güncelleyin."),
+                        "nvidia-drm.modeset disabled (Value: 0/N). Wayland session cannot start!".into(),
+                        Some("Add 'options nvidia-drm modeset=1' to /etc/modprobe.d/nvidia.conf and rebuild initramfs."),
                         15,
                     );
                 }
             } else {
                 self.add_check(
-                    "Ekran Kartı & Sürücüler",
-                    "Nvidia DRM Modülü",
+                    "GPU & Drivers",
+                    "Nvidia DRM Module",
                     CheckStatus::Warn,
-                    "nvidia_drm parametresi okunamadı. modeset=1 gerekebilir.".into(),
-                    Some("Çekirdek önyükleme satırına 'nvidia_drm.modeset=1' ekleyin."),
+                    "Could not read nvidia_drm parameter. modeset=1 may be required.".into(),
+                    Some("Add 'nvidia_drm.modeset=1' to your kernel boot command line."),
                     15,
                 );
             }
@@ -214,33 +214,33 @@ impl SystemDoctor {
             let p = Path::new(&runtime_dir);
             if p.exists() && p.is_dir() {
                 self.add_check(
-                    "Wayland & Oturum",
-                    "XDG_RUNTIME_DIR Soket Dizin Güvenliği",
+                    "Wayland & Session",
+                    "XDG_RUNTIME_DIR Socket Permissions",
                     CheckStatus::Pass,
-                    format!("Geçerli ve erişilebilir ({})", runtime_dir),
+                    format!("Valid and accessible ({})", runtime_dir),
                     None,
                     10,
                 );
             } else {
                 self.add_check(
-                    "Wayland & Oturum",
-                    "XDG_RUNTIME_DIR Soket Dizin Güvenliği",
+                    "Wayland & Session",
+                    "XDG_RUNTIME_DIR Socket Permissions",
                     CheckStatus::Fail,
                     format!(
-                        "XDG_RUNTIME_DIR belirtilmiş ancak dizin mevcut değil ({})",
+                        "XDG_RUNTIME_DIR is set but directory does not exist ({})",
                         runtime_dir
                     ),
-                    Some("systemd logind yapılandırmasını kontrol edin."),
+                    Some("Check systemd-logind configuration."),
                     10,
                 );
             }
         } else {
             self.add_check(
-                "Wayland & Oturum",
-                "XDG_RUNTIME_DIR Soket Dizin Güvenliği",
+                "Wayland & Session",
+                "XDG_RUNTIME_DIR Socket Permissions",
                 CheckStatus::Fail,
-                "XDG_RUNTIME_DIR ortam değişkeni tanımlı değil!".into(),
-                Some("export XDG_RUNTIME_DIR=/run/user/$(id -u) yapın."),
+                "XDG_RUNTIME_DIR environment variable is not set!".into(),
+                Some("Run: export XDG_RUNTIME_DIR=/run/user/$(id -u)"),
                 10,
             );
         }
@@ -248,20 +248,20 @@ impl SystemDoctor {
         let wayland_display = env::var("WAYLAND_DISPLAY");
         if let Ok(display) = wayland_display {
             self.add_check(
-                "Wayland & Oturum",
-                "Wayland Görüntü Sunucusu Soketi",
+                "Wayland & Session",
+                "Wayland Display Socket",
                 CheckStatus::Pass,
-                format!("Aktif bir Wayland oturumu içinde çalışıyor ({})", display),
+                format!("Running inside an active Wayland session ({})", display),
                 None,
                 5,
             );
         } else {
             self.add_check(
-                "Wayland & Oturum",
-                "Wayland Görüntü Sunucusu Soketi",
+                "Wayland & Session",
+                "Wayland Display Socket",
                 CheckStatus::Warn,
-                "Şu an aktif bir Wayland oturumunda değilsiniz (TTY veya X11 ortamı)".into(),
-                Some("'corten-session' ile oturumu başlatabilirsiniz."),
+                "Not currently inside an active Wayland session (TTY or X11 environment)".into(),
+                Some("You can start the session with 'corten-session'."),
                 5,
             );
         }
@@ -280,20 +280,19 @@ impl SystemDoctor {
         let pipewire_sock = format!("/run/user/{}/pipewire-0", uid);
         if Path::new(&pipewire_sock).exists() {
             self.add_check(
-                "Ses & Ekran Paylaşımı (Portal)",
-                "PipeWire Ses & Video Sunucusu",
+                "Audio & Screencast (Portal)",
+                "PipeWire Media Server",
                 CheckStatus::Pass,
-                format!("PipeWire soketi aktif ({})", pipewire_sock),
+                format!("PipeWire socket active ({})", pipewire_sock),
                 None,
                 10,
             );
         } else {
             self.add_check(
-                "Ses & Ekran Paylaşımı (Portal)",
-                "PipeWire Ses & Video Sunucusu",
+                "Audio & Screencast (Portal)",
+                "PipeWire Media Server",
                 CheckStatus::Warn,
-                "PipeWire soketi bulunamadı. Ekran paylaşımı ve ses göstergesi sınırlı olabilir."
-                    .into(),
+                "PipeWire socket not found. Screen sharing and audio OSD may be limited.".into(),
                 Some("systemctl --user enable --now pipewire pipewire-pulse wireplumber"),
                 10,
             );
@@ -305,20 +304,21 @@ impl SystemDoctor {
 
         if portal_conf1.exists() || portal_conf2.exists() || portal_conf3.exists() {
             self.add_check(
-                "Ses & Ekran Paylaşımı (Portal)",
-                "Corten XDG Portal Yapılandırması",
+                "Audio & Screencast (Portal)",
+                "Corten XDG Portal Config",
                 CheckStatus::Pass,
-                "corten-portals.conf tanımlı (Ekran paylaşımı ve dosya seçici hazır)".into(),
+                "corten-portals.conf found (Screen sharing & file chooser ready)".into(),
                 None,
                 10,
             );
         } else {
             self.add_check(
-                "Ses & Ekran Paylaşımı (Portal)",
-                "Corten XDG Portal Yapılandırması",
+                "Audio & Screencast (Portal)",
+                "Corten XDG Portal Config",
                 CheckStatus::Warn,
-                "corten-portals.conf bulunamadı. OBS ve Discord ekran paylaşımı algılamayabilir.".into(),
-                Some("sudo make install veya ./install.sh çalıştırarak portal yapılandırmasını kurun."),
+                "corten-portals.conf not found. OBS and Discord may not detect screen sharing."
+                    .into(),
+                Some("Run sudo make install or ./install.sh to install portal configuration."),
                 10,
             );
         }
@@ -335,21 +335,20 @@ impl SystemDoctor {
 
         if has_icons_system || has_icons_local {
             self.add_check(
-                "Görsel Varlıklar & İkonlar",
-                "Paket A Çelik İkon Seti",
+                "Visual Assets & Icons",
+                "Pack A Steel Icon Set",
                 CheckStatus::Pass,
-                "Tüm çözünürlüklerde (48, 64, 128, 256) squircle ikonlar mevcut".into(),
+                "Squircle icons present across all sizes (48, 64, 128, 256)".into(),
                 None,
                 10,
             );
         } else {
             self.add_check(
-                "Görsel Varlıklar & İkonlar",
-                "Paket A Çelik İkon Seti",
+                "Visual Assets & Icons",
+                "Pack A Steel Icon Set",
                 CheckStatus::Warn,
-                "Corten özgün ikonları kurulu değil; varsayılan jenerik ikonlar kullanılabilir."
-                    .into(),
-                Some("./install.sh çalıştırarak ikonları /usr/share/icons/ dizinine kurun."),
+                "Corten custom icons not installed; generic fallback icons may be used.".into(),
+                Some("Run ./install.sh to install icons into /usr/share/icons/."),
                 10,
             );
         }
@@ -387,11 +386,11 @@ impl SystemDoctor {
 
         if missing.is_empty() {
             self.add_check(
-                "Çekirdek İkililer",
-                "Corten Ekosistem Bütünlüğü",
+                "Core Binaries",
+                "Corten Ecosystem Integrity",
                 CheckStatus::Pass,
                 format!(
-                    "Tüm 14 çekirdek ikili dosya başarıyla tespit edildi ({}/{})",
+                    "All 14 core binaries detected successfully ({}/{})",
                     found_count,
                     core_bins.len()
                 ),
@@ -400,16 +399,16 @@ impl SystemDoctor {
             );
         } else {
             self.add_check(
-                "Çekirdek İkililer",
-                "Corten Ekosistem Bütünlüğü",
+                "Core Binaries",
+                "Corten Ecosystem Integrity",
                 CheckStatus::Warn,
                 format!(
-                    "Eksik ikililer var ({}/{} bulundu): {:?}",
+                    "Missing binaries ({}/{} found): {:?}",
                     found_count,
                     core_bins.len(),
                     missing
                 ),
-                Some("cargo build --release --workspace veya ./install.sh çalıştırın."),
+                Some("Run cargo build --release --workspace or ./install.sh."),
                 15,
             );
         }
@@ -463,9 +462,9 @@ impl SystemDoctor {
             }
 
             let (badge, color) = match item.status {
-                CheckStatus::Pass => ("[✓ PASS]", "\x1b[32m"),
-                CheckStatus::Warn => ("[▲ WARN]", "\x1b[33m"),
-                CheckStatus::Fail => ("[✗ FAIL]", "\x1b[31m"),
+                CheckStatus::Pass => ("[PASS]", "\x1b[32m"),
+                CheckStatus::Warn => ("[WARN]", "\x1b[33m"),
+                CheckStatus::Fail => ("[FAIL]", "\x1b[31m"),
             };
 
             println!(
@@ -474,7 +473,7 @@ impl SystemDoctor {
             );
             if let Some(remedy) = item.remedy {
                 println!(
-                    "         \x1b[38;2;225;110;45m↳ Çözüm:\x1b[0m \x1b[90m{}\x1b[0m",
+                    "         \x1b[38;2;225;110;45m-> Remedy:\x1b[0m \x1b[90m{}\x1b[0m",
                     remedy
                 );
             }
@@ -484,15 +483,15 @@ impl SystemDoctor {
             "\n\x1b[1;37m-----------------------------------------------------------------------\x1b[0m"
         );
         let (rating_text, rating_color) = if pct >= 90 {
-            ("MÜKEMMEL · Üretime Hazır ve Kararlı", "\x1b[32m")
+            ("EXCELLENT - Production Ready and Stable", "\x1b[32m")
         } else if pct >= 70 {
-            ("İYİ · Kullanılabilir (Küçük Uyarılar Var)", "\x1b[33m")
+            ("GOOD - Usable (Minor Warnings)", "\x1b[33m")
         } else {
-            ("DİKKAT · Kritik Eksikler Var", "\x1b[31m")
+            ("ATTENTION - Critical Issues Detected", "\x1b[31m")
         };
 
         println!(
-            "Sistem Sağlık Skoru : {}{}% ({})\x1b[0m",
+            "System Health Score : {}{}% ({})\x1b[0m",
             rating_color, pct, rating_text
         );
         println!("-----------------------------------------------------------------------\n");
@@ -500,16 +499,16 @@ impl SystemDoctor {
 
     fn print_markdown_report(&self, pct: u32) {
         println!("## Corten Desktop System Doctor Report\n");
-        println!("* **Sağlık Skoru:** `{}% / 100%`", pct);
-        println!("* **Tarih:** `{}`\n", chrono::Local::now().to_rfc3339());
-        println!("| Durum | Kategori | Test | Detay |");
+        println!("* **Health Score:** `{}% / 100%`", pct);
+        println!("* **Date:** `{}`\n", chrono::Local::now().to_rfc3339());
+        println!("| Status | Category | Check | Details |");
         println!("| :---: | :--- | :--- | :--- |");
 
         for item in &self.checks {
             let status_icon = match item.status {
-                CheckStatus::Pass => "🟢 PASS",
-                CheckStatus::Warn => "🟡 WARN",
-                CheckStatus::Fail => "🔴 FAIL",
+                CheckStatus::Pass => "PASS",
+                CheckStatus::Warn => "WARN",
+                CheckStatus::Fail => "FAIL",
             };
             println!(
                 "| {} | {} | {} | {} |",
@@ -517,7 +516,7 @@ impl SystemDoctor {
             );
         }
 
-        println!("\n### Önerilen Aksiyonlar\n");
+        println!("\n### Recommended Actions\n");
         for item in &self.checks {
             if let Some(remedy) = item.remedy {
                 println!("* **{}:** {}", item.title, remedy);

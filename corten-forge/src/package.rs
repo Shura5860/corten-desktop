@@ -1,3 +1,5 @@
+use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use futures::stream::{self, StreamExt};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -5,6 +7,12 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
+
+pub fn current_language() -> Language {
+    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+        .map(|c| Language::from_code(&c.get().language))
+        .unwrap_or_else(|_| Language::detect_system())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PackageSource {
@@ -15,12 +23,14 @@ pub enum PackageSource {
 }
 
 impl PackageSource {
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self, lang: Language) -> &'static str {
         match self {
             PackageSource::Flatpak => "Flatpak (Flathub)",
-            PackageSource::ArchRepo => "Arch Resmi Deposu",
-            PackageSource::Aur => "Arch Topluluk (AUR)",
-            PackageSource::CortenCore => "Corten OTA (Çekirdek Sistem)",
+            PackageSource::ArchRepo => lang.tr_en("Arch Official Repo", "Arch Resmi Deposu"),
+            PackageSource::Aur => lang.tr_en("Arch Community (AUR)", "Arch Topluluk (AUR)"),
+            PackageSource::CortenCore => {
+                lang.tr_en("Corten OTA (Core System)", "Corten OTA (Çekirdek Sistem)")
+            }
         }
     }
 
@@ -63,17 +73,19 @@ pub enum ProductCategory {
 }
 
 impl ProductCategory {
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self, lang: Language) -> &'static str {
         match self {
-            ProductCategory::All => "Tümü",
-            ProductCategory::Featured => "Öne Çıkanlar",
-            ProductCategory::Development => "Geliştirici Araçları",
-            ProductCategory::Graphics => "Grafik & Tasarım",
-            ProductCategory::AudioVideo => "Ses & Video",
-            ProductCategory::Productivity => "Üretkenlik & Ofis",
-            ProductCategory::System => "Sistem & Yardımcılar",
-            ProductCategory::Gaming => "Oyun & Eğlence",
-            ProductCategory::Internet => "İnternet & Ağ",
+            ProductCategory::All => lang.tr_en("All", "Tümü"),
+            ProductCategory::Featured => lang.tr_en("Featured", "Öne Çıkanlar"),
+            ProductCategory::Development => lang.tr_en("Developer Tools", "Geliştirici Araçları"),
+            ProductCategory::Graphics => lang.tr_en("Graphics & Design", "Grafik & Tasarım"),
+            ProductCategory::AudioVideo => lang.tr_en("Audio & Video", "Ses & Video"),
+            ProductCategory::Productivity => {
+                lang.tr_en("Productivity & Office", "Üretkenlik & Ofis")
+            }
+            ProductCategory::System => lang.tr_en("System & Utilities", "Sistem & Yardımcılar"),
+            ProductCategory::Gaming => lang.tr_en("Gaming & Fun", "Oyun & Eğlence"),
+            ProductCategory::Internet => lang.tr_en("Internet & Network", "İnternet & Ağ"),
         }
     }
 
@@ -188,6 +200,7 @@ impl PackageManager {
     /// Loads a rich curated catalog of popular Flathub and Arch applications,
     /// cross-checking with the live system to detect whether they are already installed.
     pub async fn fetch_curated_catalog() -> Vec<PackageItem> {
+        let lang = current_language();
         let installed_flatpaks = Self::get_installed_flatpak_ids().await;
         let installed_pacmans = Self::get_installed_pacman_pkgs().await;
 
@@ -195,8 +208,18 @@ impl PackageManager {
             PackageItem {
                 id: "com.visualstudio.code".into(),
                 name: "Visual Studio Code".into(),
-                summary: "Güçlü ve genişletilebilir kaynak kod editörü".into(),
-                description: "Visual Studio Code, modern web ve bulut uygulamaları geliştirmek için optimize edilmiş, yerleşik hata ayıklayıcı ve git entegrasyonuna sahip hafif ama güçlü bir kod editörüdür.".into(),
+                summary: lang
+                    .tr_en(
+                        "Powerful and extensible source code editor",
+                        "Güçlü ve genişletilebilir kaynak kod editörü",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Visual Studio Code is a lightweight yet powerful code editor optimized for modern web and cloud development, with built-in debugging and Git integration.",
+                        "Visual Studio Code, modern web ve bulut uygulamaları geliştirmek için optimize edilmiş, yerleşik hata ayıklayıcı ve git entegrasyonuna sahip hafif ama güçlü bir kod editörüdür.",
+                    )
+                    .into(),
                 version: "1.95.0".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -206,7 +229,10 @@ impl PackageManager {
                 download_size: Some("110 MB".into()),
                 installed_size: Some("360 MB".into()),
                 developer: Some("Microsoft".into()),
-                license: Some("Özel Mülk / Açık Çekirdek".into()),
+                license: Some(
+                    lang.tr_en("Proprietary / Open Core", "Özel Mülk / Açık Çekirdek")
+                        .into(),
+                ),
                 permissions: Some(SandboxPermissions {
                     network: true,
                     pulseaudio: true,
@@ -216,14 +242,29 @@ impl PackageManager {
                     filesystems: vec!["host:rw".into(), "xdg-config:rw".into()],
                     dbus_talk: vec!["org.freedesktop.secrets".into()],
                     safety_score: 75,
-                    safety_summary: "Genişletilmiş Geliştirici İzni: Yerel dosya sistemine derleme ve dosya yönetimi için erişim talep ediyor.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Extended Developer Permission: Requests access to the local filesystem for building and file management.",
+                            "Genişletilmiş Geliştirici İzni: Yerel dosya sistemine derleme ve dosya yönetimi için erişim talep ediyor.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "org.blender.Blender".into(),
                 name: "Blender 3D".into(),
-                summary: "Özgür ve açık kaynaklı 3D modelleme & animasyon kiti".into(),
-                description: "Blender; 3D modelleme, heykel, rigging, animasyon, simülasyon, render, kompozisyon, hareket takibi ve video düzenleme gibi 3D üretim hattının tamamını destekleyen açık kaynaklı bir grafik paketidir.".into(),
+                summary: lang
+                    .tr_en(
+                        "Free and open-source 3D modeling & animation suite",
+                        "Özgür ve açık kaynaklı 3D modelleme & animasyon kiti",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Blender is an open-source 3D creation suite supporting the entirety of the 3D pipeline: modeling, sculpting, rigging, animation, simulation, rendering, compositing, motion tracking, and video editing.",
+                        "Blender; 3D modelleme, heykel, rigging, animasyon, simülasyon, render, kompozisyon, hareket takibi ve video düzenleme gibi 3D üretim hattının tamamını destekleyen açık kaynaklı bir grafik paketidir.",
+                    )
+                    .into(),
                 version: "5.2.0".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -243,14 +284,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-documents:rw".into(), "xdg-pictures:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 95,
-                    safety_summary: "Yüksek Güvenlikli Sandbox: Yalnızca GPU ve seçilen medya dizinlerine erişim sağlar, sistem dosyalarından izoledir.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "High-Security Sandbox: Grants access only to GPU and selected media directories, isolated from system files.",
+                            "Yüksek Güvenlikli Sandbox: Yalnızca GPU ve seçilen medya dizinlerine erişim sağlar, sistem dosyalarından izoledir.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "com.spotify.Client".into(),
                 name: "Spotify".into(),
-                summary: "Milyonlarca şarkı ve podcast'e anında erişim".into(),
-                description: "Spotify ile sevdiğiniz müzikleri dinleyebilir, yeni çalma listeleri keşfedebilir ve en sevdiğiniz podcast'leri takip edebilirsiniz.".into(),
+                summary: lang
+                    .tr_en(
+                        "Instant access to millions of songs and podcasts",
+                        "Milyonlarca şarkı ve podcast'e anında erişim",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "With Spotify you can listen to the music you love, discover new playlists, and follow your favorite podcasts.",
+                        "Spotify ile sevdiğiniz müzikleri dinleyebilir, yeni çalma listeleri keşfedebilir ve en sevdiğiniz podcast'leri takip edebilirsiniz.",
+                    )
+                    .into(),
                 version: "1.2.95".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -260,7 +316,7 @@ impl PackageManager {
                 download_size: Some("175 MB".into()),
                 installed_size: Some("420 MB".into()),
                 developer: Some("Spotify AB".into()),
-                license: Some("Özel Mülk".into()),
+                license: Some(lang.tr_en("Proprietary", "Özel Mülk").into()),
                 permissions: Some(SandboxPermissions {
                     network: true,
                     pulseaudio: true,
@@ -270,14 +326,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-music:ro".into()],
                     dbus_talk: vec!["org.mpris.MediaPlayer2.spotify".into()],
                     safety_score: 90,
-                    safety_summary: "Korumalı Medya Sanal Alanı: Yalnızca ses aygıtı ve müzik klasörüyle sınırlıdır.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Protected Media Sandbox: Limited strictly to audio devices and your music folder.",
+                            "Korumalı Medya Sanal Alanı: Yalnızca ses aygıtı ve müzik klasörüyle sınırlıdır.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "com.discordapp.Discord".into(),
                 name: "Discord".into(),
-                summary: "Oyun toplulukları, sesli sohbet ve mesajlaşma".into(),
-                description: "Discord arkadaşlarınızla konuşabileceğiniz, takılabileceğiniz ve topluluklar oluşturabileceğiniz modern bir iletişim platformudur.".into(),
+                summary: lang
+                    .tr_en(
+                        "Gaming communities, voice chat, and messaging",
+                        "Oyun toplulukları, sesli sohbet ve mesajlaşma",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Discord is a modern communication platform where you can talk, hang out, and build communities with friends.",
+                        "Discord arkadaşlarınızla konuşabileceğiniz, takılabileceğiniz ve topluluklar oluşturabileceğiniz modern bir iletişim platformudur.",
+                    )
+                    .into(),
                 version: "1.0.169".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -287,7 +358,7 @@ impl PackageManager {
                 download_size: Some("95 MB".into()),
                 installed_size: Some("280 MB".into()),
                 developer: Some("Discord Inc.".into()),
-                license: Some("Özel Mülk".into()),
+                license: Some(lang.tr_en("Proprietary", "Özel Mülk").into()),
                 permissions: Some(SandboxPermissions {
                     network: true,
                     pulseaudio: true,
@@ -297,14 +368,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-download:rw".into()],
                     dbus_talk: vec!["org.freedesktop.Notifications".into()],
                     safety_score: 85,
-                    safety_summary: "İletişim İzinleri: Ağ ve ses giriş/çıkış aygıtlarına erişir, dosya sistemi sınırlandırılmıştır.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Communication Permissions: Accesses network and audio input/output devices with restricted filesystem access.",
+                            "İletişim İzinleri: Ağ ve ses giriş/çıkış aygıtlarına erişir, dosya sistemi sınırlandırılmıştır.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "com.valvesoftware.Steam".into(),
                 name: "Steam".into(),
-                summary: "Dünyanın en popüler dijital oyun dağıtım platformu".into(),
-                description: "Steam üzerinden binlerce oyunu keşfedin, indirin ve arkadaşlarınızla çevrimiçi oynayın. Proton entegrasyonu sayesinde binlerce Windows oyunu doğrudan Wayland üzerinde çalışır.".into(),
+                summary: lang
+                    .tr_en(
+                        "The world's most popular digital game distribution platform",
+                        "Dünyanın en popüler dijital oyun dağıtım platformu",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Discover, download, and play thousands of games online with friends on Steam. Through Proton integration, thousands of Windows titles run directly on Wayland.",
+                        "Steam üzerinden binlerce oyunu keşfedin, indirin ve arkadaşlarınızla çevrimiçi oynayın. Proton entegrasyonu sayesinde binlerce Windows oyunu doğrudan Wayland üzerinde çalışır.",
+                    )
+                    .into(),
                 version: "1.0.0.87".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -314,7 +400,7 @@ impl PackageManager {
                 download_size: Some("35 MB".into()),
                 installed_size: Some("120 MB".into()),
                 developer: Some("Valve Corporation".into()),
-                license: Some("Özel Mülk".into()),
+                license: Some(lang.tr_en("Proprietary", "Özel Mülk").into()),
                 permissions: Some(SandboxPermissions {
                     network: true,
                     pulseaudio: true,
@@ -324,14 +410,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-data/Steam:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 80,
-                    safety_summary: "Oyun İzinleri: Doğrudan donanım hızlandırma ve kontrolcü erişimi içerir.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Gaming Permissions: Includes direct hardware acceleration and controller access.",
+                            "Oyun İzinleri: Doğrudan donanım hızlandırma ve kontrolcü erişimi içerir.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "com.obsproject.Studio".into(),
                 name: "OBS Studio".into(),
-                summary: "Canlı yayın ve ekran kaydı yazılımı".into(),
-                description: "OBS Studio, canlı yayın ve video kaydı için ücretsiz ve açık kaynaklı yazılımdır. Wayland PipeWire desteği ile pencereleri ve ekranları sıfır gecikmeyle yakalar.".into(),
+                summary: lang
+                    .tr_en(
+                        "Live streaming and screen recording software",
+                        "Canlı yayın ve ekran kaydı yazılımı",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "OBS Studio is free and open-source software for video recording and live streaming, capturing windows and screens at zero latency via Wayland PipeWire.",
+                        "OBS Studio, canlı yayın ve video kaydı için ücretsiz ve açık kaynaklı yazılımdır. Wayland PipeWire desteği ile pencereleri ve ekranları sıfır gecikmeyle yakalar.",
+                    )
+                    .into(),
                 version: "31.0.0".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -351,14 +452,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-videos:rw".into()],
                     dbus_talk: vec!["org.freedesktop.portal.ScreenCast".into()],
                     safety_score: 95,
-                    safety_summary: "Wayland Portal Güvenliği: Ekran yakalama kullanıcı teyidiyle masaüstü portalı üzerinden yapılır.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Wayland Portal Security: Screen capture happens via the desktop portal with explicit user confirmation.",
+                            "Wayland Portal Güvenliği: Ekran yakalama kullanıcı teyidiyle masaüstü portalı üzerinden yapılır.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "org.kde.kdenlive".into(),
                 name: "Kdenlive".into(),
-                summary: "Çok kanallı profesyonel video kurgu yazılımı".into(),
-                description: "Kdenlive, neredeyse tüm ses ve video formatlarını destekleyen, çok kanallı zaman çizelgesi ve onlarca efekt içeren güçlü bir doğrusal olmayan video düzenleyicidir.".into(),
+                summary: lang
+                    .tr_en(
+                        "Multi-track professional video editing software",
+                        "Çok kanallı profesyonel video kurgu yazılımı",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Kdenlive is a powerful non-linear video editor supporting nearly all audio and video formats, with multi-track timelines and dozens of effects.",
+                        "Kdenlive, neredeyse tüm ses ve video formatlarını destekleyen, çok kanallı zaman çizelgesi ve onlarca efekt içeren güçlü bir doğrusal olmayan video düzenleyicidir.",
+                    )
+                    .into(),
                 version: "24.08.3".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -367,7 +483,7 @@ impl PackageManager {
                 icon_url: None,
                 download_size: Some("160 MB".into()),
                 installed_size: Some("480 MB".into()),
-                developer: Some("KDE Topluluğu".into()),
+                developer: Some(lang.tr_en("KDE Community", "KDE Topluluğu").into()),
                 license: Some("GPL-3.0".into()),
                 permissions: Some(SandboxPermissions {
                     network: false,
@@ -378,14 +494,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-videos:rw".into(), "xdg-pictures:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 98,
-                    safety_summary: "Yüksek İzolasyon: Ağ bağlantısı gerektirmez, tamamen çevrimdışı ve güvenlidir.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "High Isolation: Requires no network access, completely offline and safe.",
+                            "Yüksek İzolasyon: Ağ bağlantısı gerektirmez, tamamen çevrimdışı ve güvenlidir.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "org.gimp.GIMP".into(),
                 name: "GIMP".into(),
-                summary: "Gelişmiş görsel işleme ve fotoğraf manipülasyonu".into(),
-                description: "GNU Image Manipulation Program, fotoğraf rötuşlama, görsel kompozisyon ve görsel oluşturma gibi görevler için serbestçe dağıtılan profesyonel bir araçtır.".into(),
+                summary: lang
+                    .tr_en(
+                        "Advanced image editing and photo manipulation",
+                        "Gelişmiş görsel işleme ve fotoğraf manipülasyonu",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "GNU Image Manipulation Program is a freely distributed professional tool for tasks like photo retouching, image composition, and image authoring.",
+                        "GNU Image Manipulation Program, fotoğraf rötuşlama, görsel kompozisyon ve görsel oluşturma gibi görevler için serbestçe dağıtılan profesyonel bir araçtır.",
+                    )
+                    .into(),
                 version: "3.0.0-RC1".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -405,14 +536,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-pictures:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 99,
-                    safety_summary: "Mükemmel Güvenlik: Ağ veya ses erişimi yoktur, yalnızca grafik işleme motoru çalışır.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Excellent Security: No network or audio access; only the graphics engine runs.",
+                            "Mükemmel Güvenlik: Ağ veya ses erişimi yoktur, yalnızca grafik işleme motoru çalışır.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "org.videolan.VLC".into(),
                 name: "VLC Media Player".into(),
-                summary: "Tüm ortam formatlarını oynatan efsanevi medya oynatıcı".into(),
-                description: "VLC çoğu multimedya dosyasını, diskleri, cihazları ve ağ akış protokollerini ek kodek paketi gerektirmeden oynatan özgür ve açık kaynaklı bir oynatıcıdır.".into(),
+                summary: lang
+                    .tr_en(
+                        "Legendary media player playing virtually every format",
+                        "Tüm ortam formatlarını oynatan efsanevi medya oynatıcı",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "VLC is a free and open-source player that plays most multimedia files, discs, devices, and network streaming protocols without extra codec packs.",
+                        "VLC çoğu multimedya dosyasını, diskleri, cihazları ve ağ akış protokollerini ek kodek paketi gerektirmeden oynatan özgür ve açık kaynaklı bir oynatıcıdır.",
+                    )
+                    .into(),
                 version: "3.0.21".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -432,14 +578,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-videos:ro".into(), "xdg-music:ro".into()],
                     dbus_talk: vec!["org.mpris.MediaPlayer2.vlc".into()],
                     safety_score: 95,
-                    safety_summary: "Standart Medya İzinleri: Ağ akışları ve ses/video çıkışı için güvenli yapılandırılmıştır.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Standard Media Permissions: Safely configured for network streams and audio/video playback.",
+                            "Standart Medya İzinleri: Ağ akışları ve ses/video çıkışı için güvenli yapılandırılmıştır.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "org.kde.krita".into(),
                 name: "Krita".into(),
-                summary: "Dijital boyama ve illüstrasyon yazılımı".into(),
-                description: "Krita illüstratörler, çizgi roman sanatçıları ve doku tasarımcıları için tasarlanmış profesyonel bir açık kaynaklı boyama programıdır.".into(),
+                summary: lang
+                    .tr_en(
+                        "Digital painting and illustration studio",
+                        "Dijital boyama ve illüstrasyon yazılımı",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Krita is a professional open-source painting program designed for illustrators, comic artists, and texture designers.",
+                        "Krita illüstratörler, çizgi roman sanatçıları ve doku tasarımcıları için tasarlanmış profesyonel bir açık kaynaklı boyama programıdır.",
+                    )
+                    .into(),
                 version: "5.2.6".into(),
                 source: PackageSource::Flatpak,
                 state: PackageState::Available,
@@ -459,14 +620,29 @@ impl PackageManager {
                     filesystems: vec!["xdg-pictures:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 98,
-                    safety_summary: "Tam İzolasyon: Grafik tablet ve kalem hassasiyeti destekli, ağdan izole güvenli ortam.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Full Isolation: Network-isolated secure environment with graphics tablet and pen pressure support.",
+                            "Tam İzolasyon: Grafik tablet ve kalem hassasiyeti destekli, ağdan izole güvenli ortam.",
+                        )
+                        .into(),
                 }),
             },
             PackageItem {
                 id: "neovim".into(),
                 name: "Neovim".into(),
-                summary: "Genişletilebilir, hiper-hızlı terminal kod editörü".into(),
-                description: "Neovim, Vim'in kullanıcı deneyimini, eklenti mimarisini (Lua) ve yerleşik LSP desteğini en üst düzeye çıkaran modern bir çatalıdır.".into(),
+                summary: lang
+                    .tr_en(
+                        "Extensible, hyper-fast terminal code editor",
+                        "Genişletilebilir, hiper-hızlı terminal kod editörü",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Neovim is a modern fork of Vim maximizing developer ergonomics, Lua plugin architecture, and built-in LSP support.",
+                        "Neovim, Vim'in kullanıcı deneyimini, eklenti mimarisini (Lua) ve yerleşik LSP desteğini en üst düzeye çıkaran modern bir çatalıdır.",
+                    )
+                    .into(),
                 version: "0.10.2".into(),
                 source: PackageSource::ArchRepo,
                 state: PackageState::Available,
@@ -482,8 +658,18 @@ impl PackageManager {
             PackageItem {
                 id: "zed".into(),
                 name: "Zed Editor".into(),
-                summary: "GPU hızlandırmalı, ultra hızlı yeni nesil kod editörü".into(),
-                description: "Rust ile sıfırdan yazılmış, GPU render motoru kullanan ve yapay zekâ entegrasyonuna sahip ultra performanslı metin editörü.".into(),
+                summary: lang
+                    .tr_en(
+                        "GPU-accelerated, next-generation code editor",
+                        "GPU hızlandırmalı, ultra hızlı yeni nesil kod editörü",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "High-performance code editor written from scratch in Rust with a GPU-accelerated rendering engine and AI integration.",
+                        "Rust ile sıfırdan yazılmış, GPU render motoru kullanan ve yapay zekâ entegrasyonuna sahip ultra performanslı metin editörü.",
+                    )
+                    .into(),
                 version: "0.160.0".into(),
                 source: PackageSource::ArchRepo,
                 state: PackageState::Available,
@@ -499,8 +685,18 @@ impl PackageManager {
             PackageItem {
                 id: "btop".into(),
                 name: "btop++".into(),
-                summary: "Göz alıcı grafiksel terminal donanım monitörü".into(),
-                description: "İşlemci, bellek, disk, ağ ve süreç kullanımını zengin renkli grafiklerle gösteren C++ tabanlı modern bir sistem monitörü.".into(),
+                summary: lang
+                    .tr_en(
+                        "Sleek graphical terminal resource monitor",
+                        "Göz alıcı grafiksel terminal donanım monitörü",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Modern C++ system monitor displaying CPU, memory, disk, network, and process metrics with rich terminal graphs.",
+                        "İşlemci, bellek, disk, ağ ve süreç kullanımını zengin renkli grafiklerle gösteren C++ tabanlı modern bir sistem monitörü.",
+                    )
+                    .into(),
                 version: "1.3.2".into(),
                 source: PackageSource::ArchRepo,
                 state: PackageState::Available,
@@ -516,8 +712,18 @@ impl PackageManager {
             PackageItem {
                 id: "fastfetch".into(),
                 name: "Fastfetch".into(),
-                summary: "Son derece hızlı sistem bilgisi ve donanım dökümü".into(),
-                description: "Sistem ve donanım yapılandırmanızı güzel ASCII sanatları ve performanslı C motoruyla ekrana getiren neofetch alternatifi.".into(),
+                summary: lang
+                    .tr_en(
+                        "Blazing-fast system info & hardware summary tool",
+                        "Son derece hızlı sistem bilgisi ve donanım dökümü",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Fast neofetch alternative written in C that prints system and hardware configuration alongside ASCII artwork.",
+                        "Sistem ve donanım yapılandırmanızı güzel ASCII sanatları ve performanslı C motoruyla ekrana getiren neofetch alternatifi.",
+                    )
+                    .into(),
                 version: "2.29.0".into(),
                 source: PackageSource::ArchRepo,
                 state: PackageState::Available,
@@ -532,9 +738,24 @@ impl PackageManager {
             },
             PackageItem {
                 id: "corten-aura-model".into(),
-                name: "Corten Yerel Dil Modeli (Qwen 2.5 Coder)".into(),
-                summary: "Çevrimdışı ve gizlilik odaklı saf Rust çalışan yerel LLM GGUF ağırlığı".into(),
-                description: "Corten AI asistanı için optimize edilmiş yerel Qwen 2.5 Coder GGUF modeli. Harici sunucu veya Python bağımlılığı gerektirmeden ~/.local/share/corten/models/ altına kurulur ve doğrudan yerel kompozitör yapay zeka çekirdeğiyle çalıştırılır.".into(),
+                name: lang
+                    .tr_en(
+                        "Corten Local LLM (Qwen 2.5 Coder)",
+                        "Corten Yerel Dil Modeli (Qwen 2.5 Coder)",
+                    )
+                    .into(),
+                summary: lang
+                    .tr_en(
+                        "Offline, privacy-first local LLM GGUF weights running in pure Rust",
+                        "Çevrimdışı ve gizlilik odaklı saf Rust çalışan yerel LLM GGUF ağırlığı",
+                    )
+                    .into(),
+                description: lang
+                    .tr_en(
+                        "Local Qwen 2.5 Coder GGUF model optimized for Corten AI Assistant. Installed under ~/.local/share/corten/models/ with zero external server or Python dependencies.",
+                        "Corten AI asistanı için optimize edilmiş yerel Qwen 2.5 Coder GGUF modeli. Harici sunucu veya Python bağımlılığı gerektirmeden ~/.local/share/corten/models/ altına kurulur ve doğrudan yerel kompozitör yapay zeka çekirdeğiyle çalıştırılır.",
+                    )
+                    .into(),
                 version: "2.5-Q4_K_M".into(),
                 source: PackageSource::CortenCore,
                 state: PackageState::Available,
@@ -554,7 +775,12 @@ impl PackageManager {
                     filesystems: vec!["~/.local/share/corten/models:rw".into()],
                     dbus_talk: vec![],
                     safety_score: 100,
-                    safety_summary: "Sıfır Bulut / Tam İzolasyon: Model ağırlıkları tamamen yerel cihazınızda çalışır, hiçbir veri dışarıya gönderilmez.".into(),
+                    safety_summary: lang
+                        .tr_en(
+                            "Zero Cloud / Full Isolation: Model weights run locally on your device; no data ever leaves your machine.",
+                            "Sıfır Bulut / Tam İzolasyon: Model ağırlıkları tamamen yerel cihazınızda çalışır, hiçbir veri dışarıya gönderilmez.",
+                        )
+                        .into(),
                 }),
             },
         ];
@@ -603,6 +829,7 @@ impl PackageManager {
 
     /// Fetches all currently installed Flatpak applications from the system
     pub async fn fetch_installed_flatpaks() -> Vec<PackageItem> {
+        let lang = current_language();
         let mut list = Vec::new();
         let output = match Command::new("flatpak")
             .args([
@@ -636,8 +863,16 @@ impl PackageManager {
                 list.push(PackageItem {
                     id: id.clone(),
                     name,
-                    summary: format!("Kurulu Flatpak Uygulaması ({})", id),
-                    description: "Sisteminizde sanal alan (sandbox) içinde çalışan yerel uygulama."
+                    summary: if lang == Language::Tr {
+                        format!("Kurulu Flatpak Uygulaması ({})", id)
+                    } else {
+                        format!("Installed Flatpak Application ({})", id)
+                    },
+                    description: lang
+                        .tr_en(
+                            "Sandboxed application running locally on your system.",
+                            "Sisteminizde sanal alan (sandbox) içinde çalışan yerel uygulama.",
+                        )
                         .into(),
                     version,
                     source: PackageSource::Flatpak,
@@ -663,6 +898,7 @@ impl PackageManager {
         fallback_cat: ProductCategory,
         installed_flatpaks: &HashSet<String>,
     ) -> Vec<PackageItem> {
+        let lang = current_language();
         let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
             return Vec::new();
         };
@@ -715,7 +951,11 @@ impl PackageManager {
                 name,
                 summary: summary.clone(),
                 description: if summary.is_empty() {
-                    format!("Flathub üzerinden sağlanan {} uygulaması.", app_id)
+                    if lang == Language::Tr {
+                        format!("Flathub üzerinden sağlanan {} uygulaması.", app_id)
+                    } else {
+                        format!("Application {} provided via Flathub.", app_id)
+                    }
                 } else {
                     summary
                 },
@@ -1032,14 +1272,25 @@ impl PackageManager {
             score = score.min(100);
         }
 
+        let lang = current_language();
         let summary = if score >= 90 {
-            "Mükemmel İzolasyon: Uygulama tam sanal alandadır, kişisel dosyalara izinsiz erişemez."
-                .to_string()
+            lang.tr_en(
+                "Excellent Isolation: Application runs in a strict sandbox without unauthorized access to personal files.",
+                "Mükemmel İzolasyon: Uygulama tam sanal alandadır, kişisel dosyalara izinsiz erişemez.",
+            )
+            .to_string()
         } else if score >= 70 {
-            "Geliştirici İzni: Yerel dosya sistemi veya belirli D-Bus servislerine erişim yetkisi var.".to_string()
+            lang.tr_en(
+                "Developer Permission: Grants access to local filesystems or specific D-Bus services.",
+                "Geliştirici İzni: Yerel dosya sistemi veya belirli D-Bus servislerine erişim yetkisi var.",
+            )
+            .to_string()
         } else {
-            "Genişletilmiş İzin: Tüm ev dizinine veya ana sisteme erişim yetkisi talep ediyor."
-                .to_string()
+            lang.tr_en(
+                "Extended Permission: Requests access to the full home directory or host system.",
+                "Genişletilmiş İzin: Tüm ev dizinine veya ana sisteme erişim yetkisi talep ediyor.",
+            )
+            .to_string()
         };
 
         Some(SandboxPermissions {
@@ -1060,7 +1311,12 @@ impl PackageManager {
         pkg: PackageItem,
         tx: UnboundedSender<String>,
     ) -> Result<(), String> {
-        let _ = tx.send(format!("Kurulum başlatılıyor: {} ({})\n", pkg.name, pkg.id));
+        let lang = current_language();
+        let _ = tx.send(if lang == Language::Tr {
+            format!("Kurulum başlatılıyor: {} ({})\n", pkg.name, pkg.id)
+        } else {
+            format!("Starting installation: {} ({})\n", pkg.name, pkg.id)
+        });
 
         match pkg.source {
             PackageSource::Flatpak => {
@@ -1083,7 +1339,7 @@ impl PackageManager {
                     .spawn()
                     .map_err(|e| {
                         format!(
-                            "Flatpak kurulu değil veya çalıştırılamadı (kurmak için: sudo pacman -S flatpak): {}",
+                            "Flatpak is not installed or failed to launch (install with: sudo pacman -S flatpak): {}",
                             e
                         )
                     })?;
@@ -1110,13 +1366,17 @@ impl PackageManager {
                 let status = child
                     .wait()
                     .await
-                    .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                    .map_err(|e| format!("Process wait error: {}", e))?;
                 if status.success() {
-                    let _ = tx.send(format!("✅ {} başarıyla kuruldu!\n", pkg.name));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!("[OK] {} başarıyla kuruldu!\n", pkg.name)
+                    } else {
+                        format!("[OK] {} installed successfully.\n", pkg.name)
+                    });
                     Ok(())
                 } else {
                     Err(format!(
-                        "Kurulum başarısız oldu (Çıkış kodu: {:?})",
+                        "Installation failed (exit code: {:?})",
                         status.code()
                     ))
                 }
@@ -1128,16 +1388,14 @@ impl PackageManager {
                 } else if std::path::Path::new("/usr/bin/yay").exists() {
                     "yay"
                 } else {
-                    return Err(
-                        "AUR paketlerini kurmak için 'paru' veya 'yay' kurulu olmalıdır.".into(),
-                    );
+                    return Err("Please install 'paru' or 'yay' to install AUR packages.".into());
                 };
                 let mut child = Command::new(helper)
                     .args(["-S", "--noconfirm", &pkg.id])
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
-                    .map_err(|e| format!("{} çalıştırılamadı: {}", helper, e))?;
+                    .map_err(|e| format!("Failed to execute {}: {}", helper, e))?;
 
                 if let Some(stdout) = child.stdout.take() {
                     let mut reader = BufReader::new(stdout).lines();
@@ -1161,13 +1419,17 @@ impl PackageManager {
                 let status = child
                     .wait()
                     .await
-                    .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                    .map_err(|e| format!("Process wait error: {}", e))?;
                 if status.success() {
-                    let _ = tx.send(format!("✅ {} (AUR) başarıyla kuruldu!\n", pkg.name));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!("[OK] {} (AUR) başarıyla kuruldu!\n", pkg.name)
+                    } else {
+                        format!("[OK] {} (AUR) installed successfully.\n", pkg.name)
+                    });
                     Ok(())
                 } else {
                     Err(format!(
-                        "AUR kurulumu başarısız oldu (Çıkış kodu: {:?})",
+                        "AUR installation failed (exit code: {:?})",
                         status.code()
                     ))
                 }
@@ -1182,8 +1444,7 @@ impl PackageManager {
                         (vec!["dnf", "install", "-y", &pkg.id], "dnf")
                     } else {
                         return Err(
-                            "Desteklenen yerel paket yöneticisi (pacman/apt/dnf) bulunamadı."
-                                .into(),
+                            "No supported native package manager found (pacman/apt/dnf).".into(),
                         );
                     };
                 let mut child = Command::new("pkexec")
@@ -1191,7 +1452,7 @@ impl PackageManager {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
-                    .map_err(|e| format!("Polkit {} çalıştırılamadı: {}", pm_label, e))?;
+                    .map_err(|e| format!("Failed to run pkexec {}: {}", pm_label, e))?;
 
                 if let Some(stdout) = child.stdout.take() {
                     let mut reader = BufReader::new(stdout).lines();
@@ -1215,20 +1476,30 @@ impl PackageManager {
                 let status = child
                     .wait()
                     .await
-                    .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                    .map_err(|e| format!("Process wait error: {}", e))?;
                 if status.success() {
-                    let _ = tx.send(format!("✅ {} başarıyla kuruldu!\n", pkg.name));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!("[OK] {} başarıyla kuruldu!\n", pkg.name)
+                    } else {
+                        format!("[OK] {} installed successfully.\n", pkg.name)
+                    });
                     Ok(())
                 } else {
                     Err(format!(
-                        "Kurulum başarısız oldu (Çıkış kodu: {:?})",
+                        "Installation failed (exit code: {:?})",
                         status.code()
                     ))
                 }
             }
             PackageSource::CortenCore => {
                 if pkg.id == "corten-aura-model" {
-                    let _ = tx.send("Yerel dil modeli indiriliyor (~986 MB)...\n".into());
+                    let _ = tx.send(
+                        lang.tr_en(
+                            "Downloading local language model (~986 MB)...\n",
+                            "Yerel dil modeli indiriliyor (~986 MB)...\n",
+                        )
+                        .into(),
+                    );
                     let dest_dir = std::env::var("HOME")
                         .map(|h| std::path::PathBuf::from(h).join(".local/share/corten/models"))
                         .unwrap_or_else(|_| std::path::PathBuf::from("/tmp"));
@@ -1242,7 +1513,7 @@ impl PackageManager {
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped())
                         .spawn()
-                        .map_err(|e| format!("İndirme başlatılamadı: {}", e))?;
+                        .map_err(|e| format!("Failed to start download: {}", e))?;
 
                     if let Some(stderr) = child.stderr.take() {
                         let mut reader = BufReader::new(stderr).lines();
@@ -1257,28 +1528,45 @@ impl PackageManager {
                     let status = child
                         .wait()
                         .await
-                        .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                        .map_err(|e| format!("Process wait error: {}", e))?;
                     if status.success() {
-                        let _ = tx.send(format!("Yerel model kuruldu: `{}`\n", dest_path_str));
+                        let _ = tx.send(if lang == Language::Tr {
+                            format!("Yerel model kuruldu: `{}`\n", dest_path_str)
+                        } else {
+                            format!("Local model installed: `{}`\n", dest_path_str)
+                        });
                         Ok(())
                     } else {
                         Err(format!(
-                            "Model indirme başarısız oldu (Çıkış kodu: {:?})",
+                            "Model download failed (exit code: {:?})",
                             status.code()
                         ))
                     }
                 } else {
-                    let _ = tx.send("Corten Desktop güncellemesi uygulanıyor...\n".into());
+                    let _ = tx.send(
+                        lang.tr_en(
+                            "Applying Corten Desktop update...\n",
+                            "Corten Desktop güncellemesi uygulanıyor...\n",
+                        )
+                        .into(),
+                    );
                     let info = corten_update::CortenUpdater::check_for_updates().await?;
                     let tx_clone = tx.clone();
                     corten_update::CortenUpdater::apply_update(&info, move |msg| {
                         let _ = tx_clone.send(format!("  {}\n", msg));
                     })
                     .await?;
-                    let _ = tx.send(format!(
-                        "✅ Corten Desktop başarıyla {} sürümüne güncellendi!\n",
-                        info.latest_version
-                    ));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!(
+                            "[OK] Corten Desktop başarıyla {} sürümüne güncellendi!\n",
+                            info.latest_version
+                        )
+                    } else {
+                        format!(
+                            "[OK] Corten Desktop successfully updated to {}!\n",
+                            info.latest_version
+                        )
+                    });
                     Ok(())
                 }
             }
@@ -1290,10 +1578,12 @@ impl PackageManager {
         pkg: PackageItem,
         tx: UnboundedSender<String>,
     ) -> Result<(), String> {
-        let _ = tx.send(format!(
-            "🗑️ Kaldırma işlemi başlatılıyor: {} ({})\n",
-            pkg.name, pkg.id
-        ));
+        let lang = current_language();
+        let _ = tx.send(if lang == Language::Tr {
+            format!("Kaldırma işlemi başlatılıyor: {} ({})\n", pkg.name, pkg.id)
+        } else {
+            format!("Starting removal: {} ({})\n", pkg.name, pkg.id)
+        });
 
         match pkg.source {
             PackageSource::Flatpak => {
@@ -1302,7 +1592,7 @@ impl PackageManager {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
-                    .map_err(|e| format!("Flatpak komutu çalıştırılamadı: {}", e))?;
+                    .map_err(|e| format!("Failed to run flatpak command: {}", e))?;
 
                 if let Some(stdout) = child.stdout.take() {
                     let mut reader = BufReader::new(stdout).lines();
@@ -1326,15 +1616,16 @@ impl PackageManager {
                 let status = child
                     .wait()
                     .await
-                    .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                    .map_err(|e| format!("Process wait error: {}", e))?;
                 if status.success() {
-                    let _ = tx.send(format!("✅ {} sistemden kaldırıldı.\n", pkg.name));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!("[OK] {} sistemden kaldırıldı.\n", pkg.name)
+                    } else {
+                        format!("[OK] {} removed from system.\n", pkg.name)
+                    });
                     Ok(())
                 } else {
-                    Err(format!(
-                        "Kaldırma başarısız oldu (Çıkış kodu: {:?})",
-                        status.code()
-                    ))
+                    Err(format!("Removal failed (exit code: {:?})", status.code()))
                 }
             }
             PackageSource::ArchRepo | PackageSource::Aur => {
@@ -1343,7 +1634,7 @@ impl PackageManager {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
-                    .map_err(|e| format!("Polkit pacman çalıştırılamadı: {}", e))?;
+                    .map_err(|e| format!("Failed to run pkexec pacman: {}", e))?;
 
                 if let Some(stdout) = child.stdout.take() {
                     let mut reader = BufReader::new(stdout).lines();
@@ -1367,15 +1658,16 @@ impl PackageManager {
                 let status = child
                     .wait()
                     .await
-                    .map_err(|e| format!("Bekleme hatası: {}", e))?;
+                    .map_err(|e| format!("Process wait error: {}", e))?;
                 if status.success() {
-                    let _ = tx.send(format!("✅ {} sistemden kaldırıldı.\n", pkg.name));
+                    let _ = tx.send(if lang == Language::Tr {
+                        format!("[OK] {} sistemden kaldırıldı.\n", pkg.name)
+                    } else {
+                        format!("[OK] {} removed from system.\n", pkg.name)
+                    });
                     Ok(())
                 } else {
-                    Err(format!(
-                        "Kaldırma başarısız oldu (Çıkış kodu: {:?})",
-                        status.code()
-                    ))
+                    Err(format!("Removal failed (exit code: {:?})", status.code()))
                 }
             }
             PackageSource::CortenCore => {
@@ -1386,14 +1678,15 @@ impl PackageManager {
                     let dest_file = dest_dir.join("qwen2.5-coder-1.5b-instruct-q4_k_m.gguf");
                     if dest_file.exists() {
                         let _ = tokio::fs::remove_file(&dest_file).await;
-                        let _ = tx.send(format!(
-                            "✅ Model dosyası silindi: `{}`\n",
-                            dest_file.display()
-                        ));
+                        let _ = tx.send(if lang == Language::Tr {
+                            format!("[OK] Model dosyası silindi: `{}`\n", dest_file.display())
+                        } else {
+                            format!("[OK] Model file deleted: `{}`\n", dest_file.display())
+                        });
                     }
                     Ok(())
                 } else {
-                    Err("Corten Desktop çekirdek sistem bileşeni kaldırılamaz.".into())
+                    Err("Corten Desktop core system component cannot be removed.".into())
                 }
             }
         }
@@ -1401,6 +1694,7 @@ impl PackageManager {
 
     /// Checks for available updates from Flatpak and Corten Desktop OTA
     pub async fn check_flatpak_updates() -> Vec<PackageItem> {
+        let lang = current_language();
         let mut list = Vec::new();
 
         // 1. Check Corten Desktop Core OS Update (GitHub Releases OTA)
@@ -1412,11 +1706,20 @@ impl PackageManager {
                 .map(|b| format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)));
             list.push(PackageItem {
                 id: "corten-desktop-core".into(),
-                name: "Corten Desktop (Wayland Çekirdek Sistem)".into(),
-                summary: format!(
-                    "Corten Desktop {} sürümü hazır!",
-                    corten_info.latest_version
-                ),
+                name: lang
+                    .tr_en(
+                        "Corten Desktop (Wayland Core System)",
+                        "Corten Desktop (Wayland Çekirdek Sistem)",
+                    )
+                    .into(),
+                summary: if lang == Language::Tr {
+                    format!(
+                        "Corten Desktop {} sürümü hazır!",
+                        corten_info.latest_version
+                    )
+                } else {
+                    format!("Corten Desktop {} is ready!", corten_info.latest_version)
+                },
                 description: corten_info.release_notes,
                 version: corten_info.latest_version.clone(),
                 source: PackageSource::CortenCore,
@@ -1457,15 +1760,20 @@ impl PackageManager {
                         list.push(PackageItem {
                             id: id.clone(),
                             name,
-                            summary: "Yeni güncelleme mevcut".into(),
-                            description:
-                                "Bu uygulamanın Flathub deposunda yeni bir sürümü yayınlandı."
-                                    .into(),
+                            summary: lang
+                                .tr_en("New update available", "Yeni güncelleme mevcut")
+                                .into(),
+                            description: lang
+                                .tr_en(
+                                    "A new version of this application is available on Flathub.",
+                                    "Bu uygulamanın Flathub deposunda yeni bir sürümü yayınlandı.",
+                                )
+                                .into(),
                             version: ver,
                             source: PackageSource::Flatpak,
                             state: PackageState::Upgradable {
-                                current_version: "Yüklü Sürüm".into(),
-                                new_version: "Yeni Sürüm".into(),
+                                current_version: lang.tr_en("Installed", "Yüklü Sürüm").into(),
+                                new_version: lang.tr_en("New Version", "Yeni Sürüm").into(),
                             },
                             category: ProductCategory::All,
                             icon_char: ICON_DOWNLOAD,
@@ -1882,8 +2190,22 @@ mod tests {
 
     #[test]
     fn test_category_labels_and_icons() {
-        assert_eq!(ProductCategory::Development.label(), "Geliştirici Araçları");
-        assert_eq!(ProductCategory::Graphics.label(), "Grafik & Tasarım");
+        assert_eq!(
+            ProductCategory::Development.label(Language::En),
+            "Developer Tools"
+        );
+        assert_eq!(
+            ProductCategory::Development.label(Language::Tr),
+            "Geliştirici Araçları"
+        );
+        assert_eq!(
+            ProductCategory::Graphics.label(Language::En),
+            "Graphics & Design"
+        );
+        assert_eq!(
+            ProductCategory::Graphics.label(Language::Tr),
+            "Grafik & Tasarım"
+        );
         assert_eq!(
             ProductCategory::AudioVideo.icon(),
             corten_theme::Icon::MUSIC
@@ -1893,8 +2215,18 @@ mod tests {
 
     #[test]
     fn test_source_badge_properties() {
-        assert_eq!(PackageSource::Flatpak.label(), "Flatpak (Flathub)");
-        assert_eq!(PackageSource::ArchRepo.label(), "Arch Resmi Deposu");
+        assert_eq!(
+            PackageSource::Flatpak.label(Language::En),
+            "Flatpak (Flathub)"
+        );
+        assert_eq!(
+            PackageSource::ArchRepo.label(Language::En),
+            "Arch Official Repo"
+        );
+        assert_eq!(
+            PackageSource::ArchRepo.label(Language::Tr),
+            "Arch Resmi Deposu"
+        );
         let (r, g, b) = PackageSource::Flatpak.badge_color();
         assert!(r > 0.0 && g > 0.0 && b > 0.0);
     }
@@ -1910,7 +2242,7 @@ mod tests {
             filesystems: vec!["xdg-pictures:rw".into()],
             dbus_talk: vec![],
             safety_score: 95,
-            safety_summary: "Korumalı Sanal Alan".into(),
+            safety_summary: "Protected Sandbox".into(),
         };
         assert!(clean_perm.safety_score >= 90);
 
@@ -1923,7 +2255,7 @@ mod tests {
             filesystems: vec!["host:rw".into()],
             dbus_talk: vec![],
             safety_score: 45,
-            safety_summary: "Geniş İzin".into(),
+            safety_summary: "Extended Permission".into(),
         };
         assert!(wide_perm.safety_score < 70);
     }

@@ -11,6 +11,7 @@ description = "Native File Manager and Explorer for the Corten Wayland Desktop s
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
 corten-services = { path = "../crates/services" }
+corten-i18n = { path = "../crates/i18n" }
 
 # GUI Toolkit
 iced = { workspace = true, features = ["tiny-skia", "tokio", "image"] }

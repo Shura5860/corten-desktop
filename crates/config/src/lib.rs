@@ -192,7 +192,7 @@ pub enum ThemeModeChoice {
 }
 
 fn default_language() -> String {
-    "tr".to_string()
+    "en".to_string()
 }
 
 fn default_patina() -> String {
@@ -306,12 +306,12 @@ impl LayoutMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Floating => "Floating (Serbest/Yüzen)",
+            Self::Floating => "Floating",
             Self::MasterStack => "Master-Stack",
             Self::Dwindle => "Dwindle (Spiral)",
-            Self::Bsp => "BSP (Ağaç Bölme)",
-            Self::Scrollable => "Scrollable (Niri Yatay Şerit)",
-            Self::Monocle => "Monocle (Tekli)",
+            Self::Bsp => "BSP (Binary Split)",
+            Self::Scrollable => "Scrollable (Horizontal Strip)",
+            Self::Monocle => "Monocle (Single)",
         }
     }
 }
@@ -756,7 +756,7 @@ impl Default for AccessibilityConfig {
 impl Default for InputSettingsConfig {
     fn default() -> Self {
         Self {
-            keyboard_layout: "tr".to_string(),
+            keyboard_layout: "us".to_string(),
             natural_scrolling: true,
             tap_to_click: true,
             pointer_speed: 0,

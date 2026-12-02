@@ -46,7 +46,7 @@ fn detect_cpu() -> String {
             }
         }
     }
-    "x86_64 Modern İşlemci".to_string()
+    "x86_64 Modern Processor".to_string()
 }
 
 fn detect_ram() -> String {
@@ -63,7 +63,7 @@ fn detect_ram() -> String {
             }
         }
     }
-    "Sistem Belleği".to_string()
+    "System Memory".to_string()
 }
 
 fn detect_gpu() -> String {
@@ -99,7 +99,7 @@ fn detect_gpu() -> String {
             }
         }
     }
-    "Wayland DRM Hızlandırmalı GPU".to_string()
+    "Wayland DRM Accelerated GPU".to_string()
 }
 
 fn detect_kernel() -> String {

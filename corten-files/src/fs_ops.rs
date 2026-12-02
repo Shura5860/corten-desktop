@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use corten_i18n::Language;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -56,16 +57,16 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Directory => "Klasör",
-            Self::Code => "Kaynak Kod",
-            Self::Document => "Belge",
-            Self::Image => "Görsel",
-            Self::Archive => "Arşiv",
-            Self::AudioVideo => "Medya",
-            Self::Executable => "Çalıştırılabilir",
-            Self::File => "Dosya",
+            Self::Directory => lang.tr_en("Folder", "Klasör"),
+            Self::Code => lang.tr_en("Source Code", "Kaynak Kod"),
+            Self::Document => lang.tr_en("Document", "Belge"),
+            Self::Image => lang.tr_en("Image", "Görsel"),
+            Self::Archive => lang.tr_en("Archive", "Arşiv"),
+            Self::AudioVideo => lang.tr_en("Media", "Medya"),
+            Self::Executable => lang.tr_en("Executable", "Çalıştırılabilir"),
+            Self::File => lang.tr_en("File", "Dosya"),
         }
     }
 
@@ -261,9 +262,9 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-pub fn format_relative_time(modified_secs: u64) -> String {
+pub fn format_relative_time(modified_secs: u64, lang: Language) -> String {
     if modified_secs == 0 {
-        return "Bilinmiyor".to_string();
+        return lang.tr_en("Unknown", "Bilinmiyor").to_string();
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -271,15 +272,19 @@ pub fn format_relative_time(modified_secs: u64) -> String {
         .unwrap_or(modified_secs);
     let diff = now.saturating_sub(modified_secs);
     if diff < 60 {
-        "Az önce".to_string()
+        lang.tr_en("Just now", "Az önce").to_string()
     } else if diff < 3600 {
-        format!("{} dk önce", diff / 60)
+        format!("{} {}", diff / 60, lang.tr_en("min ago", "dk önce"))
     } else if diff < 86_400 {
-        format!("{} sa önce", diff / 3600)
+        format!("{} {}", diff / 3600, lang.tr_en("h ago", "sa önce"))
     } else if diff < 86_400 * 30 {
-        format!("{} gün önce", diff / 86_400)
+        format!("{} {}", diff / 86_400, lang.tr_en("d ago", "gün önce"))
     } else {
-        format!("{} ay önce", (diff / (86_400 * 30)).max(1))
+        format!(
+            "{} {}",
+            (diff / (86_400 * 30)).max(1),
+            lang.tr_en("mo ago", "ay önce")
+        )
     }
 }
 
@@ -290,7 +295,7 @@ pub fn read_directory(
     sort_col: SortColumn,
     sort_dir: SortDirection,
 ) -> Result<Vec<FileEntry>, String> {
-    let read_dir = fs::read_dir(dir).map_err(|e| format!("Dizin okunamadı: {e}"))?;
+    let read_dir = fs::read_dir(dir).map_err(|e| format!("Failed to read directory: {e}"))?;
     let query = search_query.trim().to_lowercase();
     let mut entries = Vec::new();
 
@@ -347,18 +352,18 @@ pub fn sort_entries(entries: &mut [FileEntry], sort_col: SortColumn, sort_dir: S
     });
 }
 
-pub fn inspect_entry(entry: &FileEntry) -> EntryInspection {
+pub fn inspect_entry(entry: &FileEntry, lang: Language) -> EntryInspection {
     let size_display = if entry.is_dir {
         let count = fs::read_dir(&entry.path)
             .map(|rd| rd.flatten().count())
             .unwrap_or(0);
-        format!("{count} öğe")
+        format!("{count} {}", lang.tr_en("items", "öğe"))
     } else {
         format_size(entry.size)
     };
 
     let extension_upper = if entry.is_dir {
-        "KLASÖR".to_string()
+        lang.tr_en("FOLDER", "KLASÖR").to_string()
     } else {
         entry
             .path
@@ -368,7 +373,7 @@ pub fn inspect_entry(entry: &FileEntry) -> EntryInspection {
             .unwrap_or_else(|| entry.kind.badge().to_string())
     };
 
-    let human_permissions = describe_human_permissions(&entry.permissions, entry.is_dir);
+    let human_permissions = describe_human_permissions(&entry.permissions, entry.is_dir, lang);
 
     let image_dimensions = if entry.is_image() {
         parse_image_dimensions(&entry.path)
@@ -377,7 +382,7 @@ pub fn inspect_entry(entry: &FileEntry) -> EntryInspection {
     };
 
     let text_preview = if !entry.is_dir && entry.size <= 256 * 1024 {
-        read_text_preview(&entry.path, 55)
+        read_text_preview(&entry.path, 55, lang)
     } else {
         None
     };
@@ -387,31 +392,31 @@ pub fn inspect_entry(entry: &FileEntry) -> EntryInspection {
     EntryInspection {
         name: entry.name.clone(),
         full_path: entry.path.to_string_lossy().to_string(),
-        kind_label: entry.kind.label(),
+        kind_label: entry.kind.label(lang),
         extension_upper,
         size_display,
         permissions: entry.permissions.clone(),
         human_permissions,
-        modified_display: format_relative_time(entry.modified_secs),
+        modified_display: format_relative_time(entry.modified_secs, lang),
         image_dimensions,
         line_count,
         text_preview,
     }
 }
 
-pub fn describe_human_permissions(perms: &str, is_dir: bool) -> &'static str {
+pub fn describe_human_permissions(perms: &str, is_dir: bool, lang: Language) -> &'static str {
     let chars: Vec<char> = perms.chars().collect();
     let owner_r = chars.get(1) == Some(&'r');
     let owner_w = chars.get(2) == Some(&'w');
     let owner_x = chars.get(3) == Some(&'x');
     if !is_dir && owner_x {
-        "Çalıştırılabilir (Executable)"
+        lang.tr_en("Executable", "Çalıştırılabilir")
     } else if owner_r && owner_w {
-        "Okuma & Yazma"
+        lang.tr_en("Read & Write", "Okuma & Yazma")
     } else if owner_r {
-        "Salt Okunur (Read-Only)"
+        lang.tr_en("Read-Only", "Salt Okunur")
     } else {
-        "Kısıtlı Erişim"
+        lang.tr_en("Restricted Access", "Kısıtlı Erişim")
     }
 }
 
@@ -489,12 +494,12 @@ pub fn query_disk_usage(path: &Path) -> Option<(u64, u64, f32)> {
     Some((used, total, ratio))
 }
 
-fn read_text_preview(path: &Path, max_lines: usize) -> Option<String> {
+fn read_text_preview(path: &Path, max_lines: usize, lang: Language) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
     let mut buf = Vec::with_capacity(8192);
     file.by_ref().take(8192).read_to_end(&mut buf).ok()?;
     if buf.is_empty() {
-        return Some("(Boş dosya)".to_string());
+        return Some(lang.tr_en("(Empty file)", "(Boş dosya)").to_string());
     }
     // Reject binary files containing NUL bytes
     if buf.contains(&0) {
@@ -530,32 +535,32 @@ fn quick_dir_count(path: &Path) -> Option<usize> {
     })
 }
 
-pub fn standard_places() -> Vec<SidebarPlace> {
+pub fn standard_places(lang: Language) -> Vec<SidebarPlace> {
     let mut places = Vec::new();
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("/"));
 
     places.push(SidebarPlace {
-        label: "Ev (Home)".into(),
+        label: lang.tr_en("Home", "Ev").into(),
         path: home.clone(),
         is_trash: false,
         is_mount: false,
         item_count: quick_dir_count(&home),
     });
 
-    for (label, rel) in [
-        ("Masaüstü", "Desktop"),
-        ("Belgeler", "Documents"),
-        ("İndirilenler", "Downloads"),
-        ("Resimler", "Pictures"),
-        ("Projeler", "Projects"),
+    for (en, tr, rel) in [
+        ("Desktop", "Masaüstü", "Desktop"),
+        ("Documents", "Belgeler", "Documents"),
+        ("Downloads", "İndirilenler", "Downloads"),
+        ("Pictures", "Resimler", "Pictures"),
+        ("Projects", "Projeler", "Projects"),
     ] {
         let candidate = home.join(rel);
         if candidate.exists() {
             let count = quick_dir_count(&candidate);
             places.push(SidebarPlace {
-                label: label.into(),
+                label: lang.tr_en(en, tr).into(),
                 path: candidate,
                 is_trash: false,
                 is_mount: false,
@@ -568,7 +573,7 @@ pub fn standard_places() -> Vec<SidebarPlace> {
     let _ = fs::create_dir_all(&trash);
     let trash_count = quick_dir_count(&trash);
     places.push(SidebarPlace {
-        label: "Çöp Kutusu".into(),
+        label: lang.tr_en("Trash", "Çöp Kutusu").into(),
         path: trash,
         is_trash: true,
         is_mount: false,
@@ -648,7 +653,7 @@ pub fn unique_destination(dest_dir: &Path, file_name: &str) -> PathBuf {
 pub fn copy_entry_recursive(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Geçersiz kaynak dosya adı".to_string())?
+        .ok_or_else(|| "Invalid source file name".to_string())?
         .to_string_lossy()
         .to_string();
     let target = unique_destination(dest_dir, &file_name);
@@ -657,10 +662,10 @@ pub fn copy_entry_recursive(src: &Path, dest_dir: &Path) -> Result<PathBuf, Stri
 }
 
 fn copy_path_to(src: &Path, dst: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(src).map_err(|e| format!("Meta veri okunamadı: {e}"))?;
+    let meta = fs::symlink_metadata(src).map_err(|e| format!("Failed to read metadata: {e}"))?;
     if meta.is_dir() {
-        fs::create_dir_all(dst).map_err(|e| format!("Klasör oluşturulamadı: {e}"))?;
-        let rd = fs::read_dir(src).map_err(|e| format!("Klasör okunamadı: {e}"))?;
+        fs::create_dir_all(dst).map_err(|e| format!("Failed to create folder: {e}"))?;
+        let rd = fs::read_dir(src).map_err(|e| format!("Failed to read folder: {e}"))?;
         for item in rd.flatten() {
             let child_src = item.path();
             let child_dst = dst.join(item.file_name());
@@ -670,14 +675,14 @@ fn copy_path_to(src: &Path, dst: &Path) -> Result<(), String> {
     } else {
         fs::copy(src, dst)
             .map(|_| ())
-            .map_err(|e| format!("Dosya kopyalanamadı: {e}"))
+            .map_err(|e| format!("Failed to copy file: {e}"))
     }
 }
 
 pub fn move_entry(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Geçersiz kaynak dosya adı".to_string())?
+        .ok_or_else(|| "Invalid source file name".to_string())?
         .to_string_lossy()
         .to_string();
     let target = unique_destination(dest_dir, &file_name);
@@ -695,45 +700,45 @@ pub fn move_entry(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
 pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.contains('/') {
-        return Err("Geçersiz klasör adı".into());
+        return Err("Invalid folder name".into());
     }
     let target = parent.join(trimmed);
     if target.exists() {
-        return Err("Bu isimde bir öğe zaten var".into());
+        return Err("An item with this name already exists".into());
     }
-    fs::create_dir(&target).map_err(|e| format!("Klasör oluşturulamadı: {e}"))?;
+    fs::create_dir(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
     Ok(target)
 }
 
 pub fn create_file(parent: &Path, name: &str) -> Result<PathBuf, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.contains('/') {
-        return Err("Geçersiz dosya adı".into());
+        return Err("Invalid file name".into());
     }
     let target = parent.join(trimmed);
     if target.exists() {
-        return Err("Bu isimde bir öğe zaten var".into());
+        return Err("An item with this name already exists".into());
     }
-    fs::File::create(&target).map_err(|e| format!("Dosya oluşturulamadı: {e}"))?;
+    fs::File::create(&target).map_err(|e| format!("Failed to create file: {e}"))?;
     Ok(target)
 }
 
 pub fn rename_entry(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     let trimmed = new_name.trim();
     if trimmed.is_empty() || trimmed.contains('/') {
-        return Err("Geçersiz yeni ad".into());
+        return Err("Invalid new name".into());
     }
     let parent = src
         .parent()
-        .ok_or_else(|| "Üst dizin bulunamadı".to_string())?;
+        .ok_or_else(|| "Parent directory not found".to_string())?;
     let target = parent.join(trimmed);
     if target == src {
         return Ok(target);
     }
     if target.exists() {
-        return Err("Hedef isim zaten kullanılıyor".into());
+        return Err("Target name is already in use".into());
     }
-    fs::rename(src, &target).map_err(|e| format!("Yeniden adlandırılamadı: {e}"))?;
+    fs::rename(src, &target).map_err(|e| format!("Failed to rename: {e}"))?;
     Ok(target)
 }
 
@@ -742,12 +747,13 @@ pub fn move_to_trash(src: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn move_to_trash_in(src: &Path, files_dir: &Path, info_dir: &Path) -> Result<PathBuf, String> {
-    fs::create_dir_all(files_dir).map_err(|e| format!("Çöp dizini oluşturulamadı: {e}"))?;
-    fs::create_dir_all(info_dir).map_err(|e| format!("Çöp bilgi dizini oluşturulamadı: {e}"))?;
+    fs::create_dir_all(files_dir).map_err(|e| format!("Failed to create trash directory: {e}"))?;
+    fs::create_dir_all(info_dir)
+        .map_err(|e| format!("Failed to create trash info directory: {e}"))?;
 
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Geçersiz dosya adı".to_string())?
+        .ok_or_else(|| "Invalid file name".to_string())?
         .to_string_lossy()
         .to_string();
     let dest = unique_destination(files_dir, &file_name);
@@ -832,23 +838,24 @@ pub fn restore_from_trash(trashed_path: &Path) -> Result<PathBuf, String> {
 pub fn restore_from_trash_in(trashed_path: &Path, info_dir: &Path) -> Result<PathBuf, String> {
     let name = trashed_path
         .file_name()
-        .ok_or_else(|| "Geçersiz çöp öğesi".to_string())?
+        .ok_or_else(|| "Invalid trash item".to_string())?
         .to_string_lossy()
         .to_string();
     let info_path = info_dir.join(format!("{name}.trashinfo"));
     let info_text = fs::read_to_string(&info_path)
-        .map_err(|_| "Bu öğe için geri yükleme bilgisi (.trashinfo) bulunamadı".to_string())?;
+        .map_err(|_| "Restore info (.trashinfo) not found for this item".to_string())?;
 
     let orig_path_str = info_text
         .lines()
         .find_map(|line| line.strip_prefix("Path="))
-        .ok_or_else(|| "Geri yükleme yolu çözümlenemedi".to_string())?;
+        .ok_or_else(|| "Failed to resolve restore path".to_string())?;
 
     let orig_path = PathBuf::from(orig_path_str.trim());
     let orig_parent = orig_path
         .parent()
-        .ok_or_else(|| "Hedef üst klasör geçersiz".to_string())?;
-    fs::create_dir_all(orig_parent).map_err(|e| format!("Hedef klasör oluşturulamadı: {e}"))?;
+        .ok_or_else(|| "Invalid destination parent folder".to_string())?;
+    fs::create_dir_all(orig_parent)
+        .map_err(|e| format!("Failed to create destination folder: {e}"))?;
 
     let orig_name = orig_path
         .file_name()
@@ -885,11 +892,11 @@ pub fn empty_trash() -> Result<(), String> {
 }
 
 pub fn delete_permanently(target: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(target).map_err(|e| format!("Dosya bulunamadı: {e}"))?;
+    let meta = fs::symlink_metadata(target).map_err(|e| format!("File not found: {e}"))?;
     if meta.is_dir() {
-        fs::remove_dir_all(target).map_err(|e| format!("Klasör silinemedi: {e}"))
+        fs::remove_dir_all(target).map_err(|e| format!("Failed to delete folder: {e}"))
     } else {
-        fs::remove_file(target).map_err(|e| format!("Dosya silinemedi: {e}"))
+        fs::remove_file(target).map_err(|e| format!("Failed to delete file: {e}"))
     }
 }
 
@@ -898,7 +905,7 @@ pub fn open_with_system(path: &Path) -> Result<(), String> {
         .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("xdg-open başlatılamadı: {e}"))
+        .map_err(|e| format!("Failed to start xdg-open: {e}"))
 }
 
 pub fn spawn_terminal_in(dir: &Path) -> Result<(), String> {
@@ -923,10 +930,10 @@ pub fn spawn_terminal_in(dir: &Path) -> Result<(), String> {
         }
     }
     Err(format!(
-        "Terminal bulunamadı: {}",
+        "Terminal not found: {}",
         last_err
             .map(|e| e.to_string())
-            .unwrap_or_else(|| "yüklü terminal yok".into())
+            .unwrap_or_else(|| "no terminal installed".into())
     ))
 }
 
@@ -945,7 +952,8 @@ pub fn extract_archive(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, 
         .unwrap_or("extracted");
 
     let out_dir = unique_destination(dest_dir, stem);
-    fs::create_dir_all(&out_dir).map_err(|e| format!("Çıkartma klasörü oluşturulamadı: {e}"))?;
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("Failed to create extraction directory: {e}"))?;
 
     let status = if lower.ends_with(".zip") {
         Command::new("unzip")
@@ -965,8 +973,8 @@ pub fn extract_archive(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, 
 
     match status {
         Ok(s) if s.success() => Ok(out_dir),
-        Ok(s) => Err(format!("Arşiv çıkartma hatası (kod: {:?})", s.code())),
-        Err(e) => Err(format!("Arşiv aracı çalıştırılamadı: {e}")),
+        Ok(s) => Err(format!("Archive extraction error (code: {:?})", s.code())),
+        Err(e) => Err(format!("Failed to launch archive tool: {e}")),
     }
 }
 
@@ -999,8 +1007,8 @@ pub fn create_archive(source_path: &Path, format: &str) -> Result<PathBuf, Strin
 
     match status {
         Ok(s) if s.success() => Ok(dest_path),
-        Ok(s) => Err(format!("Arşivleme hatası (kod: {:?})", s.code())),
-        Err(e) => Err(format!("Arşiv aracı (zip/tar) çalıştırılamadı: {e}")),
+        Ok(s) => Err(format!("Archive creation error (code: {:?})", s.code())),
+        Err(e) => Err(format!("Failed to launch archive tool (zip/tar): {e}")),
     }
 }
 
@@ -1100,10 +1108,13 @@ mod tests {
         fs::write(&png_path, &png_bytes).unwrap();
 
         let entry = FileEntry::from_path(png_path).unwrap();
-        let info = inspect_entry(&entry);
-        assert_eq!(info.extension_upper, "PNG");
-        assert_eq!(info.image_dimensions, Some((1920, 1080)));
-        assert_eq!(info.human_permissions, "Okuma & Yazma");
+        let info_en = inspect_entry(&entry, Language::En);
+        assert_eq!(info_en.extension_upper, "PNG");
+        assert_eq!(info_en.image_dimensions, Some((1920, 1080)));
+        assert_eq!(info_en.human_permissions, "Read & Write");
+
+        let info_tr = inspect_entry(&entry, Language::Tr);
+        assert_eq!(info_tr.human_permissions, "Okuma & Yazma");
 
         let _ = fs::remove_dir_all(&tmp);
     }

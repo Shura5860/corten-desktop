@@ -9,6 +9,7 @@ description = "Modern, elegant login screen / greeter for greetd using iced and 
 
 [dependencies]
 corten-auth = { path = "../crates/auth" }
+corten-i18n = { path = "../crates/i18n" }
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
 

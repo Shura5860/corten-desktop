@@ -730,7 +730,7 @@ impl SystemInfo {
                 let img_path = format!("{}/corten_clip_{:016x}.png", runtime_dir, hash);
                 if std::fs::write(&img_path, &img_out.stdout).is_ok() {
                     let kb = (img_out.stdout.len() / 1024).max(1);
-                    return Some(format!("🖼️ [Görsel: PNG {} KB] {}", kb, img_path));
+                    return Some(format!("[Image: PNG {} KB] {}", kb, img_path));
                 }
             }
         }
@@ -750,7 +750,9 @@ impl SystemInfo {
 
     /// Copies text or a cached PNG image entry back to the Wayland clipboard via wl-copy
     pub fn copy_to_clipboard(text: &str) {
-        if let Some(rest) = text.strip_prefix("🖼️ [Görsel: PNG ")
+        if let Some(rest) = text
+            .strip_prefix("[Image: PNG ")
+            .or_else(|| text.strip_prefix("🖼️ [Görsel: PNG "))
             && let Some((_, path_part)) = rest.split_once("] ")
         {
             let path = path_part.trim();

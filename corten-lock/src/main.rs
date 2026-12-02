@@ -8,6 +8,7 @@ use auth::{AuthOutcome, PamAuth};
 use chrono::{Datelike, Local};
 use corten_auth::AuthController;
 use corten_config::{AppearanceConfig, ConfigManager, InputSettingsConfig};
+use corten_i18n::Language;
 use corten_theme::iced_styles::acrylic_glass_style;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, Motion, NOTO_SANS, NOTO_SANS_BYTES, Palette,
@@ -84,11 +85,11 @@ impl PowerAction {
         matches!(self, Self::Reboot | Self::Poweroff)
     }
 
-    fn confirm_prompt(self) -> &'static str {
+    fn confirm_prompt(self, lang: Language) -> &'static str {
         match self {
-            Self::Suspend => "Uyku moduna geçilsin mi?",
-            Self::Reboot => "Yeniden başlatılsın mı?",
-            Self::Poweroff => "Bilgisayar kapatılsın mı?",
+            Self::Suspend => lang.tr_en("Suspend system?", "Uyku moduna geçilsin mi?"),
+            Self::Reboot => lang.tr_en("Reboot system?", "Yeniden başlatılsın mı?"),
+            Self::Poweroff => lang.tr_en("Power off computer?", "Bilgisayar kapatılsın mı?"),
         }
     }
 }
@@ -116,37 +117,10 @@ pub struct CortenLockApp {
     last_tick: Instant,
     last_status_poll: Instant,
     active_patina: PatinaVariant,
+    language: Language,
 }
 
 impl CortenLockApp {
-    fn format_turkish_date<T: Datelike>(dt: &T) -> String {
-        let weekday = match dt.weekday() {
-            chrono::Weekday::Mon => "Pazartesi",
-            chrono::Weekday::Tue => "Salı",
-            chrono::Weekday::Wed => "Çarşamba",
-            chrono::Weekday::Thu => "Perşembe",
-            chrono::Weekday::Fri => "Cuma",
-            chrono::Weekday::Sat => "Cumartesi",
-            chrono::Weekday::Sun => "Pazar",
-        };
-        let month = match dt.month() {
-            1 => "Ocak",
-            2 => "Şubat",
-            3 => "Mart",
-            4 => "Nisan",
-            5 => "Mayıs",
-            6 => "Haziran",
-            7 => "Temmuz",
-            8 => "Ağustos",
-            9 => "Eylül",
-            10 => "Ekim",
-            11 => "Kasım",
-            12 => "Aralık",
-            _ => "",
-        };
-        format!("{weekday}, {} {month}", dt.day())
-    }
-
     /// Reads the hardware Caps Lock LED state from sysfs so the indicator matches reality on launch.
     fn detect_caps_lock_led() -> bool {
         if let Ok(entries) = std::fs::read_dir("/sys/class/leds") {
@@ -170,7 +144,7 @@ impl CortenLockApp {
             .ok()
             .map(|c| c.get().keyboard_layout.trim().to_uppercase())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "TR".to_string())
+            .unwrap_or_else(|| "US".to_string())
     }
 
     fn resolve_user_avatar(username: &str) -> Option<PathBuf> {
@@ -631,60 +605,63 @@ impl CortenLockApp {
         for (n, s) in r4_chars {
             row4 = row4.push(make_key(n, s));
         }
-        let space_btn = button(text("Boşluk").size(12.0).color(pal.text_primary.to_iced()))
-            .width(Length::Fixed(86.0))
-            .height(Length::Fixed(34.0))
-            .style(move |_, status| {
-                let alpha = match status {
-                    button::Status::Pressed => 0.24,
-                    button::Status::Hovered => 0.16,
-                    _ => 0.10,
-                };
-                button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        1.0, 1.0, 1.0, alpha,
-                    ))),
-                    border: iced::Border {
-                        color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.15),
-                        width: 1.0,
-                        radius: iced::border::Radius::from(6.0),
-                    },
-                    ..Default::default()
-                }
-            })
-            .on_press(Message::VirtualKeySpace);
+        let space_btn = button(
+            text(self.language.tr_en("Space", "Boşluk"))
+                .size(12.0)
+                .color(pal.text_primary.to_iced()),
+        )
+        .width(Length::Fixed(86.0))
+        .height(Length::Fixed(34.0))
+        .style(move |_, status| {
+            let alpha = match status {
+                button::Status::Pressed => 0.24,
+                button::Status::Hovered => 0.16,
+                _ => 0.10,
+            };
+            button::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    1.0, 1.0, 1.0, alpha,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.15),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(6.0),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::VirtualKeySpace);
         row4 = row4.push(space_btn);
 
-        let clear_btn = button(text("Temizle").size(11.0).color(pal.danger.to_iced()))
-            .width(Length::Fixed(58.0))
-            .height(Length::Fixed(34.0))
-            .style(move |_, status| {
-                let alpha = match status {
-                    button::Status::Pressed => 0.28,
-                    button::Status::Hovered => 0.20,
-                    _ => 0.12,
-                };
-                button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        pal.danger.r,
-                        pal.danger.g,
-                        pal.danger.b,
-                        alpha,
-                    ))),
-                    border: iced::Border {
-                        color: iced::Color::from_rgba(
-                            pal.danger.r,
-                            pal.danger.g,
-                            pal.danger.b,
-                            0.35,
-                        ),
-                        width: 1.0,
-                        radius: iced::border::Radius::from(6.0),
-                    },
-                    ..Default::default()
-                }
-            })
-            .on_press(Message::VirtualKeyClear);
+        let clear_btn = button(
+            text(self.language.tr_en("Clear", "Temizle"))
+                .size(11.0)
+                .color(pal.danger.to_iced()),
+        )
+        .width(Length::Fixed(58.0))
+        .height(Length::Fixed(34.0))
+        .style(move |_, status| {
+            let alpha = match status {
+                button::Status::Pressed => 0.28,
+                button::Status::Hovered => 0.20,
+                _ => 0.12,
+            };
+            button::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    pal.danger.r,
+                    pal.danger.g,
+                    pal.danger.b,
+                    alpha,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(pal.danger.r, pal.danger.g, pal.danger.b, 0.35),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(6.0),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::VirtualKeyClear);
         row4 = row4.push(clear_btn);
 
         container(
@@ -757,7 +734,18 @@ impl MultiApplication for CortenLockApp {
     fn new(flags: Self::Flags) -> (Self, Task<Self::Message>) {
         let now = Local::now();
         let current_time = now.format("%H:%M").to_string();
-        let current_date = Self::format_turkish_date(&now);
+
+        let (active_patina, language) =
+            ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                .map(|c| {
+                    (
+                        PatinaVariant::from_code(&c.get().patina),
+                        Language::from_code(&c.get().language),
+                    )
+                })
+                .unwrap_or_else(|_| (PatinaVariant::Rust, Language::detect_system()));
+        let current_date =
+            language.format_date(now.weekday().number_from_monday(), now.day(), now.month());
 
         let src_wallpaper = Self::resolve_source_wallpaper();
         let blur_cache = Self::blur_cache_path();
@@ -787,9 +775,6 @@ impl MultiApplication for CortenLockApp {
         let network_state = Self::get_network_state();
         let caps_lock_on = Self::detect_caps_lock_led();
         let keyboard_layout = Self::resolve_keyboard_layout();
-        let active_patina = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-            .map(|c| PatinaVariant::from_code(&c.get().patina))
-            .unwrap_or(PatinaVariant::Rust);
 
         let media_task = Task::perform(
             async {
@@ -826,6 +811,7 @@ impl MultiApplication for CortenLockApp {
                 last_tick: now_inst,
                 last_status_poll: now_inst,
                 active_patina,
+                language,
             },
             Task::batch(vec![blur_task, media_task]),
         )
@@ -889,7 +875,11 @@ impl MultiApplication for CortenLockApp {
                     self.caret_visible = !self.caret_visible;
                     let now = Local::now();
                     self.current_time = now.format("%H:%M").to_string();
-                    self.current_date = Self::format_turkish_date(&now);
+                    self.current_date = self.language.format_date(
+                        now.weekday().number_from_monday(),
+                        now.day(),
+                        now.month(),
+                    );
                 }
 
                 // Poll external system state at most once every 5 seconds
@@ -904,6 +894,16 @@ impl MultiApplication for CortenLockApp {
                         let new_patina = PatinaVariant::from_code(&app_cfg.get().patina);
                         if new_patina != self.active_patina {
                             self.active_patina = new_patina;
+                        }
+                        let new_lang = Language::from_code(&app_cfg.get().language);
+                        if new_lang != self.language {
+                            self.language = new_lang;
+                            let now = Local::now();
+                            self.current_date = self.language.format_date(
+                                now.weekday().number_from_monday(),
+                                now.day(),
+                                now.month(),
+                            );
                         }
                     }
                     return Task::perform(
@@ -973,15 +973,28 @@ impl MultiApplication for CortenLockApp {
                 } else {
                     let attempts = self.auth.failed_attempts();
                     self.auth_error_msg = Some(match outcome {
-                        AuthOutcome::AccountLocked => {
-                            "Hesap geçici olarak kilitlendi (çok fazla hatalı deneme)".into()
-                        }
+                        AuthOutcome::AccountLocked => self
+                            .language
+                            .tr_en(
+                                "Account temporarily locked (too many failed attempts)",
+                                "Hesap geçici olarak kilitlendi (çok fazla hatalı deneme)",
+                            )
+                            .into(),
                         AuthOutcome::ServiceUnavailable(detail) => detail,
                         AuthOutcome::InvalidCredentials => {
                             if attempts >= 2 {
-                                format!("Hatalı parola ({attempts}. başarısız deneme)")
+                                if matches!(self.language, Language::Tr) {
+                                    format!("Hatalı parola ({attempts}. başarısız deneme)")
+                                } else {
+                                    format!("Wrong password ({attempts} failed attempts)")
+                                }
                             } else {
-                                "Hatalı parola, lütfen tekrar deneyin".into()
+                                self.language
+                                    .tr_en(
+                                        "Wrong password, please try again",
+                                        "Hatalı parola, lütfen tekrar deneyin",
+                                    )
+                                    .into()
                             }
                         }
                         AuthOutcome::Success => String::new(),
@@ -1230,9 +1243,13 @@ impl MultiApplication for CortenLockApp {
                 ..Default::default()
             });
 
-        let welcome_text = text(format!("Tekrar Hoş Geldiniz, {}", self.auth.username()))
-            .size(17.0)
-            .color(palette.text_primary.to_iced());
+        let welcome_text = text(format!(
+            "{}, {}",
+            self.language.tr_en("Welcome back", "Tekrar Hoş Geldiniz"),
+            self.auth.username()
+        ))
+        .size(17.0)
+        .color(palette.text_primary.to_iced());
 
         let formatted_pass = Self::format_password_display(self.auth.secret(), self.show_password);
         let caret = if !self.auth.is_pending() && self.caret_visible {
@@ -1241,9 +1258,12 @@ impl MultiApplication for CortenLockApp {
             ""
         };
         let pass_display = if formatted_pass.is_empty() {
-            text(format!("Parola girin…{caret}"))
-                .size(14.0)
-                .color(palette.text_muted.to_iced())
+            text(format!(
+                "{}{caret}",
+                self.language.tr_en("Enter password…", "Parola girin…")
+            ))
+            .size(14.0)
+            .color(palette.text_muted.to_iced())
         } else if self.show_password {
             text(format!("{formatted_pass}{caret}"))
                 .size(15.0)
@@ -1406,7 +1426,7 @@ impl MultiApplication for CortenLockApp {
         });
 
         let status_feedback: Element<'_, Self::Message> = if self.auth.is_pending() {
-            text("Doğrulanıyor…")
+            text(self.language.tr_en("Authenticating…", "Doğrulanıyor…"))
                 .size(13.0)
                 .color(palette.text_muted.to_iced())
                 .into()
@@ -1428,9 +1448,12 @@ impl MultiApplication for CortenLockApp {
                         .font(LUCIDE_FONT)
                         .size(12.0)
                         .color(palette.warning.to_iced()),
-                    text("Caps Lock Açık — Büyük Harf Etkin")
-                        .size(12.0)
-                        .color(palette.warning.to_iced()),
+                    text(self.language.tr_en(
+                        "Caps Lock On — Uppercase Active",
+                        "Caps Lock Açık — Büyük Harf Etkin",
+                    ))
+                    .size(12.0)
+                    .color(palette.warning.to_iced()),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1457,9 +1480,12 @@ impl MultiApplication for CortenLockApp {
                     .font(LUCIDE_FONT)
                     .size(11.0)
                     .color(palette.text_muted.to_iced()),
-                text("PAM Oturum Kilidi Aktif")
-                    .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                text(
+                    self.language
+                        .tr_en("PAM Session Lock Active", "PAM Oturum Kilidi Aktif")
+                )
+                .size(11.0)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(5)
             .align_y(Alignment::Center)
@@ -1660,7 +1686,7 @@ impl MultiApplication for CortenLockApp {
         // Power controls OR inline 2-step confirmation pill
         if let Some((action, _)) = self.pending_power_confirm {
             let confirm_btn = button(
-                text("Evet")
+                text(self.language.tr_en("Yes", "Evet"))
                     .size(12.0)
                     .color(palette.on_primary().to_iced()),
             )
@@ -1688,7 +1714,7 @@ impl MultiApplication for CortenLockApp {
             .on_press(Message::ConfirmPowerAction);
 
             let cancel_btn = button(
-                text("İptal")
+                text(self.language.tr_en("Cancel", "İptal"))
                     .size(12.0)
                     .color(palette.text_primary.to_iced()),
             )
@@ -1714,7 +1740,7 @@ impl MultiApplication for CortenLockApp {
 
             status_row = status_row.push(
                 row![
-                    text(action.confirm_prompt())
+                    text(action.confirm_prompt(self.language))
                         .size(12.0)
                         .color(palette.warning.to_iced()),
                     confirm_btn,
@@ -1925,14 +1951,21 @@ mod tests {
     }
 
     #[test]
-    fn test_turkish_date_formatting() {
+    fn test_localized_date_formatting() {
         let d = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
         assert_eq!(
-            CortenLockApp::format_turkish_date(&d),
+            Language::Tr.format_date(d.weekday().number_from_monday(), d.day(), d.month()),
             "Pazartesi, 23 Kasım"
         );
+        assert_eq!(
+            Language::En.format_date(d.weekday().number_from_monday(), d.day(), d.month()),
+            "Monday, November 23"
+        );
         let d2 = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
-        assert_eq!(CortenLockApp::format_turkish_date(&d2), "Perşembe, 1 Ocak");
+        assert_eq!(
+            Language::Tr.format_date(d2.weekday().number_from_monday(), d2.day(), d2.month()),
+            "Perşembe, 1 Ocak"
+        );
     }
 
     #[test]

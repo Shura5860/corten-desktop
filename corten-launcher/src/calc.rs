@@ -1,5 +1,7 @@
 //! Safe inline arithmetic evaluator for Corten Desktop Launcher.
 
+use corten_i18n::Language;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     Num(f64),
@@ -178,10 +180,16 @@ pub fn eval_math_expression(input: &str) -> Option<f64> {
     }
 }
 
-/// Formats a float calculation result into a clean human-readable string.
+/// Formats a float calculation result into a clean human-readable string in English.
+#[cfg(test)]
 pub fn format_calc_result(val: f64) -> String {
+    format_calc_result_localized(val, Language::En)
+}
+
+/// Formats a float calculation result into a clean human-readable localized string.
+pub fn format_calc_result_localized(val: f64, lang: Language) -> String {
     if val.is_infinite() || val.is_nan() {
-        return "Tanımsız".to_string();
+        return lang.tr_en("Undefined", "Tanımsız").to_string();
     }
     if (val.fract()).abs() < 1e-9 {
         format!("{:.0}", val)
@@ -192,8 +200,15 @@ pub fn format_calc_result(val: f64) -> String {
     }
 }
 
-/// Parses hex/rgb color strings and returns a formatted color swatch with conversions.
+/// Parses hex/rgb color strings and returns a formatted color swatch with conversions in English.
+#[cfg(test)]
 pub fn parse_color_query(q: &str) -> Option<(String, String)> {
+    parse_color_query_localized(q, Language::En)
+}
+
+/// Parses hex/rgb color strings and returns a formatted localized color swatch with conversions.
+pub fn parse_color_query_localized(q: &str, lang: Language) -> Option<(String, String)> {
+    let color_label = lang.tr_en("Color", "Renk");
     let s = q.trim();
     if s.starts_with('#') {
         let hex = s.trim_start_matches('#');
@@ -203,7 +218,7 @@ pub fn parse_color_query(q: &str) -> Option<(String, String)> {
             let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
             let (h, sat, l) = rgb_to_hsl(r, g, b);
             return Some((
-                format!("Renk: #{}", hex.to_uppercase()),
+                format!("{}: #{}", color_label, hex.to_uppercase()),
                 format!(
                     "RGB: ({}, {}, {}) | HSL: ({}°, {}%, {}%)",
                     r, g, b, h, sat, l
@@ -219,7 +234,7 @@ pub fn parse_color_query(q: &str) -> Option<(String, String)> {
             let b = u8::from_str_radix(&full_hex[4..6], 16).ok()?;
             let (h, sat, l) = rgb_to_hsl(r, g, b);
             return Some((
-                format!("Renk: #{}", full_hex.to_uppercase()),
+                format!("{}: #{}", color_label, full_hex.to_uppercase()),
                 format!(
                     "RGB: ({}, {}, {}) | HSL: ({}°, {}%, {}%)",
                     r, g, b, h, sat, l
@@ -235,7 +250,7 @@ pub fn parse_color_query(q: &str) -> Option<(String, String)> {
             let b = parts[2].parse::<u8>().ok()?;
             let (h, sat, l) = rgb_to_hsl(r, g, b);
             return Some((
-                format!("Renk: #{:02X}{:02X}{:02X}", r, g, b),
+                format!("{}: #{:02X}{:02X}{:02X}", color_label, r, g, b),
                 format!(
                     "RGB: ({}, {}, {}) | HSL: ({}°, {}%, {}%)",
                     r, g, b, h, sat, l

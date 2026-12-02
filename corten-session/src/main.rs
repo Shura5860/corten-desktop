@@ -400,12 +400,12 @@ fn record_crash_report(status: std::process::ExitStatus) {
     eprintln!(
         "\n\x1b[1;31m=======================================================================\x1b[0m"
     );
-    eprintln!("\x1b[1;31m⚠️  CORTEN COMPOSITOR KRİTİK ÇÖKME HATASI!\x1b[0m");
-    eprintln!("Compositor üst üste 3 kez çöktü ve oturum güvenli şekilde durduruldu.");
-    eprintln!("Ayrıntılı hata teşhis raporu kaydedildi:");
-    eprintln!("  ↳ \x1b[1m{}\x1b[0m", runtime_crash_file.display());
-    eprintln!("  ↳ \x1b[1m{}\x1b[0m", log_file.display());
-    eprintln!("\nSorunu gidermek için terminalden şu komutu çalıştırabilirsiniz:");
+    eprintln!("\x1b[1;31m[CRITICAL] CORTEN COMPOSITOR CRASH FAILURE\x1b[0m");
+    eprintln!("Compositor crashed 3 times consecutively; session was safely stopped.");
+    eprintln!("Detailed diagnostic crash report saved to:");
+    eprintln!("  -> \x1b[1m{}\x1b[0m", runtime_crash_file.display());
+    eprintln!("  -> \x1b[1m{}\x1b[0m", log_file.display());
+    eprintln!("\nTo troubleshoot, run the following command in a terminal:");
     eprintln!("  \x1b[38;2;225;110;45mcortenctl doctor\x1b[0m");
     eprintln!(
         "\x1b[1;31m=======================================================================\x1b[0m\n"

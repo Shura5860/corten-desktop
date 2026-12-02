@@ -264,7 +264,7 @@ impl MusicService {
 
             let track = MusicTrack {
                 title: if title.is_empty() {
-                    "Bilinmeyen Parça".to_string()
+                    "Unknown Track".to_string()
                 } else {
                     title
                 },
@@ -343,7 +343,7 @@ impl MusicService {
 
                     return MusicTrack {
                         title: if title.is_empty() {
-                            "Bilinmeyen Parça".into()
+                            "Unknown Track".into()
                         } else {
                             title
                         },

@@ -477,18 +477,16 @@ fn main() {
     if cli_args.show_help {
         println!("Corten Terminal - Wayland Dedicated Terminal Wrapper");
         println!();
-        println!("KULLANIM:");
-        println!("    corten-terminal [SEÇENEKLER] [-e KOMUT [ARGÜMANLAR...]]");
+        println!("USAGE:");
+        println!("    corten-terminal [OPTIONS] [-e COMMAND [ARGS...]]");
         println!();
-        println!("SEÇENEKLER:");
-        println!("    --working-directory, --workdir, -d <DİZİN>   Başlangıç çalışma dizini");
-        println!(
-            "    -e <KOMUT...>                               Terminal içinde çalıştırılacak komut"
-        );
-        println!("    -h, --help                                  Bu yardım mesajını göster");
-        println!("    -v, --version                               Sürüm bilgisini göster");
+        println!("OPTIONS:");
+        println!("    --working-directory, --workdir, -d <DIR>    Initial working directory");
+        println!("    -e <COMMAND...>                             Command to run inside terminal");
+        println!("    -h, --help                                  Show this help message");
+        println!("    -v, --version                               Show version information");
         println!();
-        println!("DESTEKLENEN TERMİNALLER (Öncelik Sırasıyla):");
+        println!("SUPPORTED TERMINALS (In Priority Order):");
         println!("    alacritty, foot, kitty, konsole, pterm, xterm");
         return;
     }

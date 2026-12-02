@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     #[default]
-    Tr,
     En,
+    Tr,
     De,
     Fr,
     Es,
@@ -20,8 +20,8 @@ pub enum Language {
 
 impl Language {
     pub const ALL: [Language; 7] = [
-        Language::Tr,
         Language::En,
+        Language::Tr,
         Language::De,
         Language::Fr,
         Language::Es,
@@ -88,7 +88,14 @@ impl Language {
         if let Ok(lang) = std::env::var("LANG").or_else(|_| std::env::var("LC_ALL")) {
             Self::from_code(&lang)
         } else {
-            Language::Tr
+            Language::En
+        }
+    }
+
+    pub const fn tr_en(self, en: &'static str, tr: &'static str) -> &'static str {
+        match self {
+            Language::Tr => tr,
+            _ => en,
         }
     }
 
@@ -1127,5 +1134,14 @@ mod tests {
         assert_eq!(Language::from_code("es_ES.UTF-8"), Language::Es);
         assert_eq!(Language::from_code("ru_RU.UTF-8"), Language::Ru);
         assert_eq!(Language::from_code("ja_JP.UTF-8"), Language::Ja);
+    }
+
+    #[test]
+    fn test_english_default_and_date_formatting() {
+        assert_eq!(Language::default(), Language::En);
+        assert_eq!(Language::En.tr_en("Sign In", "Giriş Yap"), "Sign In");
+        assert_eq!(Language::Tr.tr_en("Sign In", "Giriş Yap"), "Giriş Yap");
+        assert_eq!(Language::En.format_date(3, 2, 12), "Wednesday, December 2");
+        assert_eq!(Language::Tr.format_date(3, 2, 12), "Çarşamba, 2 Aralık");
     }
 }

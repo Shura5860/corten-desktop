@@ -407,6 +407,7 @@ impl Application for CortenWidgetsApp {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                     };
+                    self.language = Language::from_code(&app_cfg.get().language);
                 }
 
                 // Poll active MPRIS track status
@@ -558,14 +559,19 @@ impl Application for CortenWidgetsApp {
 
         // Plasma-style Edit Mode toolbar (only visible while editing)
         if self.edit_mode {
+            let lang = self.language;
             let is_right = matches!(
                 self.config.position,
                 WidgetPosition::TopRight | WidgetPosition::BottomRight
             );
             let side_btn = button(
-                text(if is_right { "Sağ Kenar" } else { "Sol Kenar" })
-                    .size(corten_theme::Typography::CAPTION)
-                    .color(palette.text_primary.to_iced()),
+                text(if is_right {
+                    lang.tr_en("Right Edge", "Sağ Kenar")
+                } else {
+                    lang.tr_en("Left Edge", "Sol Kenar")
+                })
+                .size(corten_theme::Typography::CAPTION)
+                .color(palette.text_primary.to_iced()),
             )
             .padding([5, 10])
             .style(move |_, status| {
@@ -576,7 +582,7 @@ impl Application for CortenWidgetsApp {
             .on_press(Message::ToggleSidePosition);
 
             let add_btn = button(
-                text("+ Galeri")
+                text(lang.tr_en("+ Gallery", "+ Galeri"))
                     .size(corten_theme::Typography::CAPTION)
                     .color(palette.on_primary_container().to_iced()),
             )
@@ -589,7 +595,7 @@ impl Application for CortenWidgetsApp {
             .on_press(Message::OpenDrawer);
 
             let done_btn = button(
-                text("Bitti")
+                text(lang.tr_en("Done", "Bitti"))
                     .size(corten_theme::Typography::CAPTION)
                     .font(corten_theme::NOTO_SANS_SEMIBOLD)
                     .color(palette.on_primary().to_iced()),
@@ -784,7 +790,7 @@ impl Application for CortenWidgetsApp {
                         .font(LUCIDE_FONT)
                         .size(12.0)
                         .color(palette.text_muted.to_iced()),
-                    text("Düzenle")
+                    text(self.language.tr_en("Edit", "Düzenle"))
                         .size(corten_theme::Typography::CAPTION)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -931,33 +937,67 @@ impl CortenWidgetsApp {
             .into()
     }
 
-    fn format_turkish_date(dt: &chrono::DateTime<chrono::Local>) -> String {
+    fn format_date(dt: &chrono::DateTime<chrono::Local>, lang: Language) -> String {
         use chrono::Datelike;
-        let month = match dt.month() {
-            1 => "Ocak",
-            2 => "Şubat",
-            3 => "Mart",
-            4 => "Nisan",
-            5 => "Mayıs",
-            6 => "Haziran",
-            7 => "Temmuz",
-            8 => "Ağustos",
-            9 => "Eylül",
-            10 => "Ekim",
-            11 => "Kasım",
-            12 => "Aralık",
-            _ => "",
+        let month = if lang == Language::Tr {
+            match dt.month() {
+                1 => "Ocak",
+                2 => "Şubat",
+                3 => "Mart",
+                4 => "Nisan",
+                5 => "Mayıs",
+                6 => "Haziran",
+                7 => "Temmuz",
+                8 => "Ağustos",
+                9 => "Eylül",
+                10 => "Ekim",
+                11 => "Kasım",
+                12 => "Aralık",
+                _ => "",
+            }
+        } else {
+            match dt.month() {
+                1 => "Jan",
+                2 => "Feb",
+                3 => "Mar",
+                4 => "Apr",
+                5 => "May",
+                6 => "Jun",
+                7 => "Jul",
+                8 => "Aug",
+                9 => "Sep",
+                10 => "Oct",
+                11 => "Nov",
+                12 => "Dec",
+                _ => "",
+            }
         };
-        let weekday = match dt.weekday() {
-            chrono::Weekday::Mon => "Pazartesi",
-            chrono::Weekday::Tue => "Salı",
-            chrono::Weekday::Wed => "Çarşamba",
-            chrono::Weekday::Thu => "Perşembe",
-            chrono::Weekday::Fri => "Cuma",
-            chrono::Weekday::Sat => "Cumartesi",
-            chrono::Weekday::Sun => "Pazar",
+        let weekday = if lang == Language::Tr {
+            match dt.weekday() {
+                chrono::Weekday::Mon => "Pazartesi",
+                chrono::Weekday::Tue => "Salı",
+                chrono::Weekday::Wed => "Çarşamba",
+                chrono::Weekday::Thu => "Perşembe",
+                chrono::Weekday::Fri => "Cuma",
+                chrono::Weekday::Sat => "Cumartesi",
+                chrono::Weekday::Sun => "Pazar",
+            }
+        } else {
+            match dt.weekday() {
+                chrono::Weekday::Mon => "Mon",
+                chrono::Weekday::Tue => "Tue",
+                chrono::Weekday::Wed => "Wed",
+                chrono::Weekday::Thu => "Thu",
+                chrono::Weekday::Fri => "Fri",
+                chrono::Weekday::Sat => "Sat",
+                chrono::Weekday::Sun => "Sun",
+            }
         };
-        format!("{} {} {}", dt.day(), month, weekday)
+        if lang == Language::Tr {
+            format!("{} {} {}", dt.day(), month, weekday)
+        } else {
+            format!("{}, {} {}", weekday, month, dt.day())
+        }
     }
 
     fn card_header<'a>(
@@ -1019,7 +1059,7 @@ impl CortenWidgetsApp {
     // 1a. Half-width M3 Digital Clock card (164x128)
     fn view_clock_half_card(&self, palette: Palette) -> Element<'_, Message> {
         let time_str = self.clock_data.local_time.format("%H:%M").to_string();
-        let date_str = Self::format_turkish_date(&self.clock_data.local_time);
+        let date_str = Self::format_date(&self.clock_data.local_time, self.language);
 
         let body = iced::widget::column![
             row![
@@ -1047,9 +1087,13 @@ impl CortenWidgetsApp {
 
     // 1b. Half-width M3 Weather card (164x128)
     fn view_weather_half_card(&self, palette: Palette) -> Element<'_, Message> {
-        let weather_icon = if self.weather.condition.contains("Bulut") {
+        let weather_icon = if self.weather.condition.contains("Cloud")
+            || self.weather.condition.contains("Bulut")
+        {
             Icon::CLOUD
-        } else if self.weather.condition.contains("Gece") {
+        } else if self.weather.condition.contains("Night")
+            || self.weather.condition.contains("Gece")
+        {
             Icon::MOON
         } else {
             Icon::SUN
@@ -1096,7 +1140,7 @@ impl CortenWidgetsApp {
     // 1. Time & weather card (full-width fallback when only clock is enabled)
     fn view_clock_card(&self, palette: Palette) -> Element<'_, Message> {
         let time_str = self.clock_data.local_time.format("%H:%M").to_string();
-        let date_str = Self::format_turkish_date(&self.clock_data.local_time);
+        let date_str = Self::format_date(&self.clock_data.local_time, self.language);
 
         let analog_canvas = self.clock_data.view(palette);
 
@@ -1112,9 +1156,13 @@ impl CortenWidgetsApp {
         .spacing(2)
         .align_x(Alignment::Center);
 
-        let weather_icon = if self.weather.condition.contains("Bulut") {
+        let weather_icon = if self.weather.condition.contains("Cloud")
+            || self.weather.condition.contains("Bulut")
+        {
             Icon::CLOUD
-        } else if self.weather.condition.contains("Gece") {
+        } else if self.weather.condition.contains("Night")
+            || self.weather.condition.contains("Gece")
+        {
             Icon::MOON
         } else {
             Icon::SUN
@@ -1225,12 +1273,13 @@ impl CortenWidgetsApp {
 
     // 3. Interactive M3 Media Player Card (no fake track, real MPRIS controls)
     fn view_media_focus_card(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let has_track = !self.current_track.title.trim().is_empty()
             && self.current_track.title != "No Media Playing";
         let title_str = if has_track {
             self.current_track.title.clone()
         } else {
-            "Medya çalmıyor".to_string()
+            lang.tr_en("No media playing", "Medya çalmıyor").to_string()
         };
         let subtitle_str = if has_track {
             let player_name = self.current_track.player_kind.display_name();
@@ -1240,7 +1289,8 @@ impl CortenWidgetsApp {
                 format!("{} • {}", player_name, self.current_track.artist)
             }
         } else {
-            "MPRIS oynatıcı bekleniyor".to_string()
+            lang.tr_en("Waiting for MPRIS player", "MPRIS oynatıcı bekleniyor")
+                .to_string()
         };
 
         let album_tile: Element<'_, Message> = if has_track
@@ -1409,8 +1459,23 @@ impl CortenWidgetsApp {
 
     // 3. Network Telemetry Card
     fn view_network_card(&self, palette: Palette) -> Element<'_, Message> {
-        let status_text = format!("{} · Bağlı", self.network_metrics.interface);
-        let header = self.card_header(Icon::WIFI, "AĞ TELEMETRİSİ", status_text, palette);
+        let lang = self.language;
+        let iface = if self.network_metrics.interface == "No Network" {
+            lang.tr_en("No Network", "Ağ Yok")
+        } else {
+            self.network_metrics.interface.as_str()
+        };
+        let status_text = if lang == Language::Tr {
+            format!("{} · Bağlı", iface)
+        } else {
+            format!("{} · Connected", iface)
+        };
+        let header = self.card_header(
+            Icon::WIFI,
+            lang.tr_en("NETWORK TELEMETRY", "AĞ TELEMETRİSİ"),
+            status_text,
+            palette,
+        );
 
         let rx_formatted = NetworkMonitor::format_rate(self.network_metrics.rx_speed_kb);
         let tx_formatted = NetworkMonitor::format_rate(self.network_metrics.tx_speed_kb);
@@ -1422,7 +1487,7 @@ impl CortenWidgetsApp {
                         .font(LUCIDE_FONT)
                         .size(10.0)
                         .color(palette.primary.to_iced()),
-                    text("İNDİRME")
+                    text(lang.tr_en("DOWNLOAD", "İNDİRME"))
                         .size(9.5)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -1456,7 +1521,7 @@ impl CortenWidgetsApp {
                         .font(LUCIDE_FONT)
                         .size(10.0)
                         .color(palette.text_muted.to_iced()),
-                    text("YÜKLEME")
+                    text(lang.tr_en("UPLOAD", "YÜKLEME"))
                         .size(9.5)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -1495,22 +1560,27 @@ impl CortenWidgetsApp {
         palette: Palette,
         secondary_patina: corten_theme::Color,
     ) -> Element<'_, Message> {
+        let lang = self.language;
         let header = self.card_header(
             Icon::GAUGE,
-            "GPU & TERMAL",
+            lang.tr_en("GPU & THERMAL", "GPU & TERMAL"),
             format!("{}°C · Normal", self.gpu_metrics.temp_c),
             palette,
         );
 
         let gpu_row = row![
-            text("GPU Yükü")
+            text(lang.tr_en("GPU Load", "GPU Yükü"))
                 .size(11.0)
                 .color(palette.text_muted.to_iced()),
             horizontal_space(),
-            text(format!("%{}", self.gpu_metrics.gpu_util))
-                .size(11.5)
-                .font(corten_theme::NOTO_SANS_BOLD)
-                .color(palette.primary.to_iced()),
+            text(if lang == Language::Tr {
+                format!("%{}", self.gpu_metrics.gpu_util)
+            } else {
+                format!("{}%", self.gpu_metrics.gpu_util)
+            })
+            .size(11.5)
+            .font(corten_theme::NOTO_SANS_BOLD)
+            .color(palette.primary.to_iced()),
         ];
 
         let gpu_bar = progress_bar(0.0..=100.0, self.gpu_metrics.gpu_util as f32)
@@ -1522,7 +1592,7 @@ impl CortenWidgetsApp {
             });
 
         let temp_row = row![
-            text("Sıcaklık")
+            text(lang.tr_en("Temperature", "Sıcaklık"))
                 .size(11.0)
                 .color(palette.text_muted.to_iced()),
             horizontal_space(),
@@ -1552,16 +1622,21 @@ impl CortenWidgetsApp {
 
     // 5. Atmospheric Weather Card
     fn view_weather_card(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let header = self.card_header(
             Icon::CLOUD,
-            "ATMOSFER & HAVA",
+            lang.tr_en("ATMOSPHERE & WEATHER", "ATMOSFER & HAVA"),
             self.weather.location.clone(),
             palette,
         );
 
-        let weather_icon = if self.weather.condition.contains("Bulut") {
+        let weather_icon = if self.weather.condition.contains("Cloud")
+            || self.weather.condition.contains("Bulut")
+        {
             Icon::CLOUD
-        } else if self.weather.condition.contains("Gece") {
+        } else if self.weather.condition.contains("Night")
+            || self.weather.condition.contains("Gece")
+        {
             Icon::MOON
         } else {
             Icon::SUN
@@ -1584,15 +1659,27 @@ impl CortenWidgetsApp {
             .spacing(1),
             horizontal_space(),
             iced::widget::column![
-                text(format!("Nem: %{}", self.weather.humidity))
-                    .size(10.5)
-                    .color(palette.text_muted.to_iced()),
-                text(format!("Rüzgar: {:.0} km/s", self.weather.wind_speed))
-                    .size(10.5)
-                    .color(palette.text_muted.to_iced()),
-                text(format!("Basınç: {} hPa", self.weather.pressure_hpa))
-                    .size(10.5)
-                    .color(palette.text_muted.to_iced()),
+                text(if lang == Language::Tr {
+                    format!("Nem: %{}", self.weather.humidity)
+                } else {
+                    format!("Humidity: {}%", self.weather.humidity)
+                })
+                .size(10.5)
+                .color(palette.text_muted.to_iced()),
+                text(if lang == Language::Tr {
+                    format!("Rüzgar: {:.0} km/s", self.weather.wind_speed)
+                } else {
+                    format!("Wind: {:.0} km/h", self.weather.wind_speed)
+                })
+                .size(10.5)
+                .color(palette.text_muted.to_iced()),
+                text(if lang == Language::Tr {
+                    format!("Basınç: {} hPa", self.weather.pressure_hpa)
+                } else {
+                    format!("Pressure: {} hPa", self.weather.pressure_hpa)
+                })
+                .size(10.5)
+                .color(palette.text_muted.to_iced()),
             ]
             .align_x(Alignment::End)
             .spacing(1),
@@ -1640,10 +1727,11 @@ impl CortenWidgetsApp {
     // 6. Quick Actions Card
     #[allow(dead_code)]
     fn view_quick_actions_card(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let header = self.card_header(
             Icon::TERMINAL,
-            "HIZLI EYLEMLER",
-            "Kısayollar".into(),
+            lang.tr_en("QUICK ACTIONS", "HIZLI EYLEMLER"),
+            lang.tr_en("Shortcuts", "Kısayollar").into(),
             palette,
         );
 
@@ -1651,13 +1739,20 @@ impl CortenWidgetsApp {
         let mut row2 = row![].spacing(6).width(Length::Fill);
 
         for (idx, action) in QuickActions::ACTIONS.iter().enumerate() {
+            let action_label = match action.id {
+                "snipper" => lang.tr_en("Screenshot", "Ekran Kesiti"),
+                "files" => lang.tr_en("Files", "Dosyalar"),
+                "settings" => lang.tr_en("Settings", "Ayarlar"),
+                "monitor" => lang.tr_en("Monitor", "Monitör"),
+                _ => action.label,
+            };
             let btn = button(
                 row![
                     text(action.icon_char)
                         .font(LUCIDE_FONT)
                         .size(12.0)
                         .color(palette.primary.to_iced()),
-                    text(action.label)
+                    text(action_label)
                         .size(10.5)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -1696,9 +1791,10 @@ impl CortenWidgetsApp {
 
     // 7. Disk Health Card
     fn view_disk_card(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let header = self.card_header(
             Icon::FOLDER,
-            "DEPOLAMA SAĞLIĞI",
+            lang.tr_en("STORAGE HEALTH", "DEPOLAMA SAĞLIĞI"),
             "NVMe / SSD".into(),
             palette,
         );
@@ -1716,14 +1812,15 @@ impl CortenWidgetsApp {
                 });
             iced::widget::column![
                 row![
-                    text("Kök (/)")
+                    text(lang.tr_en("Root (/)", "Kök (/)"))
                         .size(10.5)
                         .color(palette.text_muted.to_iced()),
                     horizontal_space(),
-                    text(format!(
-                        "{:.1} / {:.0} GB (%{})",
-                        d.used_gb, d.total_gb, pct
-                    ))
+                    text(if lang == Language::Tr {
+                        format!("{:.1} / {:.0} GB (%{})", d.used_gb, d.total_gb, pct)
+                    } else {
+                        format!("{:.1} / {:.0} GB ({}%)", d.used_gb, d.total_gb, pct)
+                    })
                     .size(10.5)
                     .color(palette.text_primary.to_iced()),
                 ],
@@ -1745,14 +1842,15 @@ impl CortenWidgetsApp {
                 });
             iced::widget::column![
                 row![
-                    text("Ev (/home)")
+                    text(lang.tr_en("Home (/home)", "Ev (/home)"))
                         .size(10.5)
                         .color(palette.text_muted.to_iced()),
                     horizontal_space(),
-                    text(format!(
-                        "{:.1} / {:.0} GB (%{})",
-                        d.used_gb, d.total_gb, pct
-                    ))
+                    text(if lang == Language::Tr {
+                        format!("{:.1} / {:.0} GB (%{})", d.used_gb, d.total_gb, pct)
+                    } else {
+                        format!("{:.1} / {:.0} GB ({}%)", d.used_gb, d.total_gb, pct)
+                    })
                     .size(10.5)
                     .color(palette.text_primary.to_iced()),
                 ],
@@ -1775,11 +1873,16 @@ impl CortenWidgetsApp {
     // 8. Pomodoro Chrono Card
     #[allow(dead_code)]
     fn view_pomodoro_card(&self, palette: Palette) -> Element<'_, Message> {
-        let mode_title = self.pomodoro.mode.title();
+        let lang = self.language;
+        let mode_title = self.pomodoro.mode.title(lang);
         let header = self.card_header(
             Icon::COFFEE,
-            "ODAKLANMA KRONOMETRESİ",
-            format!("{} Seans", self.pomodoro.completed_sessions),
+            lang.tr_en("FOCUS CHRONOMETER", "ODAKLANMA KRONOMETRESİ"),
+            if lang == Language::Tr {
+                format!("{} Seans", self.pomodoro.completed_sessions)
+            } else {
+                format!("{} Sessions", self.pomodoro.completed_sessions)
+            },
             palette,
         );
 
@@ -1798,9 +1901,9 @@ impl CortenWidgetsApp {
 
         let play_btn = button(
             text(if self.pomodoro.is_running {
-                "⏸ Durdur"
+                lang.tr_en("Pause", "Durdur")
             } else {
-                "▶ Başlat"
+                lang.tr_en("Start", "Başlat")
             })
             .size(10.5)
             .color(palette.primary.to_iced()),
@@ -1810,7 +1913,7 @@ impl CortenWidgetsApp {
         .on_press(Message::PomodoroToggle);
 
         let reset_btn = button(
-            text("↺ Sıfırla")
+            text(lang.tr_en("Reset", "Sıfırla"))
                 .size(10.5)
                 .color(palette.text_muted.to_iced()),
         )
@@ -1890,6 +1993,7 @@ impl CortenWidgetsApp {
 
     // 10. Scratchpad Sticky Note Card
     fn view_scratchpad_card(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let edit_btn = button(
             text(if self.editing_note { "✓" } else { "✏" })
                 .size(11.0)
@@ -1904,7 +2008,7 @@ impl CortenWidgetsApp {
                 .font(LUCIDE_FONT)
                 .size(14.0)
                 .color(palette.primary.to_iced()),
-            text("HIZLI NOTLAR")
+            text(lang.tr_en("QUICK NOTES", "HIZLI NOTLAR"))
                 .size(11.5)
                 .font(corten_theme::NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
@@ -1915,37 +2019,40 @@ impl CortenWidgetsApp {
         .align_y(Alignment::Center);
 
         let note_body: Element<'_, Message> = if self.editing_note {
-            text_input("Notunuzu yazın...", &self.note_content)
-                .on_input(Message::NoteChanged)
-                .on_submit(Message::SaveNote)
-                .size(11.0)
-                .padding(4)
-                .style(move |_, _| text_input::Style {
-                    background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.3)),
-                    border: iced::Border {
-                        color: iced::Color::from_rgba(
-                            palette.primary.r,
-                            palette.primary.g,
-                            palette.primary.b,
-                            0.5,
-                        ),
-                        width: 1.0,
-                        radius: iced::border::Radius::from(Radius::SM),
-                    },
-                    icon: iced::Color::TRANSPARENT,
-                    placeholder: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.4),
-                    value: palette.text_primary.to_iced(),
-                    selection: iced::Color::from_rgba(
+            text_input(
+                lang.tr_en("Write your note...", "Notunuzu yazın..."),
+                &self.note_content,
+            )
+            .on_input(Message::NoteChanged)
+            .on_submit(Message::SaveNote)
+            .size(11.0)
+            .padding(4)
+            .style(move |_, _| text_input::Style {
+                background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.3)),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(
                         palette.primary.r,
                         palette.primary.g,
                         palette.primary.b,
-                        0.3,
+                        0.5,
                     ),
-                })
-                .into()
+                    width: 1.0,
+                    radius: iced::border::Radius::from(Radius::SM),
+                },
+                icon: iced::Color::TRANSPARENT,
+                placeholder: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.4),
+                value: palette.text_primary.to_iced(),
+                selection: iced::Color::from_rgba(
+                    palette.primary.r,
+                    palette.primary.g,
+                    palette.primary.b,
+                    0.3,
+                ),
+            })
+            .into()
         } else {
             let display_text = if self.note_content.trim().is_empty() {
-                "Not eklemek için tıklayın..."
+                lang.tr_en("Click to add a note...", "Not eklemek için tıklayın...")
             } else {
                 self.note_content.as_str()
             };

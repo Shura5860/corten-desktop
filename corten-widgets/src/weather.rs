@@ -27,32 +27,32 @@ pub struct WeatherData {
 impl Default for WeatherData {
     fn default() -> Self {
         Self {
-            location: "İstanbul".to_string(),
+            location: "Istanbul".to_string(),
             temperature: 19.5,
             feels_like: 19.0,
-            condition: "Güneşli".to_string(),
+            condition: "Sunny".to_string(),
             icon: corten_theme::Icon::SUN.to_string(),
             humidity: 62,
             wind_speed: 14.0,
             pressure_hpa: 1016,
             forecast: vec![
                 ForecastDay {
-                    day_name: "Yarın".to_string(),
+                    day_name: "Tomorrow".to_string(),
                     max_temp: 21,
                     min_temp: 14,
-                    condition: "Parçalı Bulutlu".to_string(),
+                    condition: "Partly Cloudy".to_string(),
                 },
                 ForecastDay {
-                    day_name: "Çarşamba".to_string(),
+                    day_name: "Wed".to_string(),
                     max_temp: 19,
                     min_temp: 12,
-                    condition: "Güneşli".to_string(),
+                    condition: "Sunny".to_string(),
                 },
                 ForecastDay {
-                    day_name: "Perşembe".to_string(),
+                    day_name: "Thu".to_string(),
                     max_temp: 17,
                     min_temp: 11,
-                    condition: "Yağmurlu".to_string(),
+                    condition: "Rainy".to_string(),
                 },
             ],
         }
@@ -171,7 +171,7 @@ impl WeatherService {
                 a.first()
                     .and_then(|n| n.area_name.first().map(|v| v.value.clone()))
             })
-            .unwrap_or_else(|| "İstanbul".to_string());
+            .unwrap_or_else(|| "Istanbul".to_string());
 
         let (condition, icon) = map_condition(desc);
 
@@ -195,19 +195,19 @@ fn map_condition(desc: &str) -> (String, String) {
     use corten_theme::Icon;
     let lower = desc.to_lowercase();
     if lower.contains("sunny") || lower.contains("clear") {
-        ("Güneşli".to_string(), Icon::SUN.to_string())
+        ("Sunny".to_string(), Icon::SUN.to_string())
     } else if lower.contains("partly cloudy") {
-        ("Parçalı Bulutlu".to_string(), Icon::CLOUD.to_string())
+        ("Partly Cloudy".to_string(), Icon::CLOUD.to_string())
     } else if lower.contains("cloudy") || lower.contains("overcast") {
-        ("Bulutlu".to_string(), Icon::CLOUD.to_string())
+        ("Cloudy".to_string(), Icon::CLOUD.to_string())
     } else if lower.contains("rain") || lower.contains("drizzle") || lower.contains("shower") {
-        ("Yağmurlu".to_string(), Icon::DROPLET.to_string())
+        ("Rainy".to_string(), Icon::DROPLET.to_string())
     } else if lower.contains("snow") || lower.contains("blizzard") {
-        ("Karlı".to_string(), Icon::CLOUD.to_string())
+        ("Snowy".to_string(), Icon::CLOUD.to_string())
     } else if lower.contains("thunder") || lower.contains("storm") {
-        ("Fırtınalı".to_string(), Icon::ZAP.to_string())
+        ("Stormy".to_string(), Icon::ZAP.to_string())
     } else if lower.contains("fog") || lower.contains("mist") {
-        ("Sisli".to_string(), Icon::WIND.to_string())
+        ("Foggy".to_string(), Icon::WIND.to_string())
     } else {
         (desc.to_string(), Icon::CLOUD.to_string())
     }

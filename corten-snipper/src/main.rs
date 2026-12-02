@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use corten_config::{AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BYTES, Palette, PatinaVariant,
     ThemeMode, Typography,
@@ -362,6 +363,7 @@ struct CortenSnipperApp {
     canvas_size: Size,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
     countdown: Option<u64>,
     redaction_mode: bool,
     active_tool: AnnotationTool,
@@ -388,9 +390,15 @@ impl Application for CortenSnipperApp {
             }
         });
 
-        let active_patina = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-            .map(|c| PatinaVariant::from_code(&c.get().patina))
-            .unwrap_or(PatinaVariant::Rust);
+        let (active_patina, language) =
+            ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                .map(|c| {
+                    (
+                        PatinaVariant::from_code(&c.get().patina),
+                        Language::from_code(&c.get().language),
+                    )
+                })
+                .unwrap_or((PatinaVariant::Rust, Language::detect_system()));
 
         (
             Self {
@@ -400,6 +408,7 @@ impl Application for CortenSnipperApp {
                 canvas_size: Size::new(520.0, 320.0),
                 theme_mode: ThemeMode::Dark,
                 active_patina,
+                language,
                 countdown: flags.delay_secs,
                 redaction_mode: false,
                 active_tool: AnnotationTool::Redact,
@@ -482,6 +491,7 @@ impl Application for CortenSnipperApp {
                     if self.active_patina != new_patina {
                         self.active_patina = new_patina;
                     }
+                    self.language = Language::from_code(&cfg.get().language);
                 }
             }
             Message::CountdownTick => {
@@ -502,9 +512,19 @@ impl Application for CortenSnipperApp {
             Message::ToggleRedactionMode => {
                 self.redaction_mode = !self.redaction_mode;
                 self.status_msg = Some(if self.redaction_mode {
-                    "Çizim & Gizleme modu aktif. Aracı seçip görsel üzerinde sürükleyin.".into()
+                    self.language
+                        .tr_en(
+                            "Draw & Redact mode active. Pick a tool and drag on the image.",
+                            "Çizim & Gizleme modu aktif. Aracı seçip görsel üzerinde sürükleyin.",
+                        )
+                        .into()
                 } else {
-                    "Normal önizleme moduna dönüldü.".into()
+                    self.language
+                        .tr_en(
+                            "Returned to normal preview mode.",
+                            "Normal önizleme moduna dönüldü.",
+                        )
+                        .into()
                 });
             }
             Message::SelectAnnotationTool(tool) => {
@@ -515,14 +535,25 @@ impl Application for CortenSnipperApp {
                 if let Some(last) = self.redactions.pop() {
                     self.redo_stack.push(last);
                     self.last_saved_path = None;
-                    self.status_msg = Some("Son çizim geri alındı (Ctrl+Y ile yinele).".into());
+                    self.status_msg = Some(
+                        self.language
+                            .tr_en(
+                                "Last annotation undone (Ctrl+Y to redo).",
+                                "Son çizim geri alındı (Ctrl+Y ile yinele).",
+                            )
+                            .into(),
+                    );
                 }
             }
             Message::RedoRedaction => {
                 if let Some(item) = self.redo_stack.pop() {
                     self.redactions.push(item);
                     self.last_saved_path = None;
-                    self.status_msg = Some("Çizim yeniden uygulandı.".into());
+                    self.status_msg = Some(
+                        self.language
+                            .tr_en("Annotation reapplied.", "Çizim yeniden uygulandı.")
+                            .into(),
+                    );
                 }
             }
             Message::SaveRedactedImage => {
@@ -535,10 +566,15 @@ impl Application for CortenSnipperApp {
                     match apply_annotations_and_save(path_str, &self.redactions, bounds) {
                         Ok(target) => {
                             self.last_saved_path = Some(target.clone());
-                            self.status_msg = Some(format!("Kaydedildi: {}", target));
+                            self.status_msg = Some(format!(
+                                "{}: {}",
+                                self.language.tr_en("Saved", "Kaydedildi"),
+                                target
+                            ));
                         }
                         Err(err) => {
-                            self.status_msg = Some(format!("Hata: {}", err));
+                            self.status_msg =
+                                Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), err));
                         }
                     }
                 }
@@ -566,10 +602,18 @@ impl Application for CortenSnipperApp {
                 if let Some(path) = target_path {
                     match copy_image_to_clipboard(path) {
                         Ok(()) => {
-                            self.status_msg = Some("Resim panoya kopyalandı!".into());
+                            self.status_msg = Some(
+                                self.language
+                                    .tr_en("Image copied to clipboard!", "Resim panoya kopyalandı!")
+                                    .into(),
+                            );
                         }
                         Err(err) => {
-                            self.status_msg = Some(format!("Kopyalama hatası: {}", err));
+                            self.status_msg = Some(format!(
+                                "{}: {}",
+                                self.language.tr_en("Copy error", "Kopyalama hatası"),
+                                err
+                            ));
                         }
                     }
                 }
@@ -657,6 +701,7 @@ impl Application for CortenSnipperApp {
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
+        let lang = self.language;
         let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
 
         // Countdown timer view
@@ -666,12 +711,12 @@ impl Application for CortenSnipperApp {
                     text(format!("{}", c))
                         .size(64.0)
                         .color(palette.primary.to_iced()),
-                    text("Ekran kırpıcı açılıyor...")
+                    text(lang.tr_en("Opening screen snipper...", "Ekran kırpıcı açılıyor..."))
                         .size(Typography::BODY)
                         .color(palette.text_primary.to_iced()),
                     row![
                         button(
-                            text("Hemen Kırp")
+                            text(lang.tr_en("Snip Now", "Hemen Kırp"))
                                 .size(Typography::CAPTION)
                                 .color(palette.on_primary().to_iced()),
                         )
@@ -685,7 +730,7 @@ impl Application for CortenSnipperApp {
                         })
                         .on_press(Message::SkipCountdown),
                         button(
-                            text("İptal (Esc)")
+                            text(lang.tr_en("Cancel (Esc)", "İptal (Esc)"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                         )
@@ -725,7 +770,7 @@ impl Application for CortenSnipperApp {
             let filename = std::path::Path::new(path_str)
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Ekran Görüntüsü".to_string());
+                .unwrap_or_else(|| lang.tr_en("Screenshot", "Ekran Görüntüsü").to_string());
 
             let mut header = row![
                 row![
@@ -750,9 +795,9 @@ impl Application for CortenSnipperApp {
                             }
                         ),
                         text(if self.redaction_mode {
-                            "Düzenle: Açık"
+                            lang.tr_en("Edit: On", "Düzenle: Açık")
                         } else {
-                            "Çiz & Gizle"
+                            lang.tr_en("Draw & Redact", "Çiz & Gizle")
                         })
                         .size(11.0)
                         .color(if self.redaction_mode {
@@ -841,7 +886,7 @@ impl Application for CortenSnipperApp {
                                 .font(LUCIDE_FONT)
                                 .size(11.0)
                                 .color(palette.text_muted.to_iced()),
-                            text("Geri Al")
+                            text(lang.tr_en("Undo", "Geri Al"))
                                 .size(11.0)
                                 .color(palette.text_muted.to_iced()),
                         ]
@@ -859,7 +904,9 @@ impl Application for CortenSnipperApp {
                                 .font(LUCIDE_FONT)
                                 .size(11.0)
                                 .color(palette.primary.to_iced()),
-                            text("Kaydet").size(11.0).color(palette.primary.to_iced()),
+                            text(lang.tr_en("Save", "Kaydet"))
+                                .size(11.0)
+                                .color(palette.primary.to_iced()),
                         ]
                         .spacing(4)
                         .align_y(iced::Alignment::Center),
@@ -892,7 +939,7 @@ impl Application for CortenSnipperApp {
                             .font(LUCIDE_FONT)
                             .size(11.0)
                             .color(palette.text_primary.to_iced()),
-                        text("Kopyala")
+                        text(lang.tr_en("Copy", "Kopyala"))
                             .size(11.0)
                             .color(palette.text_primary.to_iced()),
                     ]
@@ -933,6 +980,7 @@ impl Application for CortenSnipperApp {
                 active_start: self.redacting_start,
                 active_current: self.redacting_current,
                 palette,
+                language: lang,
             })
             .width(Length::Fill)
             .height(Length::Fill);
@@ -969,12 +1017,15 @@ impl Application for CortenSnipperApp {
 
         let hint = container(
             row![
-                text("Ekran Kırpıcı — Çerçeveyi sürükleyin • Esc: İptal")
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_primary.to_iced()),
+                text(lang.tr_en(
+                    "Screen Snipper — Drag frame to select • Esc: Cancel",
+                    "Ekran Kırpıcı — Çerçeveyi sürükleyin • Esc: İptal",
+                ))
+                .size(Typography::BODY_SM)
+                .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 button(
-                    text("3s Gecikme")
+                    text(lang.tr_en("3s Delay", "3s Gecikme"))
                         .size(Typography::CAPTION)
                         .color(palette.text_primary.to_iced())
                 )
@@ -986,7 +1037,7 @@ impl Application for CortenSnipperApp {
                 })
                 .on_press(Message::SetDelay(3)),
                 button(
-                    text("5s Gecikme")
+                    text(lang.tr_en("5s Delay", "5s Gecikme"))
                         .size(Typography::CAPTION)
                         .color(palette.text_primary.to_iced())
                 )
@@ -1148,6 +1199,7 @@ struct RedactionCanvas {
     active_start: Option<Point>,
     active_current: Option<Point>,
     palette: Palette,
+    language: Language,
 }
 
 impl canvas::Program<Message> for RedactionCanvas {
@@ -1225,7 +1277,7 @@ impl canvas::Program<Message> for RedactionCanvas {
                         Color::from_rgba(0.20, 0.22, 0.28, 0.82),
                     );
                     let badge = canvas::Text {
-                        content: "Bulanık".into(),
+                        content: self.language.tr_en("Blur", "Bulanık").into(),
                         position: Point::new(r.x + 4.0, r.y + 4.0),
                         color: Color::from_rgba(1.0, 1.0, 1.0, 0.80),
                         size: 10.0.into(),

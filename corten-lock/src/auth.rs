@@ -47,12 +47,12 @@ impl PamAuth {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(err)) => {
                 error!("PAM: spawn_blocking panicked or was cancelled: {:?}", err);
-                AuthOutcome::ServiceUnavailable("Kimlik doğrulama görevi kesildi".into())
+                AuthOutcome::ServiceUnavailable("Authentication task interrupted".into())
             }
             Err(_) => {
                 error!("PAM: Authentication timed out after 10 seconds");
                 AuthOutcome::ServiceUnavailable(
-                    "PAM doğrulaması zaman aşımına uğradı, tekrar deneyin".into(),
+                    "PAM authentication timed out, please try again".into(),
                 )
             }
         }
@@ -87,7 +87,7 @@ impl PamAuth {
                             PamReturnCode::Service_Err
                             | PamReturnCode::System_Err
                             | PamReturnCode::Perm_Denied => AuthOutcome::ServiceUnavailable(
-                                format!("PAM servis hatası ({service}: {code:?})"),
+                                format!("PAM service error ({service}: {code:?})"),
                             ),
                             _ => AuthOutcome::InvalidCredentials,
                         }
@@ -96,7 +96,7 @@ impl PamAuth {
             }
             Err(err) => {
                 debug!("PAM: Service '{}' not available: {:?}", service, err);
-                AuthOutcome::ServiceUnavailable(format!("PAM servisi '{service}' açılamadı"))
+                AuthOutcome::ServiceUnavailable(format!("Could not open PAM service '{service}'"))
             }
         }
     }

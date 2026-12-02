@@ -160,7 +160,7 @@ impl VectorIndex {
         let mut state = self.state.write().map_err(|_| "Lock poisoned")?;
 
         if state.raw_vectors.is_empty() {
-            return Err("İndekslenecek veri yok!".into());
+            return Err("No data to index.".into());
         }
 
         let n = state.raw_vectors.len();

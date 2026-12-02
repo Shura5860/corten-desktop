@@ -285,7 +285,7 @@ impl BackendType {
             Self::OpenAiCompat { transport, .. } => {
                 format!("OpenAI API · {}", transport.display_label())
             }
-            Self::Offline => "Bağlı yerel sunucu yok".to_string(),
+            Self::Offline => "No local server connected".to_string(),
         }
     }
 }
@@ -730,13 +730,13 @@ impl AiEngine {
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()
-                    .map_err(|e| format!("AURA sunucusu başlatılamadı: {e}"))?;
+                    .map_err(|e| format!("Failed to start AURA server: {e}"))?;
                 return Ok(sock);
             }
         }
 
         Err(
-            "AIProject (.venv) bulunamadı. AURA_PROJECT_DIR veya Ollama/llama-server başlatın."
+            "AIProject (.venv) not found. Set AURA_PROJECT_DIR or start Ollama / llama-server."
                 .into(),
         )
     }
@@ -782,7 +782,7 @@ impl AiEngine {
             }
             BackendType::Offline => {
                 let _ = tx.send(StreamChunk::Error(
-                    "Yerel AI sunucusu bağlı değil. Üstteki 'Sunucuyu Başlat' ile AURA-CORE'u (UDS) açabilir veya Ollama başlatabilirsiniz."
+                    "No local AI server connected. Start AURA-CORE (UDS) from the empty card or start Ollama."
                         .into(),
                 ));
                 let _ = tx.send(StreamChunk::Done);
@@ -934,7 +934,7 @@ impl AiEngine {
     ) {
         let mut msgs = vec![serde_json::json!({
             "role": "system",
-            "content": "Sen Corten Desktop masaüstü asistanısın. Net, doğru ve doğrudan yanıt ver."
+            "content": "You are the Corten Desktop assistant. Reply clearly, accurately, and in the user's language."
         })];
         for m in history.iter().rev().take(12).rev() {
             let role = match m.role {
@@ -959,7 +959,7 @@ impl AiEngine {
             && !cancel.load(Ordering::Relaxed)
         {
             let _ = tx.send(StreamChunk::Error(
-                "Sunucudan yanıt alınamadı. Modelin yüklü ve sunucunun çalışır olduğunu kontrol edin."
+                "No response from server. Check that a model is loaded and the server is running."
                     .into(),
             ));
         }
@@ -975,7 +975,7 @@ impl AiEngine {
     ) {
         let Some(mut stream) = connect_transport(transport, Duration::from_secs(2)).await else {
             let _ = tx.send(StreamChunk::Error(
-                "Ollama sunucusuna bağlanılamadı.".into(),
+                "Could not connect to Ollama server.".into(),
             ));
             let _ = tx.send(StreamChunk::Done);
             return;
@@ -983,7 +983,7 @@ impl AiEngine {
 
         let mut msgs = vec![serde_json::json!({
             "role": "system",
-            "content": "Sen Corten Desktop masaüstü asistanısın. Net, doğru ve doğrudan yanıt ver."
+            "content": "You are the Corten Desktop assistant. Reply clearly, accurately, and in the user's language."
         })];
         for m in history.iter().rev().take(12).rev() {
             let role = match m.role {
@@ -1006,7 +1006,9 @@ impl AiEngine {
             body.len()
         );
         if stream.write_all(req.as_bytes()).await.is_err() {
-            let _ = tx.send(StreamChunk::Error("Ollama isteği gönderilemedi.".into()));
+            let _ = tx.send(StreamChunk::Error(
+                "Failed to send request to Ollama.".into(),
+            ));
             let _ = tx.send(StreamChunk::Done);
             return;
         }

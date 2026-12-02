@@ -72,7 +72,7 @@ impl ModelRunner {
             if let Some(GgufValue::Array(tokens)) = header.metadata.get("tokenizer.ggml.tokens") {
                 SimpleTokenizer::new(tokens)
             } else {
-                return Err(anyhow!("Tokenizer tokens bulunamadı."));
+                return Err(anyhow!("Tokenizer tokens not found."));
             };
 
         let eos_token_id = header
@@ -102,7 +102,7 @@ impl ModelRunner {
             .tensors
             .iter()
             .find(|t| t.name == "token_embd.weight")
-            .ok_or_else(|| anyhow!("token_embd.weight bulunamadı"))?;
+            .ok_or_else(|| anyhow!("token_embd.weight not found"))?;
 
         let dim0 = embd_tensor.dimensions[0] as usize;
         let dim1 = embd_tensor.dimensions[1] as usize;
@@ -181,13 +181,13 @@ impl ModelRunner {
             rope_theta
         );
         println!(
-            "🧠 {} Katman Yükleniyor... (Hidden: {}, Vocab: {}, Heads: Q:{}/KV:{}, RoPE: {})",
+            "Loading {} layers... (Hidden: {}, Vocab: {}, Heads: Q:{}/KV:{}, RoPE: {})",
             num_layers, hidden_dim, vocab_size, num_heads, num_kv_heads, rope_theta
         );
 
         let mut transformer_layers = Vec::with_capacity(num_layers);
         for layer_idx in 0..num_layers {
-            print!("\r   [Yükleme]: {}/{}", layer_idx + 1, num_layers);
+            print!("\r   [Loading]: {}/{}", layer_idx + 1, num_layers);
             io::stdout().flush()?;
 
             let prefix = format!("blk.{}.", layer_idx);
@@ -268,7 +268,7 @@ impl ModelRunner {
             };
             transformer_layers.push(block);
         }
-        println!("\n⚡ Katmanlar Hazır! Üretim Başlıyor:\n");
+        println!("\nLayers ready! Starting generation:\n");
 
         Ok(Self {
             header,
@@ -499,17 +499,17 @@ impl ModelRunner {
             0.0
         };
 
-        println!("\n\n✅ Üretim Tamamlandı!");
+        println!("\n\nGeneration complete!");
         println!("--------------------------------------------------");
-        println!("📊 PERFORMANS METRİKLERİ (FP16 KV-Cache & Sampler Pipeline):");
+        println!("PERFORMANCE METRICS (FP16 KV-Cache & Sampler Pipeline):");
         println!(
-            "  • Prefill Hızı:  {} token | {:.2} ms ({:.2} tok/s)",
+            "  • Prefill Speed : {} tokens | {:.2} ms ({:.2} tok/s)",
             prompt_tokens.len(),
             prefill_elapsed.as_secs_f64() * 1000.0,
             prefill_tok_s
         );
         println!(
-            "  • Decode Hızı:   {} token | {:.2} ms ({:.2} tok/s | {:.2} ms/token)",
+            "  • Decode Speed  : {} tokens | {:.2} ms ({:.2} tok/s | {:.2} ms/token)",
             generated_count,
             decode_elapsed.as_secs_f64() * 1000.0,
             decode_tok_s,

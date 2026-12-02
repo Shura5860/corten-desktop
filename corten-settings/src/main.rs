@@ -11,6 +11,7 @@ use config::{
     WidgetsSettingsConfig,
 };
 use corten_config::ConfigManager;
+use corten_i18n::Language;
 use corten_theme::iced_styles::{card_style, primary_button_style, secondary_button_style};
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BOLD, NOTO_SANS_BYTES,
@@ -106,65 +107,82 @@ pub enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Appearance => "Görünüm ve Stil",
-            Self::Panel => "Panel ve Dock",
-            Self::Launcher => "Uygulama Başlatıcı",
-            Self::Widgets => "Masaüstü Araçları",
-            Self::Input => "Klavye ve Fare",
-            Self::Displays => "Monitör ve Ekranlar",
-            Self::Sound => "Ses ve Girişler",
-            Self::Bluetooth => "Ağ ve Bluetooth",
-            Self::Power => "Güç ve Pil",
-            Self::Notifications => "Bildirimler ve Rahatsız Etme",
-            Self::Compositor => "Pencere Yönetimi ve Efektler",
-            Self::Shortcuts => "Klavye Kısayolları",
-            Self::Ai => "Corten AI Asistanı",
-            Self::Accessibility => "Erişilebilirlik ve Kapsayıcılık",
-            Self::About => "Sistem Hakkında",
+            Self::Appearance => lang.tr_en("Appearance & Style", "Görünüm ve Stil"),
+            Self::Panel => lang.tr_en("Panel & Dock", "Panel ve Dock"),
+            Self::Launcher => lang.tr_en("Application Launcher", "Uygulama Başlatıcı"),
+            Self::Widgets => lang.tr_en("Desktop Widgets", "Masaüstü Araçları"),
+            Self::Input => lang.tr_en("Keyboard & Mouse", "Klavye ve Fare"),
+            Self::Displays => lang.tr_en("Monitors & Displays", "Monitör ve Ekranlar"),
+            Self::Sound => lang.tr_en("Sound & Inputs", "Ses ve Girişler"),
+            Self::Bluetooth => lang.tr_en("Network & Bluetooth", "Ağ ve Bluetooth"),
+            Self::Power => lang.tr_en("Power & Battery", "Güç ve Pil"),
+            Self::Notifications => lang.tr_en(
+                "Notifications & Do Not Disturb",
+                "Bildirimler ve Rahatsız Etme",
+            ),
+            Self::Compositor => lang.tr_en(
+                "Window Management & Effects",
+                "Pencere Yönetimi ve Efektler",
+            ),
+            Self::Shortcuts => lang.tr_en("Keyboard Shortcuts", "Klavye Kısayolları"),
+            Self::Ai => lang.tr_en("Corten AI Assistant", "Corten AI Asistanı"),
+            Self::Accessibility => lang.tr_en(
+                "Accessibility & Inclusion",
+                "Erişilebilirlik ve Kapsayıcılık",
+            ),
+            Self::About => lang.tr_en("About System", "Sistem Hakkında"),
         }
     }
 
     pub fn search_keywords(self) -> &'static str {
         match self {
             Self::Appearance => {
-                "görünüm tema koyu açık antrasit patina bakır pas verdigris titanyum altın duvar kağıdı wallpaper yoğunluk rahat kompakt"
+                "appearance theme dark light anthracite patina rust verdigris titanium molten wallpaper density comfortable compact language görünüm tema koyu açık antrasit patina bakır pas verdigris titanyum altın duvar kağıdı yoğunluk rahat kompakt"
             }
-            Self::Panel => "panel dock rıhtım üst alt yüzen adacık saat ses ağ pil sistem tepsisi",
+            Self::Panel => {
+                "panel dock top bottom floating island clock audio sound network battery system tray panel dock rıhtım üst alt yüzen adacık saat ses ağ pil sistem tepsisi"
+            }
             Self::Launcher => {
-                "başlatıcı arama spotlight menü dashboard pano clipboard geçmiş super+v"
+                "launcher search spotlight menu dashboard clipboard history super+v başlatıcı arama spotlight menü dashboard pano clipboard geçmiş super+v"
             }
             Self::Widgets => {
-                "masaüstü bileşenleri araçlar widget müzik görselleştirici ekolayzer sistem izleyici cpu ram hava durumu not defteri"
+                "desktop widgets music visualizer equalizer system monitor cpu ram weather notes masaüstü bileşenleri araçlar widget müzik görselleştirici ekolayzer sistem izleyici cpu ram hava durumu not defteri"
             }
             Self::Input => {
-                "klavye fare touchpad dokunmatik doğal kaydırma tap to click capslock ctrl esc tr-q us sanal klavye"
+                "keyboard mouse touchpad natural scrolling tap to click capslock ctrl esc tr-q us virtual keyboard klavye fare touchpad dokunmatik doğal kaydırma capslock ctrl esc sanal klavye"
             }
             Self::Displays => {
-                "ekranlar monitör çözünürlük yenileme hızı hz ölçek hidpi retina parlaklık gece ışığı night light mavi ışık vrr freesync tearing hdr icc renk uzayı srgb dci-p3"
+                "displays monitor resolution refresh rate hz scale hidpi retina brightness night light blue light vrr freesync tearing hdr icc color space srgb dci-p3 ekranlar monitör çözünürlük yenileme hızı ölçek parlaklık gece ışığı mavi ışık renk uzayı"
             }
             Self::Sound => {
-                "ses hoparlör kulaklık mikrofon pipewire ses seviyesi sessiz mute profil"
+                "sound audio speaker headphone microphone pipewire volume mute profile ses hoparlör kulaklık mikrofon pipewire ses seviyesi sessiz mute profil"
             }
-            Self::Bluetooth => "bluetooth kablosuz kulaklık cihaz eşleşme bluez",
+            Self::Bluetooth => {
+                "network wifi vpn hotspot bluetooth wireless headphones device pairing bluez ağ kablosuz kulaklık cihaz eşleşme bluez"
+            }
             Self::Power => {
-                "güç pil batarya enerji tasarrufu dengeli performans uyku ekran kararma upower"
+                "power battery energy saver balanced performance sleep screen dimming upower güç pil batarya enerji tasarrufu dengeli performans uyku ekran kararma"
             }
-            Self::Notifications => "bildirimler süre zaman aşımı otomatik kapatma rahatsız etme",
+            Self::Notifications => {
+                "notifications timeout auto dismiss do not disturb dnd bildirimler süre zaman aşımı otomatik kapatma rahatsız etme"
+            }
             Self::Compositor => {
-                "pencere yöneticisi döşeme tiling serbest floating master-stack sarmal dwindle bsp monocle boşluk gap kenar"
+                "window manager tiling floating master-stack dwindle bsp monocle gaps borders effects pencere yöneticisi döşeme serbest sarmal boşluk kenar"
             }
             Self::Shortcuts => {
-                "klavye kısayolları tuş atamaları super terminal dosya yöneticisi ekran görüntüsü çalışma alanı workspace kilitle"
+                "keyboard shortcuts keybindings super terminal file manager screenshot workspace lock klavye kısayolları tuş atamaları dosya yöneticisi ekran görüntüsü çalışma alanı kilitle"
             }
             Self::Ai => {
-                "yapay zeka corten ai asistan yerel model eco dengeli pro gpu vram oyun modu ollama aura"
+                "artificial intelligence corten ai assistant local model eco balanced pro gpu vram game mode ollama aura yapay zeka asistan yerel model oyun modu"
             }
             Self::Accessibility => {
-                "erişilebilirlik yüksek karşıtlık kontrast wcag renk körlüğü protanopi döteranopi tritanopi monokrom metin ölçekleme büyük imleç odak çerçevesi ekran okuyucu orca"
+                "accessibility high contrast wcag colorblind protanopia deuteranopia tritanopia monochrome text scale large cursor focus ring screen reader orca erişilebilirlik yüksek karşıtlık kontrast renk körlüğü protanopi döteranopi tritanopi monokrom metin ölçekleme büyük imleç odak çerçevesi ekran okuyucu"
             }
-            Self::About => "corten hakkında sürüm sistem mimari wayland smithay rust",
+            Self::About => {
+                "corten about version system architecture wayland smithay rust hakkında sürüm sistem mimari"
+            }
         }
     }
 
@@ -173,7 +191,9 @@ impl SettingsCategory {
         if q.is_empty() {
             return true;
         }
-        self.label().to_lowercase().contains(&q) || self.search_keywords().contains(&q)
+        self.label(Language::En).to_lowercase().contains(&q)
+            || self.label(Language::Tr).to_lowercase().contains(&q)
+            || self.search_keywords().contains(&q)
     }
 }
 
@@ -456,6 +476,10 @@ impl CortenSettingsApp {
         }
     }
 
+    fn lang(&self) -> Language {
+        Language::from_code(&self.appearance.language)
+    }
+
     fn update(&mut self, message: Message) -> iced::Task<Message> {
         let mut marks_dirty = true;
         match &message {
@@ -490,7 +514,7 @@ impl CortenSettingsApp {
                 if self.accessibility.screen_reader
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
-                    corten_services::a11y::announce_screen_reader(cat.label());
+                    corten_services::a11y::announce_screen_reader(cat.label(self.lang()));
                 }
                 if cat == SettingsCategory::Ai {
                     self.ai_endpoint_reachable = None;
@@ -537,7 +561,11 @@ impl CortenSettingsApp {
                 {
                     let _ = cm.update(self.appearance.clone());
                 }
-                self.status_message = Some("Tema anında uygulandı.".into());
+                self.status_message = Some(
+                    self.lang()
+                        .tr_en("Theme applied immediately.", "Tema anında uygulandı.")
+                        .into(),
+                );
                 return iced::Task::perform(reload_running_services(), Message::ReloadResult);
             }
             Message::SetPatina(patina) => {
@@ -554,44 +582,77 @@ impl CortenSettingsApp {
                 {
                     let _ = cm.update(self.appearance.clone());
                 }
-                self.status_message = Some(format!(
-                    "Patina rengi ({}) tüm masaüstüne uygulandı.",
-                    variant.name()
-                ));
+                let lang = self.lang();
+                self.status_message = Some(if lang == Language::Tr {
+                    format!(
+                        "Patina rengi ({}) tüm masaüstüne uygulandı.",
+                        variant.name()
+                    )
+                } else {
+                    format!("Patina accent ({}) applied across desktop.", variant.name())
+                });
                 return iced::Task::perform(reload_running_services(), Message::ReloadResult);
             }
             Message::SetLanguage(lang) => {
                 self.appearance.language = lang;
+                let l = self.lang();
                 self.status_message = Some(
-                    "Sistem dili güncellendi. Uygulanması için 'Değişiklikleri Kaydet'e basın."
-                        .into(),
+                    l.tr_en(
+                        "System language updated. Press 'Save Changes' to apply across services.",
+                        "Sistem dili güncellendi. Uygulanması için 'Değişiklikleri Kaydet'e basın.",
+                    )
+                    .into(),
                 );
             }
             Message::SetDensity(density) => {
                 self.appearance.density = density;
                 self.status_message = Some(
-                    "Bilgi yoğunluğu güncellendi. Uygulanması için 'Değişiklikleri Kaydet'e basın."
+                    self.lang()
+                        .tr_en(
+                            "Density updated. Press 'Save Changes' to apply.",
+                            "Bilgi yoğunluğu güncellendi. Uygulanması için 'Değişiklikleri Kaydet'e basın.",
+                        )
                         .into(),
                 );
             }
             Message::SetWindowCornerRadius(r) => {
                 self.appearance.window_corner_radius = r;
-                self.status_message = Some(format!(
-                    "Pencere köşe yarıçapı {} px yapıldı. 'Değişiklikleri Kaydet' ile uygulayın.",
-                    r
-                ));
+                let lang = self.lang();
+                self.status_message = Some(if lang == Language::Tr {
+                    format!(
+                        "Pencere köşe yarıçapı {} px yapıldı. 'Değişiklikleri Kaydet' ile uygulayın.",
+                        r
+                    )
+                } else {
+                    format!(
+                        "Window corner radius set to {} px. Press 'Save Changes' to apply.",
+                        r
+                    )
+                });
             }
             Message::SetWindowGap(gap) => {
                 self.appearance.window_gap = gap;
-                self.status_message = Some(format!(
-                    "Tiling pencere boşluğu {} px yapıldı. 'Değişiklikleri Kaydet' ile uygulayın.",
-                    gap
-                ));
+                let lang = self.lang();
+                self.status_message = Some(if lang == Language::Tr {
+                    format!(
+                        "Tiling pencere boşluğu {} px yapıldı. 'Değişiklikleri Kaydet' ile uygulayın.",
+                        gap
+                    )
+                } else {
+                    format!(
+                        "Tiling window gap set to {} px. Press 'Save Changes' to apply.",
+                        gap
+                    )
+                });
             }
             Message::SetWindowBorderStyle(style) => {
                 self.appearance.window_border_style = style;
                 self.status_message = Some(
-                    "Pencere kenarlık stili güncellendi. 'Değişiklikleri Kaydet' ile uygulayın."
+                    self.lang()
+                        .tr_en(
+                            "Window border style updated. Press 'Save Changes' to apply.",
+                            "Pencere kenarlık stili güncellendi. 'Değişiklikleri Kaydet' ile uygulayın.",
+                        )
                         .into(),
                 );
             }
@@ -612,7 +673,14 @@ impl CortenSettingsApp {
                 let _ = Command::new("pkill")
                     .args(["-USR1", "corten-wallpaper"])
                     .spawn();
-                self.status_message = Some("Duvar kâğıdı seçildi ve anında uygulandı.".into());
+                self.status_message = Some(
+                    self.lang()
+                        .tr_en(
+                            "Wallpaper selected and applied immediately.",
+                            "Duvar kâğıdı seçildi ve anında uygulandı.",
+                        )
+                        .into(),
+                );
             }
             Message::TestSoundOutput => {
                 let _ = Command::new("paplay")
@@ -623,11 +691,16 @@ impl CortenSettingsApp {
                             .args(["-i", "bell"])
                             .spawn()
                     });
-                self.status_message = Some("Ses testi çalındı.".into());
+                self.status_message = Some(
+                    self.lang()
+                        .tr_en("Sound test played.", "Ses testi çalındı.")
+                        .into(),
+                );
             }
             Message::ChooseWallpaper => {
+                let title = self.lang().tr_en("Choose wallpaper", "Duvar kâğıdı seç");
                 return iced::Task::perform(
-                    corten_services::portal::open_file("Duvar kâğıdı seç", false),
+                    corten_services::portal::open_file(title, false),
                     Message::WallpaperSelected,
                 );
             }
@@ -636,10 +709,20 @@ impl CortenSettingsApp {
                     if let Some(uri) = uris.first() {
                         self.appearance.wallpaper_path =
                             uri.strip_prefix("file://").unwrap_or(uri).to_string();
-                        self.status_message = Some("Duvar kâğıdı seçildi.".into());
+                        self.status_message = Some(
+                            self.lang()
+                                .tr_en("Wallpaper selected.", "Duvar kâğıdı seçildi.")
+                                .into(),
+                        );
                     }
                 }
-                Err(error) => self.status_message = Some(format!("Dosya seçilemedi: {error}")),
+                Err(error) => {
+                    self.status_message = Some(format!(
+                        "{}: {error}",
+                        self.lang()
+                            .tr_en("Failed to choose file", "Dosya seçilemedi")
+                    ))
+                }
             },
             Message::SetPanelPosition(pos) => {
                 self.panel.position = pos;
@@ -701,20 +784,35 @@ impl CortenSettingsApp {
                     .is_ok();
                 if !brightnessctl_started && !ddcutil_started {
                     self.status_message = Some(
-                        "Parlaklık denetimi kullanılamıyor: brightnessctl veya ddcutil kurun."
+                        self.lang()
+                            .tr_en(
+                                "Brightness control unavailable: install brightnessctl or ddcutil.",
+                                "Parlaklık denetimi kullanılamıyor: brightnessctl veya ddcutil kurun.",
+                            )
                             .into(),
                     );
                 } else {
-                    self.status_message = Some("Parlaklık komutu gönderildi.".into());
+                    self.status_message = Some(
+                        self.lang()
+                            .tr_en("Brightness command sent.", "Parlaklık komutu gönderildi.")
+                            .into(),
+                    );
                 }
             }
             Message::ToggleDisplayHdr(v) => {
                 self.displays.hdr_enabled = v;
                 if self.accessibility.screen_reader {
+                    let lang = self.lang();
                     corten_services::a11y::announce_screen_reader(if v {
-                        "HDR10 ve geniş dinamik aralık etkinleştirildi"
+                        lang.tr_en(
+                            "HDR10 and wide dynamic range enabled",
+                            "HDR10 ve geniş dinamik aralık etkinleştirildi",
+                        )
                     } else {
-                        "HDR devre dışı bırakıldı, standart SDR modu"
+                        lang.tr_en(
+                            "HDR disabled, standard SDR mode",
+                            "HDR devre dışı bırakıldı, standart SDR modu",
+                        )
                     });
                 }
             }
@@ -724,7 +822,8 @@ impl CortenSettingsApp {
                     let label =
                         corten_services::color_management::ColorSpace::parse_str(&cs).label();
                     corten_services::a11y::announce_screen_reader(&format!(
-                        "Renk uzayı: {}",
+                        "{}: {}",
+                        self.lang().tr_en("Color space", "Renk uzayı"),
                         label
                     ));
                 }
@@ -756,22 +855,26 @@ impl CortenSettingsApp {
                     let _ = std::fs::create_dir_all(&config_dir);
                     let profile_path = config_dir.join("corten_display.icc");
                     let bytes = corten_services::color_management::generate_synthetic_icc_profile(
-                        "Corten Kalibre Ekran Profili",
+                        "Corten Calibrated Display Profile",
                     );
                     if std::fs::write(&profile_path, bytes).is_ok() {
                         self.displays.icc_profile = Some(profile_path.to_string_lossy().into());
                     }
                 }
                 if self.accessibility.screen_reader {
-                    corten_services::a11y::announce_screen_reader(
+                    corten_services::a11y::announce_screen_reader(self.lang().tr_en(
+                        "Monitor ICC color profile loaded",
                         "Monitör ICC renk profili yüklendi",
-                    );
+                    ));
                 }
             }
             Message::ClearIccProfile => {
                 self.displays.icc_profile = None;
                 if self.accessibility.screen_reader {
-                    corten_services::a11y::announce_screen_reader("ICC profili kaldırıldı");
+                    corten_services::a11y::announce_screen_reader(
+                        self.lang()
+                            .tr_en("ICC profile removed", "ICC profili kaldırıldı"),
+                    );
                 }
             }
             Message::ToggleXwaylandZeroScaling(v) => {
@@ -857,10 +960,11 @@ impl CortenSettingsApp {
                 if self.accessibility.screen_reader
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
+                    let lang = self.lang();
                     corten_services::a11y::announce_screen_reader(if v {
-                        "Yüksek Karşıtlık Açık"
+                        lang.tr_en("High Contrast On", "Yüksek Karşıtlık Açık")
                     } else {
-                        "Yüksek Karşıtlık Kapalı"
+                        lang.tr_en("High Contrast Off", "Yüksek Karşıtlık Kapalı")
                     });
                 }
             }
@@ -870,7 +974,8 @@ impl CortenSettingsApp {
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
                     corten_services::a11y::announce_screen_reader(&format!(
-                        "Renk Filtresi: {:?}",
+                        "{}: {:?}",
+                        self.lang().tr_en("Color Filter", "Renk Filtresi"),
                         f
                     ));
                 }
@@ -881,7 +986,8 @@ impl CortenSettingsApp {
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
                     corten_services::a11y::announce_screen_reader(&format!(
-                        "Metin Ölçeği: {:.2}x",
+                        "{}: {:.2}x",
+                        self.lang().tr_en("Text Scale", "Metin Ölçeği"),
                         s
                     ));
                 }
@@ -891,10 +997,11 @@ impl CortenSettingsApp {
                 if self.accessibility.screen_reader
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
+                    let lang = self.lang();
                     corten_services::a11y::announce_screen_reader(if v {
-                        "Büyük İmleç Açık"
+                        lang.tr_en("Large Cursor On", "Büyük İmleç Açık")
                     } else {
-                        "Büyük İmleç Kapalı"
+                        lang.tr_en("Large Cursor Off", "Büyük İmleç Kapalı")
                     });
                 }
             }
@@ -903,10 +1010,17 @@ impl CortenSettingsApp {
                 if self.accessibility.screen_reader
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
+                    let lang = self.lang();
                     corten_services::a11y::announce_screen_reader(if v {
-                        "Yüksek Görünürlüklü Odak Çerçevesi Açık"
+                        lang.tr_en(
+                            "High-Visibility Focus Ring On",
+                            "Yüksek Görünürlüklü Odak Çerçevesi Açık",
+                        )
                     } else {
-                        "Yüksek Görünürlüklü Odak Çerçevesi Kapalı"
+                        lang.tr_en(
+                            "High-Visibility Focus Ring Off",
+                            "Yüksek Görünürlüklü Odak Çerçevesi Kapalı",
+                        )
                     });
                 }
             }
@@ -915,19 +1029,21 @@ impl CortenSettingsApp {
                 if self.accessibility.screen_reader
                     || corten_services::a11y::is_screen_reader_enabled()
                 {
+                    let lang = self.lang();
                     corten_services::a11y::announce_screen_reader(if v {
-                        "Sesli Geri Bildirim Açık"
+                        lang.tr_en("Sound Feedback On", "Sesli Geri Bildirim Açık")
                     } else {
-                        "Sesli Geri Bildirim Kapalı"
+                        lang.tr_en("Sound Feedback Off", "Sesli Geri Bildirim Kapalı")
                     });
                 }
             }
             Message::ToggleScreenReader(v) => {
                 self.accessibility.screen_reader = v;
+                let lang = self.lang();
                 corten_services::a11y::announce_screen_reader(if v {
-                    "Ekran Okuyucu Aktifleştirildi"
+                    lang.tr_en("Screen Reader Enabled", "Ekran Okuyucu Aktifleştirildi")
                 } else {
-                    "Ekran Okuyucu Devre Dışı"
+                    lang.tr_en("Screen Reader Disabled", "Ekran Okuyucu Devre Dışı")
                 });
             }
             Message::UpdateShortcut(action, chord) => {
@@ -936,7 +1052,12 @@ impl CortenSettingsApp {
             Message::ResetShortcutsToDefault => {
                 self.compositor.keybindings = corten_config::KeybindingsConfig::default();
                 self.status_message = Some(
-                    "Kısayollar varsayılanlara sıfırlandı. Uygulanması için 'Değişiklikleri Kaydet'e basın.".into(),
+                    self.lang()
+                        .tr_en(
+                            "Shortcuts reset to defaults. Press 'Save Changes' to apply.",
+                            "Kısayollar varsayılanlara sıfırlandı. Uygulanması için 'Değişiklikleri Kaydet'e basın.",
+                        )
+                        .into(),
                 );
             }
             Message::ToggleLiveWallpaperShader(v) => {
@@ -1016,7 +1137,11 @@ impl CortenSettingsApp {
                     let _ = cm.update(self.appearance.clone());
                 }
                 self.status_message = Some(format!(
-                    "Duvar kâğıdından renk paleti çıkarıldı ve uygulandı: {} ({})",
+                    "{}: {} ({})",
+                    self.lang().tr_en(
+                        "Color palette extracted and applied from wallpaper",
+                        "Duvar kâğıdından renk paleti çıkarıldı ve uygulandı",
+                    ),
                     patina.name(),
                     self.appearance.accent_color
                 ));
@@ -1029,7 +1154,9 @@ impl CortenSettingsApp {
                     && std::fs::write(&out_path, serialized).is_ok()
                 {
                     self.status_message = Some(format!(
-                        "Tema paketi dışa aktarıldı: {}",
+                        "{}: {}",
+                        self.lang()
+                            .tr_en("Theme pack exported", "Tema paketi dışa aktarıldı"),
                         out_path.display()
                     ));
                 }
@@ -1040,12 +1167,20 @@ impl CortenSettingsApp {
                 if let Ok(content) = std::fs::read_to_string(&in_path) {
                     if let Ok(imported) = toml::from_str::<AppearanceConfig>(&content) {
                         self.appearance = imported;
-                        self.status_message =
-                            Some(format!("Tema paketi içe aktarıldı: {}", in_path.display()));
+                        self.status_message = Some(format!(
+                            "{}: {}",
+                            self.lang()
+                                .tr_en("Theme pack imported", "Tema paketi içe aktarıldı"),
+                            in_path.display()
+                        ));
                     }
                 } else {
                     self.status_message = Some(format!(
-                        "İçe aktarılacak tema dosyası bulunamadı: {}",
+                        "{}: {}",
+                        self.lang().tr_en(
+                            "Theme file to import not found",
+                            "İçe aktarılacak tema dosyası bulunamadı",
+                        ),
                         in_path.display()
                     ));
                 }
@@ -1093,7 +1228,11 @@ impl CortenSettingsApp {
                             ..Default::default()
                         });
                     self.new_rule_app_id.clear();
-                    self.status_message = Some("Yeni pencere kuralı eklendi.".into());
+                    self.status_message = Some(
+                        self.lang()
+                            .tr_en("New window rule added.", "Yeni pencere kuralı eklendi.")
+                            .into(),
+                    );
                 }
             }
             Message::RemoveWindowRule(idx) => {
@@ -1115,18 +1254,33 @@ impl CortenSettingsApp {
                 if self.hotspot_active {
                     let _ = corten_services::network::stop_wifi_hotspot();
                     self.hotspot_active = false;
-                    self.status_message = Some("Wi-Fi Hotspot erişim noktası kapatıldı.".into());
+                    self.status_message = Some(
+                        self.lang()
+                            .tr_en(
+                                "Wi-Fi Hotspot access point stopped.",
+                                "Wi-Fi Hotspot erişim noktası kapatıldı.",
+                            )
+                            .into(),
+                    );
                 } else {
                     let ok = corten_services::network::start_wifi_hotspot(
                         &self.hotspot_ssid,
                         &self.hotspot_password,
                     );
                     self.hotspot_active = ok;
+                    let lang = self.lang();
                     self.status_message = Some(if ok {
-                        format!("Wi-Fi Hotspot başlatıldı: {}", self.hotspot_ssid)
+                        format!(
+                            "{}: {}",
+                            lang.tr_en("Wi-Fi Hotspot started", "Wi-Fi Hotspot başlatıldı"),
+                            self.hotspot_ssid
+                        )
                     } else {
-                        "Wi-Fi Hotspot başlatılamadı (NetworkManager / Wi-Fi kartı kontrol edin)."
-                            .into()
+                        lang.tr_en(
+                            "Failed to start Wi-Fi Hotspot (check NetworkManager / Wi-Fi adapter).",
+                            "Wi-Fi Hotspot başlatılamadı (NetworkManager / Wi-Fi kartı kontrol edin).",
+                        )
+                        .into()
                     });
                 }
             }
@@ -1134,7 +1288,14 @@ impl CortenSettingsApp {
                 let current_cat = self.category;
                 *self = Self::default();
                 self.category = current_cat;
-                self.status_message = Some("Kaydedilmemiş değişiklikler geri alındı.".into());
+                self.status_message = Some(
+                    self.lang()
+                        .tr_en(
+                            "Unsaved changes discarded.",
+                            "Kaydedilmemiş değişiklikler geri alındı.",
+                        )
+                        .into(),
+                );
             }
             Message::SaveSettings => {
                 self.has_unsaved_changes = false;
@@ -1185,20 +1346,40 @@ impl CortenSettingsApp {
                 );
 
                 if save_errors.is_empty() {
-                    self.status_message =
-                        Some("Ayarlar kaydedildi; çalışan servisler yeniden yükleniyor...".into());
+                    self.status_message = Some(
+                        self.lang()
+                            .tr_en(
+                                "Settings saved; reloading running services...",
+                                "Ayarlar kaydedildi; çalışan servisler yeniden yükleniyor...",
+                            )
+                            .into(),
+                    );
                     return iced::Task::perform(reload_running_services(), Message::ReloadResult);
                 } else {
-                    self.status_message =
-                        Some(format!("Kaydetme başarısız: {}", save_errors.join("; ")));
+                    self.status_message = Some(format!(
+                        "{}: {}",
+                        self.lang().tr_en("Save failed", "Kaydetme başarısız"),
+                        save_errors.join("; ")
+                    ));
                 }
             }
             Message::ReloadResult(errors) => {
+                let lang = self.lang();
                 self.status_message = if errors.is_empty() {
-                    Some("Ayarlar kaydedildi ve çalışan servisler yeniden yüklendi.".into())
+                    Some(
+                        lang.tr_en(
+                            "Settings saved and running services reloaded.",
+                            "Ayarlar kaydedildi ve çalışan servisler yeniden yüklendi.",
+                        )
+                        .into(),
+                    )
                 } else {
                     Some(format!(
-                        "Ayarlar kaydedildi ancak bazı servisler yeniden yüklenemedi: {}",
+                        "{}: {}",
+                        lang.tr_en(
+                            "Settings saved, but some services failed to reload",
+                            "Ayarlar kaydedildi ancak bazı servisler yeniden yüklenemedi",
+                        ),
                         errors.join("; ")
                     ))
                 };
@@ -1258,6 +1439,7 @@ impl CortenSettingsApp {
         };
 
         let footer = self.view_footer(palette);
+        let lang = self.lang();
 
         let unsaved_banner: Element<'_, Message> = if self.has_unsaved_changes {
             container(
@@ -1266,16 +1448,22 @@ impl CortenSettingsApp {
                         .font(LUCIDE_FONT)
                         .size(14.0)
                         .color(palette.primary.to_iced()),
-                    text("Kaydedilmemiş değişiklikler var")
-                        .size(Typography::BODY_SM)
-                        .color(palette.text_primary.to_iced()),
+                    text(lang.tr_en(
+                        "You have unsaved changes",
+                        "Kaydedilmemiş değişiklikler var"
+                    ))
+                    .size(Typography::BODY_SM)
+                    .color(palette.text_primary.to_iced()),
                     horizontal_space(),
-                    button(text("Geri Al").size(Typography::CAPTION))
+                    button(text(lang.tr_en("Discard", "Geri Al")).size(Typography::CAPTION))
                         .padding([5, 10])
                         .on_press(Message::DiscardChanges),
-                    button(text("Kaydet ve Uygula").size(Typography::CAPTION))
-                        .padding([5, 12])
-                        .on_press(Message::SaveSettings),
+                    button(
+                        text(lang.tr_en("Save & Apply", "Kaydet ve Uygula"))
+                            .size(Typography::CAPTION)
+                    )
+                    .padding([5, 12])
+                    .on_press(Message::SaveSettings),
                 ]
                 .spacing(Spacing::SM)
                 .align_y(Alignment::Center),
@@ -1324,6 +1512,7 @@ impl CortenSettingsApp {
     }
 
     fn view_sidebar(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let brand_badge = container(
             row![
                 text(Icon::APP_WINDOW)
@@ -1334,7 +1523,7 @@ impl CortenSettingsApp {
                     text("CORTEN")
                         .size(Typography::TITLE_SM)
                         .color(palette.text_primary.to_iced()),
-                    text("Sistem Ayarları")
+                    text(lang.tr_en("System Settings", "Sistem Ayarları"))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -1399,84 +1588,123 @@ impl CortenSettingsApp {
             })
         };
 
-        let search_box = text_input("Ayarlarda ara...", &self.search_query)
-            .on_input(Message::SearchChanged)
-            .padding([6, 10])
-            .size(Typography::BODY_SM)
-            .style(move |_, _| text_input::Style {
-                background: iced::Background::Color(palette.background.to_iced()),
-                border: Border {
-                    color: palette.border.to_iced(),
-                    width: 1.0,
-                    radius: border::Radius::from(Radius::SM),
-                },
-                icon: palette.text_muted.to_iced(),
-                placeholder: palette.text_muted.to_iced(),
-                value: palette.text_primary.to_iced(),
-                selection: palette.primary.to_iced(),
-            });
+        let search_box = text_input(
+            lang.tr_en("Search settings...", "Ayarlarda ara..."),
+            &self.search_query,
+        )
+        .on_input(Message::SearchChanged)
+        .padding([6, 10])
+        .size(Typography::BODY_SM)
+        .style(move |_, _| text_input::Style {
+            background: iced::Background::Color(palette.background.to_iced()),
+            border: Border {
+                color: palette.border.to_iced(),
+                width: 1.0,
+                radius: border::Radius::from(Radius::SM),
+            },
+            icon: palette.text_muted.to_iced(),
+            placeholder: palette.text_muted.to_iced(),
+            value: palette.text_primary.to_iced(),
+            selection: palette.primary.to_iced(),
+        });
 
         let query = self.search_query.trim().to_lowercase();
 
         type NavItemSpec = (SettingsCategory, char, &'static str);
         let groups: &[(&'static str, &[NavItemSpec])] = &[
             (
-                "KİŞİSELLEŞTİRME",
+                lang.tr_en("PERSONALIZATION", "KİŞİSELLEŞTİRME"),
                 &[
-                    (SettingsCategory::Appearance, Icon::SUN, "Görünüm ve Stil"),
-                    (SettingsCategory::Panel, Icon::APP_WINDOW, "Panel ve Dock"),
+                    (
+                        SettingsCategory::Appearance,
+                        Icon::SUN,
+                        SettingsCategory::Appearance.label(lang),
+                    ),
+                    (
+                        SettingsCategory::Panel,
+                        Icon::APP_WINDOW,
+                        SettingsCategory::Panel.label(lang),
+                    ),
                     (
                         SettingsCategory::Launcher,
                         Icon::SEARCH,
-                        "Uygulama Başlatıcı",
+                        SettingsCategory::Launcher.label(lang),
                     ),
                     (
                         SettingsCategory::Widgets,
                         Icon::MUSIC,
-                        "Masaüstü Bileşenleri",
+                        lang.tr_en("Desktop Widgets", "Masaüstü Bileşenleri"),
                     ),
                 ],
             ),
             (
-                "DONANIM",
+                lang.tr_en("HARDWARE", "DONANIM"),
                 &[
-                    (SettingsCategory::Displays, Icon::MONITOR, "Ekranlar"),
-                    (SettingsCategory::Sound, Icon::VOLUME, "Ses"),
+                    (
+                        SettingsCategory::Displays,
+                        Icon::MONITOR,
+                        lang.tr_en("Displays", "Ekranlar"),
+                    ),
+                    (
+                        SettingsCategory::Sound,
+                        Icon::VOLUME,
+                        lang.tr_en("Sound", "Ses"),
+                    ),
                     (
                         SettingsCategory::Bluetooth,
                         Icon::BLUETOOTH,
-                        "Ağ ve Bluetooth",
+                        SettingsCategory::Bluetooth.label(lang),
                     ),
-                    (SettingsCategory::Input, Icon::KEYBOARD, "Klavye ve Fare"),
-                    (SettingsCategory::Power, Icon::BATTERY, "Güç ve Pil"),
+                    (
+                        SettingsCategory::Input,
+                        Icon::KEYBOARD,
+                        SettingsCategory::Input.label(lang),
+                    ),
+                    (
+                        SettingsCategory::Power,
+                        Icon::BATTERY,
+                        SettingsCategory::Power.label(lang),
+                    ),
                 ],
             ),
             (
-                "SİSTEM",
+                lang.tr_en("SYSTEM", "SİSTEM"),
                 &[
                     (
                         SettingsCategory::Compositor,
                         Icon::TERMINAL,
-                        "Pencere Yöneticisi",
+                        lang.tr_en("Window Manager", "Pencere Yöneticisi"),
                     ),
                     (
                         SettingsCategory::Shortcuts,
                         Icon::CODE,
-                        "Klavye Kısayolları",
+                        SettingsCategory::Shortcuts.label(lang),
                     ),
-                    (SettingsCategory::Notifications, Icon::BELL, "Bildirimler"),
-                    (SettingsCategory::Ai, Icon::CPU, "Yapay Zeka (Corten AI)"),
+                    (
+                        SettingsCategory::Notifications,
+                        Icon::BELL,
+                        lang.tr_en("Notifications", "Bildirimler"),
+                    ),
+                    (
+                        SettingsCategory::Ai,
+                        Icon::CPU,
+                        lang.tr_en("Corten AI", "Yapay Zeka (Corten AI)"),
+                    ),
                 ],
             ),
             (
-                "GENEL",
+                lang.tr_en("GENERAL", "GENEL"),
                 &[
                     (
                         SettingsCategory::Accessibility,
                         Icon::EYE,
-                        "Erişilebilirlik",
+                        lang.tr_en("Accessibility", "Erişilebilirlik"),
                     ),
-                    (SettingsCategory::About, Icon::SHIELD, "Corten Hakkında"),
+                    (
+                        SettingsCategory::About,
+                        Icon::SHIELD,
+                        lang.tr_en("About Corten", "Corten Hakkında"),
+                    ),
                 ],
             ),
         ];
@@ -1515,7 +1743,7 @@ impl CortenSettingsApp {
         if nav_items_vec.is_empty() {
             nav_items_vec.push(
                 container(
-                    text("Eşleşen ayar bulunamadı")
+                    text(lang.tr_en("No matching settings found", "Eşleşen ayar bulunamadı"))
                         .size(Typography::BODY_SM)
                         .color(palette.text_muted.to_iced()),
                 )
@@ -2020,14 +2248,18 @@ impl CortenSettingsApp {
     }
 
     fn view_appearance(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Görünüm ve Tema")
+            text(lang.tr_en("Appearance & Theme", "Görünüm ve Tema"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Masaüstü stilini, açık/koyu temayı, patina vurgusunu ve duvar kâğıdını özelleştirin")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Customize desktop style, light/dark mode, patina accent, and wallpaper",
+                "Masaüstü stilini, açık/koyu temayı, patina vurgusunu ve duvar kâğıdını özelleştirin",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -2039,12 +2271,12 @@ impl CortenSettingsApp {
         let theme_toggle = Self::segmented_pill(
             vec![
                 (
-                    "Koyu Antrasit",
+                    lang.tr_en("Dark Anthracite", "Koyu Antrasit"),
                     dark_selected,
                     Message::ToggleThemeMode(ThemeModeChoice::Dark),
                 ),
                 (
-                    "Sıcak Krem",
+                    lang.tr_en("Warm Cream", "Sıcak Krem"),
                     !dark_selected,
                     Message::ToggleThemeMode(ThemeModeChoice::Light),
                 ),
@@ -2053,8 +2285,11 @@ impl CortenSettingsApp {
         );
         let theme_row = Self::settings_row(
             Some(if dark_selected { Icon::MOON } else { Icon::SUN }),
-            "Arayüz Teması",
-            Some("Düşük ışık için koyu antrasit veya aydınlık sıcak krem mod"),
+            lang.tr_en("Interface Theme", "Arayüz Teması"),
+            Some(lang.tr_en(
+                "Dark anthracite for low light or bright warm cream mode",
+                "Düşük ışık için koyu antrasit veya aydınlık sıcak krem mod",
+            )),
             theme_toggle,
             palette,
         );
@@ -2124,25 +2359,25 @@ impl CortenSettingsApp {
 
         let patina_row_ctrl = row![
             patina_chip(
-                "Rust (Pas)",
+                lang.tr_en("Rust", "Rust (Pas)"),
                 iced::Color::from_rgb(0.85, 0.42, 0.26),
                 current_patina == PatinaVariant::Rust,
                 Message::SetPatina("rust".into())
             ),
             patina_chip(
-                "Verdigris (Zümrüt)",
+                lang.tr_en("Verdigris", "Verdigris (Zümrüt)"),
                 iced::Color::from_rgb(0.18, 0.83, 0.75),
                 current_patina == PatinaVariant::Verdigris,
                 Message::SetPatina("verdigris".into())
             ),
             patina_chip(
-                "Titanium (Çelik)",
+                lang.tr_en("Titanium", "Titanium (Çelik)"),
                 iced::Color::from_rgb(0.58, 0.64, 0.72),
                 current_patina == PatinaVariant::Titanium,
                 Message::SetPatina("titanium".into())
             ),
             patina_chip(
-                "Molten (Akkor)",
+                lang.tr_en("Molten", "Molten (Akkor)"),
                 iced::Color::from_rgb(0.96, 0.62, 0.04),
                 current_patina == PatinaVariant::Molten,
                 Message::SetPatina("molten".into())
@@ -2153,8 +2388,11 @@ impl CortenSettingsApp {
 
         let patina_row = Self::settings_row(
             Some(Icon::ACTIVITY),
-            "Corten Patina Vurgusu",
-            Some("Sistem genelindeki metalik aksan ve ışık rengi"),
+            lang.tr_en("Corten Patina Accent", "Corten Patina Vurgusu"),
+            Some(lang.tr_en(
+                "System-wide metallic accent and highlight color",
+                "Sistem genelindeki metalik aksan ve ışık rengi",
+            )),
             patina_row_ctrl,
             palette,
         );
@@ -2163,18 +2401,25 @@ impl CortenSettingsApp {
         let density_toggle = Self::segmented_pill(
             vec![
                 (
-                    "Ferah",
+                    lang.tr_en("Comfortable", "Ferah"),
                     !is_compact,
                     Message::SetDensity("comfortable".into()),
                 ),
-                ("Kompakt", is_compact, Message::SetDensity("compact".into())),
+                (
+                    lang.tr_en("Compact", "Kompakt"),
+                    is_compact,
+                    Message::SetDensity("compact".into()),
+                ),
             ],
             palette,
         );
         let density_row = Self::settings_row(
             Some(Icon::GAUGE),
-            "Bilgi Yoğunluğu",
-            Some("Pencere içi boşluklar ve arayüz yerleşimi"),
+            lang.tr_en("Information Density", "Bilgi Yoğunluğu"),
+            Some(lang.tr_en(
+                "Window spacing and UI layout density",
+                "Pencere içi boşluklar ve arayüz yerleşimi",
+            )),
             density_toggle,
             palette,
         );
@@ -2183,7 +2428,11 @@ impl CortenSettingsApp {
         let cur_r = self.appearance.window_corner_radius;
         let corner_toggle = Self::segmented_pill(
             vec![
-                ("Sivri", cur_r == 0, Message::SetWindowCornerRadius(0)),
+                (
+                    lang.tr_en("Sharp", "Sivri"),
+                    cur_r == 0,
+                    Message::SetWindowCornerRadius(0),
+                ),
                 ("6 px", cur_r == 6, Message::SetWindowCornerRadius(6)),
                 ("10 px", cur_r == 10, Message::SetWindowCornerRadius(10)),
                 ("14 px", cur_r == 14, Message::SetWindowCornerRadius(14)),
@@ -2192,8 +2441,11 @@ impl CortenSettingsApp {
         );
         let corner_row = Self::settings_row(
             Some(Icon::SQUARE),
-            "Pencere Köşeleri",
-            Some("Pencere başlık ve gölge köşe yuvarlaklığı"),
+            lang.tr_en("Window Corners", "Pencere Köşeleri"),
+            Some(lang.tr_en(
+                "Window corner and shadow rounding",
+                "Pencere başlık ve gölge köşe yuvarlaklığı",
+            )),
             corner_toggle,
             palette,
         );
@@ -2211,8 +2463,11 @@ impl CortenSettingsApp {
         );
         let gap_row = Self::settings_row(
             Some(Icon::LAYOUT_GRID),
-            "Tiling Boşluğu",
-            Some("Yan yana dizili pencereler arasındaki boşluk"),
+            lang.tr_en("Tiling Gap", "Tiling Boşluğu"),
+            Some(lang.tr_en(
+                "Spacing between tiled windows",
+                "Yan yana dizili pencereler arasındaki boşluk",
+            )),
             gap_toggle,
             palette,
         );
@@ -2222,17 +2477,17 @@ impl CortenSettingsApp {
         let border_toggle = Self::segmented_pill(
             vec![
                 (
-                    "Kapalı",
+                    lang.tr_en("Off", "Kapalı"),
                     cur_border == "none",
                     Message::SetWindowBorderStyle("none".into()),
                 ),
                 (
-                    "İnce Cam",
+                    lang.tr_en("Subtle Glass", "İnce Cam"),
                     cur_border == "subtle",
                     Message::SetWindowBorderStyle("subtle".into()),
                 ),
                 (
-                    "Bakır",
+                    lang.tr_en("Copper", "Bakır"),
                     cur_border == "copper",
                     Message::SetWindowBorderStyle("copper".into()),
                 ),
@@ -2241,8 +2496,11 @@ impl CortenSettingsApp {
         );
         let border_row = Self::settings_row(
             Some(Icon::LAYERS),
-            "Pencere Kenarlığı",
-            Some("Aktif pencere kenar çizgisi yoğunluğu"),
+            lang.tr_en("Window Border", "Pencere Kenarlığı"),
+            Some(lang.tr_en(
+                "Active window border highlight intensity",
+                "Aktif pencere kenar çizgisi yoğunluğu",
+            )),
             border_toggle,
             palette,
         );
@@ -2318,8 +2576,11 @@ impl CortenSettingsApp {
 
         let wp_preset_row = Self::settings_row(
             Some(Icon::CAMERA),
-            "Sistem Duvar Kâğıtları",
-            Some("Corten için özel tasarlanmış metalik 4K arka planlar"),
+            lang.tr_en("System Wallpapers", "Sistem Duvar Kâğıtları"),
+            Some(lang.tr_en(
+                "Metallic 4K backgrounds tailored for Corten",
+                "Corten için özel tasarlanmış metalik 4K arka planlar",
+            )),
             row![
                 wp_pill(
                     "Dark Landscape (16:9)",
@@ -2327,7 +2588,7 @@ impl CortenSettingsApp {
                     current_wp.contains("landscape")
                 ),
                 wp_pill(
-                    "Forged Rust (Portre)",
+                    lang.tr_en("Forged Rust (Portrait)", "Forged Rust (Portre)"),
                     p2_path,
                     current_wp.contains("portrait")
                 ),
@@ -2338,7 +2599,10 @@ impl CortenSettingsApp {
         );
 
         let wp_input = text_input(
-            "Örn: /home/kullanici/Pictures/duvar_kagidi.jpg",
+            lang.tr_en(
+                "e.g. /home/user/Pictures/wallpaper.jpg",
+                "Örn: /home/kullanici/Pictures/duvar_kagidi.jpg",
+            ),
             &self.appearance.wallpaper_path,
         )
         .on_input(Message::UpdateWallpaperPath)
@@ -2351,7 +2615,7 @@ impl CortenSettingsApp {
         let browse_btn = button(
             row![
                 text(Icon::FOLDER).font(LUCIDE_FONT).size(13.0),
-                text("Gözat...").size(Typography::CAPTION),
+                text(lang.tr_en("Browse...", "Gözat...")).size(Typography::CAPTION),
             ]
             .spacing(Spacing::XS)
             .align_y(Alignment::Center),
@@ -2362,8 +2626,11 @@ impl CortenSettingsApp {
 
         let wp_custom_row = Self::settings_row(
             Some(Icon::FOLDER),
-            "Özel Görsel Seç",
-            Some("Yerel depolamadan kendi duvar kâğıdınızı belirleyin"),
+            lang.tr_en("Choose Custom Image", "Özel Görsel Seç"),
+            Some(lang.tr_en(
+                "Pick your own wallpaper from local storage",
+                "Yerel depolamadan kendi duvar kâğıdınızı belirleyin",
+            )),
             row![wp_input, browse_btn]
                 .spacing(Spacing::XS)
                 .align_y(Alignment::Center),
@@ -2371,7 +2638,10 @@ impl CortenSettingsApp {
         );
 
         let sec_wp_input = text_input(
-            "İkincil Monitör Duvar Kâğıdı Yolu...",
+            lang.tr_en(
+                "Secondary monitor wallpaper path...",
+                "İkincil Monitör Duvar Kâğıdı Yolu...",
+            ),
             &self.appearance.secondary_wallpaper_path,
         )
         .on_input(Message::UpdateSecondaryWallpaperPath)
@@ -2382,8 +2652,14 @@ impl CortenSettingsApp {
         });
         let wp_secondary_row = Self::settings_row(
             Some(Icon::MONITOR),
-            "İkincil Monitör Duvar Kâğıdı",
-            Some("Çoklu monitör kurulumunda 2. ekranda farklı görsel kullanın"),
+            lang.tr_en(
+                "Secondary Monitor Wallpaper",
+                "İkincil Monitör Duvar Kâğıdı",
+            ),
+            Some(lang.tr_en(
+                "Use a different image on your 2nd screen in multi-monitor setups",
+                "Çoklu monitör kurulumunda 2. ekranda farklı görsel kullanın",
+            )),
             sec_wp_input,
             palette,
         );
@@ -2395,8 +2671,11 @@ impl CortenSettingsApp {
         );
         let live_shader_row = Self::settings_row(
             Some(Icon::ACTIVITY),
-            "Canlı Shader Duvar Kâğıdı",
-            Some("Dinamik prosedürel Corten Aurora renk geçişi arka planı"),
+            lang.tr_en("Live Shader Wallpaper", "Canlı Shader Duvar Kâğıdı"),
+            Some(lang.tr_en(
+                "Dynamic procedural Corten Aurora gradient background",
+                "Dinamik prosedürel Corten Aurora renk geçişi arka planı",
+            )),
             live_shader_cb,
             palette,
         );
@@ -2408,8 +2687,14 @@ impl CortenSettingsApp {
         );
         let desktop_icons_row = Self::settings_row(
             Some(Icon::APP_WINDOW),
-            "Masaüstü İkonlarını Göster (~/Desktop)",
-            Some("Masaüstü klasöründeki dosya ve kısayolları arka plan katmanında listele"),
+            lang.tr_en(
+                "Show Desktop Icons (~/Desktop)",
+                "Masaüstü İkonlarını Göster (~/Desktop)",
+            ),
+            Some(lang.tr_en(
+                "List files and shortcuts from ~/Desktop on the background layer",
+                "Masaüstü klasöründeki dosya ve kısayolları arka plan katmanında listele",
+            )),
             desktop_icons_cb,
             palette,
         );
@@ -2430,22 +2715,27 @@ impl CortenSettingsApp {
         };
         let material_you_row = Self::settings_row(
             Some(Icon::PALETTE),
-            "Material You & Tema Paketi",
-            Some("Duvar kâğıdından otomatik renk çıkarın veya tema paketini (.toml) paylaşın"),
+            lang.tr_en("Material You & Theme Pack", "Material You & Tema Paketi"),
+            Some(lang.tr_en(
+                "Auto-extract colors from wallpaper or share theme packs (.toml)",
+                "Duvar kâğıdından otomatik renk çıkarın veya tema paketini (.toml) paylaşın",
+            )),
             row![
                 swatch_dot(palette.primary.to_iced()),
                 swatch_dot(palette.primary_hover.to_iced()),
                 swatch_dot(palette.success.to_iced()),
                 swatch_dot(palette.warning.to_iced()),
-                button(text("Palet Çıkar").size(Typography::CAPTION))
-                    .padding([5, 10])
-                    .style(
-                        move |_, status| corten_theme::iced_styles::secondary_button_style(
-                            palette, status
-                        )
+                button(
+                    text(lang.tr_en("Extract Palette", "Palet Çıkar")).size(Typography::CAPTION)
+                )
+                .padding([5, 10])
+                .style(
+                    move |_, status| corten_theme::iced_styles::secondary_button_style(
+                        palette, status
                     )
-                    .on_press(Message::ExtractWallpaperPalette),
-                button(text("Dışa Aktar").size(Typography::CAPTION))
+                )
+                .on_press(Message::ExtractWallpaperPalette),
+                button(text(lang.tr_en("Export", "Dışa Aktar")).size(Typography::CAPTION))
                     .padding([5, 10])
                     .style(
                         move |_, status| corten_theme::iced_styles::secondary_button_style(
@@ -2453,7 +2743,7 @@ impl CortenSettingsApp {
                         )
                     )
                     .on_press(Message::ExportThemePack),
-                button(text("İçe Aktar").size(Typography::CAPTION))
+                button(text(lang.tr_en("Import", "İçe Aktar")).size(Typography::CAPTION))
                     .padding([5, 10])
                     .style(
                         move |_, status| corten_theme::iced_styles::secondary_button_style(
@@ -2482,15 +2772,15 @@ impl CortenSettingsApp {
         let current_lang = self.appearance.language.to_lowercase();
         let lang_row1 = row![
             Self::segment_button(
-                "Türkçe (TR)",
-                current_lang.starts_with("tr"),
-                Message::SetLanguage("tr".into()),
-                palette
-            ),
-            Self::segment_button(
                 "English (EN)",
                 current_lang.starts_with("en"),
                 Message::SetLanguage("en".into()),
+                palette
+            ),
+            Self::segment_button(
+                "Türkçe (TR)",
+                current_lang.starts_with("tr"),
+                Message::SetLanguage("tr".into()),
                 palette
             ),
             Self::segment_button(
@@ -2530,12 +2820,15 @@ impl CortenSettingsApp {
         .spacing(Spacing::XS);
         let lang_card = Self::bento_card(
             Icon::GLOBE,
-            "Masaüstü Dili",
-            Some("7 Dil Desteği"),
+            lang.tr_en("Desktop Language", "Masaüstü Dili"),
+            Some(lang.tr_en("7 Languages", "7 Dil Desteği")),
             column![
-                text("Panel, bildirimler, bileşenler ve sistem arayüzü için varsayılan dil")
-                    .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Default language for panel, notifications, widgets, and system UI",
+                    "Panel, bildirimler, bileşenler ve sistem arayüzü için varsayılan dil",
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
                 lang_row1,
                 lang_row2,
             ]
@@ -2545,11 +2838,20 @@ impl CortenSettingsApp {
 
         column![
             heading,
-            Self::section_header("SİSTEM TEMASI & RENK PALETİ", palette),
+            Self::section_header(
+                lang.tr_en(
+                    "SYSTEM THEME & COLOR PALETTE",
+                    "SİSTEM TEMASI & RENK PALETİ"
+                ),
+                palette,
+            ),
             theme_group,
-            Self::section_header("DİL VE BÖLGE", palette),
+            Self::section_header(lang.tr_en("LANGUAGE & REGION", "DİL VE BÖLGE"), palette,),
             lang_card,
-            Self::section_header("MASAÜSTÜ DUVAR KÂĞIDI", palette),
+            Self::section_header(
+                lang.tr_en("DESKTOP WALLPAPER", "MASAÜSTÜ DUVAR KÂĞIDI"),
+                palette,
+            ),
             wp_group,
         ]
         .spacing(Spacing::MD)
@@ -2557,14 +2859,18 @@ impl CortenSettingsApp {
     }
 
     fn view_panel(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Panel ve Dock")
+            text(lang.tr_en("Panel & Dock", "Panel ve Dock"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Masaüstü dock konumunu, kapsül geometrisini ve sistem çekmecesi modüllerini yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure desktop dock position, capsule geometry, and system tray modules",
+                "Masaüstü dock konumunu, kapsül geometrisini ve sistem çekmecesi modüllerini yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -2679,14 +2985,21 @@ impl CortenSettingsApp {
 
         let sim_stage_content = column![
             row![
-                text("3 Modüler Adacık Dock Önizlemesi")
-                    .size(11.0)
-                    .font(NOTO_SANS_MEDIUM)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "3-Island Modular Dock Preview",
+                    "3 Modüler Adacık Dock Önizlemesi",
+                ))
+                .size(11.0)
+                .font(NOTO_SANS_MEDIUM)
+                .color(palette.text_muted.to_iced()),
                 horizontal_space(),
-                text(if is_top { "Üst Kenar" } else { "Alt Kenar" })
-                    .size(10.5)
-                    .color(palette.primary.to_iced()),
+                text(if is_top {
+                    lang.tr_en("Top Edge", "Üst Kenar")
+                } else {
+                    lang.tr_en("Bottom Edge", "Alt Kenar")
+                })
+                .size(10.5)
+                .color(palette.primary.to_iced()),
             ]
             .width(Length::Fill)
             .align_y(Alignment::Center),
@@ -2703,13 +3016,13 @@ impl CortenSettingsApp {
         // ==================== BENTO CARDS ====================
         let pos_control = row![
             Self::segment_button(
-                "Üst Panel",
+                lang.tr_en("Top Panel", "Üst Panel"),
                 is_top,
                 Message::SetPanelPosition(PanelPositionChoice::Top),
                 palette,
             ),
             Self::segment_button(
-                "Alt Dock",
+                lang.tr_en("Bottom Dock", "Alt Dock"),
                 !is_top,
                 Message::SetPanelPosition(PanelPositionChoice::Bottom),
                 palette,
@@ -2730,24 +3043,33 @@ impl CortenSettingsApp {
 
         let layout_bento = Self::bento_card(
             Icon::MONITOR,
-            "Yerleşim ve Davranış",
+            lang.tr_en("Layout & Behavior", "Yerleşim ve Davranış"),
             None,
             column![
                 Self::setting_item(
-                    "Panel Konumu",
-                    "Dock'un ekranın üstünde mi yoksa alt kenarında mı duracağını seçin",
+                    lang.tr_en("Panel Position", "Panel Konumu"),
+                    lang.tr_en(
+                        "Choose whether the dock sits on the top or bottom edge",
+                        "Dock'un ekranın üstünde mi yoksa alt kenarında mı duracağını seçin",
+                    ),
                     pos_control,
                     palette,
                 ),
                 Self::setting_item(
-                    "Otomatik Gizlenme (Autohide)",
-                    "Pencereler yaklaştığında ekran alanını artırmak için dock'u gizle",
+                    lang.tr_en("Auto-Hide", "Otomatik Gizlenme (Autohide)"),
+                    lang.tr_en(
+                        "Hide the dock when windows approach to maximize screen space",
+                        "Pencereler yaklaştığında ekran alanını artırmak için dock'u gizle",
+                    ),
                     autohide_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Başlatıcı Düğmesi",
-                    "Sol adacıkta Corten Başlatıcı kısayol düğmesini göster",
+                    lang.tr_en("Launcher Button", "Başlatıcı Düğmesi"),
+                    lang.tr_en(
+                        "Show the Corten Launcher shortcut button on the left island",
+                        "Sol adacıkta Corten Başlatıcı kısayol düğmesini göster",
+                    ),
                     launcher_cb,
                     palette,
                 ),
@@ -2762,14 +3084,19 @@ impl CortenSettingsApp {
     }
 
     fn view_launcher(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Uygulama Başlatıcı ve Spotlight")
-                .size(Typography::TITLE)
-                .font(NOTO_SANS_BOLD)
-                .color(palette.text_primary.to_iced()),
-            text(
-                "Spotlight boyutlarını, başlatıcı stilini ve sistem pano yöneticisini yapılandırın"
-            )
+            text(lang.tr_en(
+                "Application Launcher & Spotlight",
+                "Uygulama Başlatıcı ve Spotlight",
+            ))
+            .size(Typography::TITLE)
+            .font(NOTO_SANS_BOLD)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "Configure Spotlight dimensions, launcher style, and system clipboard manager",
+                "Spotlight boyutlarını, başlatıcı stilini ve sistem pano yöneticisini yapılandırın",
+            ))
             .size(Typography::CAPTION)
             .color(palette.text_muted.to_iced()),
         ]
@@ -2787,7 +3114,7 @@ impl CortenSettingsApp {
                     .color(palette.text_primary.to_iced()),
                 horizontal_space(),
                 container(
-                    text("↵ Çalıştır")
+                    text(lang.tr_en("↵ Launch", "↵ Çalıştır"))
                         .size(10.0)
                         .color(palette.primary.to_iced())
                 )
@@ -2832,16 +3159,21 @@ impl CortenSettingsApp {
         let hero_canvas = Self::hero_stage(
             column![
                 row![
-                    text("Canlı Başlatıcı & Arama Simülatörü")
-                        .size(11.0)
-                        .font(NOTO_SANS_MEDIUM)
-                        .color(palette.text_muted.to_iced()),
+                    text(lang.tr_en(
+                        "Live Launcher & Search Simulator",
+                        "Canlı Başlatıcı & Arama Simülatörü",
+                    ))
+                    .size(11.0)
+                    .font(NOTO_SANS_MEDIUM)
+                    .color(palette.text_muted.to_iced()),
                     horizontal_space(),
                     container(
                         text(match self.launcher.style.as_str() {
-                            "startmenu" => "Stil: Başlat Menüsü",
-                            "dashboard" => "Stil: Uygulama Panosu",
-                            _ => "Stil: Spotlight",
+                            "startmenu" => lang.tr_en("Style: Start Menu", "Stil: Başlat Menüsü"),
+                            "dashboard" => {
+                                lang.tr_en("Style: App Dashboard", "Stil: Uygulama Panosu")
+                            }
+                            _ => lang.tr_en("Style: Spotlight", "Stil: Spotlight"),
                         })
                         .size(10.0)
                         .color(palette.primary.to_iced())
@@ -2882,13 +3214,13 @@ impl CortenSettingsApp {
         // ==================== BENTO CARDS ====================
         let width_control = row![
             Self::segment_button(
-                "600px (Standart)",
+                lang.tr_en("600px (Standard)", "600px (Standart)"),
                 self.launcher.width == 600,
                 Message::SetLauncherWidth(600),
                 palette,
             ),
             Self::segment_button(
-                "750px (Geniş)",
+                lang.tr_en("750px (Wide)", "750px (Geniş)"),
                 self.launcher.width == 750,
                 Message::SetLauncherWidth(750),
                 palette,
@@ -2898,7 +3230,7 @@ impl CortenSettingsApp {
 
         let style_control = row![
             Self::segment_button(
-                "Başlat Menüsü",
+                lang.tr_en("Start Menu", "Başlat Menüsü"),
                 self.launcher.style == "startmenu",
                 Message::SetLauncherDefaultStyle("startmenu".into()),
                 palette,
@@ -2910,7 +3242,7 @@ impl CortenSettingsApp {
                 palette,
             ),
             Self::segment_button(
-                "Uygulama Panosu",
+                lang.tr_en("App Dashboard", "Uygulama Panosu"),
                 self.launcher.style == "dashboard",
                 Message::SetLauncherDefaultStyle("dashboard".into()),
                 palette,
@@ -2920,18 +3252,27 @@ impl CortenSettingsApp {
 
         let style_bento = Self::bento_card(
             Icon::SEARCH,
-            "Başlatıcı Stili & Pencere Boyutu",
-            Some("Arama"),
+            lang.tr_en(
+                "Launcher Style & Window Size",
+                "Başlatıcı Stili & Pencere Boyutu",
+            ),
+            Some(lang.tr_en("Search", "Arama")),
             column![
                 Self::setting_item(
-                    "Varsayılan Başlatıcı Stili",
-                    "Kompakt Başlat Menüsü, Spotlight veya tam ekran Uygulama Panosu seçimi",
+                    lang.tr_en("Default Launcher Style", "Varsayılan Başlatıcı Stili"),
+                    lang.tr_en(
+                        "Choose between compact Start Menu, Spotlight, or full-screen App Dashboard",
+                        "Kompakt Başlat Menüsü, Spotlight veya tam ekran Uygulama Panosu seçimi",
+                    ),
                     style_control,
                     palette,
                 ),
                 Self::setting_item(
-                    "Spotlight Genişliği",
-                    "Ortalanmış Spotlight arama penceresinin piksel genişliği",
+                    lang.tr_en("Spotlight Width", "Spotlight Genişliği"),
+                    lang.tr_en(
+                        "Pixel width of the centered Spotlight search window",
+                        "Ortalanmış Spotlight arama penceresinin piksel genişliği",
+                    ),
                     width_control,
                     palette,
                 ),
@@ -2948,19 +3289,19 @@ impl CortenSettingsApp {
 
         let clip_limit_control = row![
             Self::segment_button(
-                "25 Öğe",
+                lang.tr_en("25 Items", "25 Öğe"),
                 self.launcher.clipboard_history_limit == 25,
                 Message::SetClipboardLimit(25),
                 palette,
             ),
             Self::segment_button(
-                "50 Öğe",
+                lang.tr_en("50 Items", "50 Öğe"),
                 self.launcher.clipboard_history_limit == 50,
                 Message::SetClipboardLimit(50),
                 palette,
             ),
             Self::segment_button(
-                "100 Öğe",
+                lang.tr_en("100 Items", "100 Öğe"),
                 self.launcher.clipboard_history_limit == 100,
                 Message::SetClipboardLimit(100),
                 palette,
@@ -2970,18 +3311,27 @@ impl CortenSettingsApp {
 
         let clip_bento = Self::bento_card(
             Icon::CLIPBOARD,
-            "Pano Yöneticisi Entegrasyonu (Super+V)",
-            Some("Pano"),
+            lang.tr_en(
+                "Clipboard Manager Integration (Super+V)",
+                "Pano Yöneticisi Entegrasyonu (Super+V)",
+            ),
+            Some(lang.tr_en("Clipboard", "Pano")),
             column![
                 Self::setting_item(
-                    "Pano Geçmişini Etkinleştir",
-                    "Kopyalanan metin ve görsellerin pano geçmişine kaydedilmesini sağlar",
+                    lang.tr_en("Enable Clipboard History", "Pano Geçmişini Etkinleştir"),
+                    lang.tr_en(
+                        "Saves copied text and images to your clipboard history",
+                        "Kopyalanan metin ve görsellerin pano geçmişine kaydedilmesini sağlar",
+                    ),
                     clip_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Pano Geçmişi Derinliği",
-                    "Panoda saklanacak maksimum metin ve görsel kopyalama sayısı",
+                    lang.tr_en("Clipboard History Depth", "Pano Geçmişi Derinliği"),
+                    lang.tr_en(
+                        "Maximum number of copied text and image entries to retain",
+                        "Panoda saklanacak maksimum metin ve görsel kopyalama sayısı",
+                    ),
                     clip_limit_control,
                     palette,
                 ),
@@ -2996,14 +3346,18 @@ impl CortenSettingsApp {
     }
 
     fn view_widgets(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Masaüstü Bileşenleri")
+            text(lang.tr_en("Desktop Widgets", "Masaüstü Bileşenleri"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Bento masaüstü bileşenlerini ve ekran kenarı yerleşimini yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure Bento desktop widgets and screen edge placement",
+                "Bento masaüstü bileşenlerini ve ekran kenarı yerleşimini yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -3045,13 +3399,13 @@ impl CortenSettingsApp {
 
         let pos_control = row![
             Self::segment_button(
-                "Sağ Kenar",
+                lang.tr_en("Right Edge", "Sağ Kenar"),
                 !is_left,
                 Message::SetWidgetPosition(WidgetsPositionChoice::TopRight),
                 palette,
             ),
             Self::segment_button(
-                "Sol Kenar",
+                lang.tr_en("Left Edge", "Sol Kenar"),
                 is_left,
                 Message::SetWidgetPosition(WidgetsPositionChoice::TopLeft),
                 palette,
@@ -3112,13 +3466,20 @@ impl CortenSettingsApp {
             bento_stack = bento_stack.push(mini_card("CPU / RAM / GPU", false));
         }
         if self.widgets.music_enabled {
-            bento_stack = bento_stack.push(mini_card("Medya Oynatıcı", true));
+            bento_stack = bento_stack.push(mini_card(
+                lang.tr_en("Media Player", "Medya Oynatıcı"),
+                true,
+            ));
         }
         if self.widgets.network_enabled {
-            bento_stack = bento_stack.push(mini_card("Ağ Telemetrisi", false));
+            bento_stack = bento_stack.push(mini_card(
+                lang.tr_en("Network Telemetry", "Ağ Telemetrisi"),
+                false,
+            ));
         }
         if self.widgets.scratchpad_enabled {
-            bento_stack = bento_stack.push(mini_card("Hızlı Notlar", false));
+            bento_stack =
+                bento_stack.push(mini_card(lang.tr_en("Quick Notes", "Hızlı Notlar"), false));
         }
 
         let desktop_sim = container(if is_left {
@@ -3140,14 +3501,17 @@ impl CortenSettingsApp {
         let hero = Self::hero_stage(
             column![
                 row![
-                    text("Bento Kenar Paneli Önizlemesi")
+                    text(lang.tr_en("Bento Sidebar Preview", "Bento Kenar Paneli Önizlemesi",))
                         .size(11.0)
                         .font(NOTO_SANS_MEDIUM)
                         .color(palette.text_muted.to_iced()),
                     horizontal_space(),
-                    text(format!("{active_count} aktif bileşen"))
-                        .size(10.5)
-                        .color(palette.primary.to_iced()),
+                    text(format!(
+                        "{active_count} {}",
+                        lang.tr_en("active widgets", "aktif bileşen")
+                    ))
+                    .size(10.5)
+                    .color(palette.primary.to_iced()),
                 ]
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
@@ -3159,11 +3523,14 @@ impl CortenSettingsApp {
 
         let bento_layout = Self::bento_card(
             Icon::MONITOR,
-            "Konum",
+            lang.tr_en("Position", "Konum"),
             None,
             column![Self::setting_item(
-                "Bileşen Kenarı",
-                "Bento sütununun ekranın sağında mı yoksa solunda mı yer alacağını seçin",
+                lang.tr_en("Widget Edge", "Bileşen Kenarı"),
+                lang.tr_en(
+                    "Choose whether the Bento column sits on the right or left edge",
+                    "Bento sütununun ekranın sağında mı yoksa solunda mı yer alacağını seçin",
+                ),
                 pos_control,
                 palette,
             )]
@@ -3173,42 +3540,63 @@ impl CortenSettingsApp {
 
         let bento_toggles = Self::bento_card(
             Icon::LAYOUT_GRID,
-            "Bileşenler",
+            lang.tr_en("Widgets", "Bileşenler"),
             None,
             column![
                 Self::setting_item(
-                    "Dijital Saat",
-                    "Üst sırada kompakt saat ve tarih kartı",
+                    lang.tr_en("Digital Clock", "Dijital Saat"),
+                    lang.tr_en(
+                        "Compact clock and date card at the top",
+                        "Üst sırada kompakt saat ve tarih kartı",
+                    ),
                     clock_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Hava Durumu",
-                    "Gerçek zamanlı sıcaklık ve atmosfer tahmini",
+                    lang.tr_en("Weather", "Hava Durumu"),
+                    lang.tr_en(
+                        "Real-time temperature and atmospheric forecast",
+                        "Gerçek zamanlı sıcaklık ve atmosfer tahmini",
+                    ),
                     weather_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Sistem İzleyici (CPU / RAM / GPU)",
-                    "Canlı donanım göstergeleri (tıklayınca Sistem Monitörünü açar)",
+                    lang.tr_en(
+                        "System Monitor (CPU / RAM / GPU)",
+                        "Sistem İzleyici (CPU / RAM / GPU)",
+                    ),
+                    lang.tr_en(
+                        "Live hardware gauges (click to open System Monitor)",
+                        "Canlı donanım göstergeleri (tıklayınca Sistem Monitörünü açar)",
+                    ),
                     sysinfo_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Medya Oynatıcı (MPRIS)",
-                    "Spotify, Brave ve diğer oynatıcılarla canlı senkronizasyon",
+                    lang.tr_en("Media Player (MPRIS)", "Medya Oynatıcı (MPRIS)"),
+                    lang.tr_en(
+                        "Live sync with Spotify, Brave, and other media players",
+                        "Spotify, Brave ve diğer oynatıcılarla canlı senkronizasyon",
+                    ),
                     music_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Ağ Telemetrisi",
-                    "Anlık indirme ve yükleme hızı",
+                    lang.tr_en("Network Telemetry", "Ağ Telemetrisi"),
+                    lang.tr_en(
+                        "Real-time download and upload throughput",
+                        "Anlık indirme ve yükleme hızı",
+                    ),
                     net_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Hızlı Notlar",
-                    "Masaüstünde kalıcı kısa notlar",
+                    lang.tr_en("Quick Notes", "Hızlı Notlar"),
+                    lang.tr_en(
+                        "Persistent scratchpad notes on your desktop",
+                        "Masaüstünde kalıcı kısa notlar",
+                    ),
                     scratchpad_cb,
                     palette,
                 ),
@@ -3223,29 +3611,33 @@ impl CortenSettingsApp {
     }
 
     fn view_input(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Klavye ve Fare")
+            text(lang.tr_en("Keyboard & Mouse", "Klavye ve Fare"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Klavye düzenini, touchpad hareketlerini, tuş dönüşümlerini ve dokunmatik girişleri yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure keyboard layout, touchpad gestures, key remapping, and touch input",
+                "Klavye düzenini, touchpad hareketlerini, tuş dönüşümlerini ve dokunmatik girişleri yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
         let is_tr = self.input.keyboard_layout == "tr";
         let layout_control = row![
             Self::segment_button(
-                "Türkçe (TR-Q)",
-                is_tr,
-                Message::SetKeyboardLayout("tr".into()),
+                lang.tr_en("English (US)", "İngilizce (US)"),
+                !is_tr,
+                Message::SetKeyboardLayout("us".into()),
                 palette,
             ),
             Self::segment_button(
-                "İngilizce (US)",
-                !is_tr,
-                Message::SetKeyboardLayout("us".into()),
+                lang.tr_en("Turkish (TR-Q)", "Türkçe (TR-Q)"),
+                is_tr,
+                Message::SetKeyboardLayout("tr".into()),
                 palette,
             ),
         ]
@@ -3277,14 +3669,21 @@ impl CortenSettingsApp {
                 row![
                     row![
                         text(Icon::KEYBOARD).font(LUCIDE_FONT).size(16).color(palette.primary.to_iced()),
-                        text("GİRİŞ AYGITLARI & DONANIM SÜRÜCÜSÜ")
+                        text(lang.tr_en(
+                            "INPUT DEVICES & HARDWARE DRIVER",
+                            "GİRİŞ AYGITLARI & DONANIM SÜRÜCÜSÜ",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
                     ].spacing(Spacing::XS).align_y(Alignment::Center),
                     horizontal_space(),
                     container(
-                        text(if is_tr { "XKB: TR-Q Türkçe" } else { "XKB: US English" })
+                        text(if is_tr {
+                            lang.tr_en("XKB: TR-Q Turkish", "XKB: TR-Q Türkçe")
+                        } else {
+                            "XKB: US English"
+                        })
                             .size(Typography::CAPTION)
                             .color(palette.primary.to_iced())
                     )
@@ -3295,7 +3694,11 @@ impl CortenSettingsApp {
                         ..Default::default()
                     }),
                     container(
-                        text(if self.input.natural_scrolling { "Doğal Kaydırma: Açık" } else { "Standart Kaydırma" })
+                        text(if self.input.natural_scrolling {
+                            lang.tr_en("Natural Scrolling: On", "Doğal Kaydırma: Açık")
+                        } else {
+                            lang.tr_en("Standard Scrolling", "Standart Kaydırma")
+                        })
                             .size(Typography::CAPTION)
                             .color(palette.text_primary.to_iced())
                     )
@@ -3310,7 +3713,10 @@ impl CortenSettingsApp {
                 .width(Length::Fill),
                 vertical_space().height(Spacing::XS),
                 row![
-                    text("libinput üzerinden donanım tabanlı parmak jestleri ve düşük gecikmeli Wayland klavye girişleri işlenmektedir.")
+                    text(lang.tr_en(
+                        "Hardware-backed multi-finger gestures and low-latency Wayland keyboard input processed via libinput.",
+                        "libinput üzerinden donanım tabanlı parmak jestleri ve düşük gecikmeli Wayland klavye girişleri işlenmektedir.",
+                    ))
                         .size(Typography::BODY_SM)
                         .color(palette.text_muted.to_iced()),
                 ],
@@ -3321,24 +3727,36 @@ impl CortenSettingsApp {
 
         let bento_keyboard = Self::bento_card(
             Icon::KEYBOARD,
-            "Klavye Yapılandırması",
+            lang.tr_en("Keyboard Configuration", "Klavye Yapılandırması"),
             Some("XKB"),
             column![
                 Self::setting_item(
-                    "Klavye Düzeni",
-                    "Terminal ve uygulamalarda yazım için geçerli XKB düzeni",
+                    lang.tr_en("Keyboard Layout", "Klavye Düzeni"),
+                    lang.tr_en(
+                        "Active XKB layout used across terminals and apps",
+                        "Terminal ve uygulamalarda yazım için geçerli XKB düzeni",
+                    ),
                     layout_control,
                     palette,
                 ),
                 Self::setting_item(
-                    "CapsLock tuşunu Control / Esc yap",
-                    "Hızlı terminal ve Vim iş akışları için ergonomik tuş eşlemesi",
+                    lang.tr_en(
+                        "Remap CapsLock to Control / Esc",
+                        "CapsLock tuşunu Control / Esc yap",
+                    ),
+                    lang.tr_en(
+                        "Ergonomic key mapping for fast terminal and Vim workflows",
+                        "Hızlı terminal ve Vim iş akışları için ergonomik tuş eşlemesi",
+                    ),
                     caps_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Sanal Ekran Klavyesi",
-                    "Kilit ekranında ve dokunmatik ekranlarda sanal klavye",
+                    lang.tr_en("On-Screen Virtual Keyboard", "Sanal Ekran Klavyesi"),
+                    lang.tr_en(
+                        "Virtual keyboard on the lock screen and touch displays",
+                        "Kilit ekranında ve dokunmatik ekranlarda sanal klavye",
+                    ),
                     vkey_cb,
                     palette,
                 ),
@@ -3349,18 +3767,24 @@ impl CortenSettingsApp {
 
         let bento_pointer = Self::bento_card(
             Icon::MONITOR,
-            "İşaretçi & Dokunmatik Yüzey",
+            lang.tr_en("Pointer & Touchpad", "İşaretçi & Dokunmatik Yüzey"),
             Some("libinput"),
             column![
                 Self::setting_item(
-                    "Doğal Kaydırma (Natural Scrolling)",
-                    "Touchpad ve fare tekerinde parmak hareketini takip et",
+                    lang.tr_en("Natural Scrolling", "Doğal Kaydırma (Natural Scrolling)"),
+                    lang.tr_en(
+                        "Follow finger direction on touchpad and scroll wheel",
+                        "Touchpad ve fare tekerinde parmak hareketini takip et",
+                    ),
                     natural_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Dokunarak Tıklama (Tap to Click)",
-                    "Touchpad yüzeyine hafifçe dokunarak birincil tıklama yap",
+                    lang.tr_en("Tap to Click", "Dokunarak Tıklama (Tap to Click)"),
+                    lang.tr_en(
+                        "Lightly tap the touchpad surface for primary click",
+                        "Touchpad yüzeyine hafifçe dokunarak birincil tıklama yap",
+                    ),
                     tap_cb,
                     palette,
                 ),
@@ -3371,19 +3795,19 @@ impl CortenSettingsApp {
 
         let swipe3_ctrl = row![
             Self::segment_button(
-                "Çalışma Alanı",
+                lang.tr_en("Workspace", "Çalışma Alanı"),
                 self.input.swipe_3_fingers == "workspace",
                 Message::SetSwipe3Fingers("workspace".into()),
                 palette,
             ),
             Self::segment_button(
-                "Genel Bakış",
+                lang.tr_en("Overview", "Genel Bakış"),
                 self.input.swipe_3_fingers == "overview",
                 Message::SetSwipe3Fingers("overview".into()),
                 palette,
             ),
             Self::segment_button(
-                "Tam Ekran",
+                lang.tr_en("Fullscreen", "Tam Ekran"),
                 self.input.swipe_3_fingers == "maximize",
                 Message::SetSwipe3Fingers("maximize".into()),
                 palette,
@@ -3393,19 +3817,19 @@ impl CortenSettingsApp {
 
         let swipe4_ctrl = row![
             Self::segment_button(
-                "Genel Bakış",
+                lang.tr_en("Overview", "Genel Bakış"),
                 self.input.swipe_4_fingers == "overview",
                 Message::SetSwipe4Fingers("overview".into()),
                 palette,
             ),
             Self::segment_button(
-                "Uygulama Panosu",
+                lang.tr_en("App Dashboard", "Uygulama Panosu"),
                 self.input.swipe_4_fingers == "dashboard",
                 Message::SetSwipe4Fingers("dashboard".into()),
                 palette,
             ),
             Self::segment_button(
-                "Oyun Modu",
+                lang.tr_en("Game Mode", "Oyun Modu"),
                 self.input.swipe_4_fingers == "game-mode",
                 Message::SetSwipe4Fingers("game-mode".into()),
                 palette,
@@ -3415,19 +3839,19 @@ impl CortenSettingsApp {
 
         let tablet_curve_ctrl = row![
             Self::segment_button(
-                "Yumuşak",
+                lang.tr_en("Soft", "Yumuşak"),
                 self.input.tablet_pressure_curve == "soft",
                 Message::SetTabletPressureCurve("soft".into()),
                 palette,
             ),
             Self::segment_button(
-                "Doğrusal",
+                lang.tr_en("Linear", "Doğrusal"),
                 self.input.tablet_pressure_curve == "linear",
                 Message::SetTabletPressureCurve("linear".into()),
                 palette,
             ),
             Self::segment_button(
-                "Sert",
+                lang.tr_en("Firm", "Sert"),
                 self.input.tablet_pressure_curve == "firm",
                 Message::SetTabletPressureCurve("firm".into()),
                 palette,
@@ -3443,30 +3867,51 @@ impl CortenSettingsApp {
 
         let bento_gestures_and_tablet = Self::bento_card(
             Icon::ACTIVITY,
-            "Çoklu Parmak Jestleri & Grafik Tableti (Wacom)",
-            Some("Jest & Kalem"),
+            lang.tr_en(
+                "Multi-Finger Gestures & Graphics Tablet (Wacom)",
+                "Çoklu Parmak Jestleri & Grafik Tableti (Wacom)",
+            ),
+            Some(lang.tr_en("Gestures & Stylus", "Jest & Kalem")),
             column![
                 Self::setting_item(
-                    "3 Parmak Kaydırma Jesti",
-                    "Touchpad üzerinde 3 parmakla yatay/dikey kaydırma eylemi",
+                    lang.tr_en("3-Finger Swipe Gesture", "3 Parmak Kaydırma Jesti"),
+                    lang.tr_en(
+                        "Action for horizontal/vertical 3-finger swipe on touchpad",
+                        "Touchpad üzerinde 3 parmakla yatay/dikey kaydırma eylemi",
+                    ),
                     swipe3_ctrl,
                     palette,
                 ),
                 Self::setting_item(
-                    "4 Parmak Kaydırma Jesti",
-                    "Touchpad üzerinde 4 parmakla kaydırma eylemi",
+                    lang.tr_en("4-Finger Swipe Gesture", "4 Parmak Kaydırma Jesti"),
+                    lang.tr_en(
+                        "Action for 4-finger swipe on touchpad",
+                        "Touchpad üzerinde 4 parmakla kaydırma eylemi",
+                    ),
                     swipe4_ctrl,
                     palette,
                 ),
                 Self::setting_item(
-                    "Grafik Tableti Kalem Basınç Eğrisi",
-                    "zwp_tablet_v2 kalem ucu basınç hassasiyeti kalibrasyonu",
+                    lang.tr_en(
+                        "Graphics Tablet Pen Pressure Curve",
+                        "Grafik Tableti Kalem Basınç Eğrisi",
+                    ),
+                    lang.tr_en(
+                        "zwp_tablet_v2 stylus tip pressure sensitivity curve",
+                        "zwp_tablet_v2 kalem ucu basınç hassasiyeti kalibrasyonu",
+                    ),
                     tablet_curve_ctrl,
                     palette,
                 ),
                 Self::setting_item(
-                    "Sol El Tablet Modu (180° Döndürme)",
-                    "Çizim tableti çalışma alanını sol el kullanımı için ters çevir",
+                    lang.tr_en(
+                        "Left-Handed Tablet Mode (180° Rotation)",
+                        "Sol El Tablet Modu (180° Döndürme)",
+                    ),
+                    lang.tr_en(
+                        "Invert drawing tablet work area for left-handed use",
+                        "Çizim tableti çalışma alanını sol el kullanımı için ters çevir",
+                    ),
                     tablet_lh_cb,
                     palette,
                 ),
@@ -3491,13 +3936,17 @@ impl CortenSettingsApp {
     }
 
     fn view_displays(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Ekranlar")
+            text(lang.tr_en("Displays", "Ekranlar"))
                 .size(Typography::TITLE)
                 .color(palette.text_primary.to_iced()),
-            text("Ekran ölçeğini, yenileme hızını ve görsel yerleşim düzenini yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure display scale, refresh rate, and visual layout arrangement",
+                "Ekran ölçeğini, yenileme hızını ve görsel yerleşim düzenini yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -3515,11 +3964,15 @@ impl CortenSettingsApp {
         let is_disp1_selected = self.selected_display == 0;
         let is_disp2_selected = self.selected_display == 1;
 
-        let disp1_label = format!("{} (Aktif)", disp1_name);
+        let disp1_label = format!("{} ({})", disp1_name, lang.tr_en("Active", "Aktif"));
         let disp2_label = if detected.get(1).map(|d| d.is_connected).unwrap_or(false) {
-            format!("{} (Bağlı)", disp2_name)
+            format!("{} ({})", disp2_name, lang.tr_en("Connected", "Bağlı"))
         } else {
-            format!("{} (Bağlı Değil)", disp2_name)
+            format!(
+                "{} ({})",
+                disp2_name,
+                lang.tr_en("Disconnected", "Bağlı Değil")
+            )
         };
 
         let disp1_card = button(
@@ -3548,9 +4001,13 @@ impl CortenSettingsApp {
                     text(&self.displays.resolution)
                         .size(10.0)
                         .color(palette.text_muted.to_iced()),
-                    text(format!("Ölçek: %{}", self.displays.scale_pct))
-                        .size(10.0)
-                        .color(palette.text_muted.to_iced()),
+                    text(if lang == Language::Tr {
+                        format!("Ölçek: %{}", self.displays.scale_pct)
+                    } else {
+                        format!("Scale: {}%", self.displays.scale_pct)
+                    })
+                    .size(10.0)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(2)
                 .align_x(Alignment::Center),
@@ -3612,12 +4069,16 @@ impl CortenSettingsApp {
                     .spacing(Spacing::XS)
                     .align_y(Alignment::Center),
                     vertical_space().height(4),
-                    text("Harici Ekran")
+                    text(lang.tr_en("External Display", "Harici Ekran"))
                         .size(10.0)
                         .color(palette.text_muted.to_iced()),
-                    text(format!("Ölçek: %{}", self.displays.secondary_scale_pct))
-                        .size(10.0)
-                        .color(palette.text_muted.to_iced()),
+                    text(if lang == Language::Tr {
+                        format!("Ölçek: %{}", self.displays.secondary_scale_pct)
+                    } else {
+                        format!("Scale: {}%", self.displays.secondary_scale_pct)
+                    })
+                    .size(10.0)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(2)
                 .align_x(Alignment::Center),
@@ -3701,39 +4162,42 @@ impl CortenSettingsApp {
 
         let arranger_container = container(
             column![
-                text("Görsel Ekran Konumlandırma & KScreen Tuvali")
-                    .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Visual Display Arrangement & KScreen Canvas",
+                    "Görsel Ekran Konumlandırma & KScreen Tuvali",
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
                 container(visual_stage)
                     .center_x(Length::Fill)
                     .center_y(Length::Fixed(150.0)),
                 row![
                     Self::segment_button(
-                        "← Sol",
+                        lang.tr_en("← Left", "← Sol"),
                         self.displays.arrangement == "extend-left",
                         Message::SetDisplayArrangement("extend-left".into()),
                         palette,
                     ),
                     Self::segment_button(
-                        "Sağ →",
+                        lang.tr_en("Right →", "Sağ →"),
                         self.displays.arrangement == "extend-right",
                         Message::SetDisplayArrangement("extend-right".into()),
                         palette,
                     ),
                     Self::segment_button(
-                        "↑ Üst",
+                        lang.tr_en("↑ Above", "↑ Üst"),
                         self.displays.arrangement == "extend-above",
                         Message::SetDisplayArrangement("extend-above".into()),
                         palette,
                     ),
                     Self::segment_button(
-                        "↓ Alt",
+                        lang.tr_en("↓ Below", "↓ Alt"),
                         self.displays.arrangement == "extend-below",
                         Message::SetDisplayArrangement("extend-below".into()),
                         palette,
                     ),
                     Self::segment_button(
-                        "⇄ Ayna",
+                        lang.tr_en("⇄ Mirror", "⇄ Ayna"),
                         self.displays.arrangement == "mirror",
                         Message::SetDisplayArrangement("mirror".into()),
                         palette,
@@ -3743,24 +4207,28 @@ impl CortenSettingsApp {
                 .align_y(Alignment::Center),
                 vertical_space().height(4),
                 row![
-                    text(format!("Düşey Konum Ofseti: {} px", self.displays.offset_y))
-                        .size(11.0)
-                        .color(palette.text_muted.to_iced()),
+                    text(format!(
+                        "{}: {} px",
+                        lang.tr_en("Vertical Position Offset", "Düşey Konum Ofseti"),
+                        self.displays.offset_y
+                    ))
+                    .size(11.0)
+                    .color(palette.text_muted.to_iced()),
                     horizontal_space(),
                     Self::segment_button(
-                        "Üst (0 px)",
+                        lang.tr_en("Top (0 px)", "Üst (0 px)"),
                         self.displays.offset_y == 0,
                         Message::SetDisplayOffsetY(0),
                         palette,
                     ),
                     Self::segment_button(
-                        "Ortala (180 px)",
+                        lang.tr_en("Center (180 px)", "Ortala (180 px)"),
                         self.displays.offset_y == 180,
                         Message::SetDisplayOffsetY(180),
                         palette,
                     ),
                     Self::segment_button(
-                        "Alt (360 px)",
+                        lang.tr_en("Bottom (360 px)", "Alt (360 px)"),
                         self.displays.offset_y == 360,
                         Message::SetDisplayOffsetY(360),
                         palette,
@@ -3812,12 +4280,15 @@ impl CortenSettingsApp {
         ]
         .spacing(Spacing::XS);
 
-        let resolution_input = text_input("Örn. 1920x1080@60Hz", &self.displays.resolution)
-            .on_input(Message::SetDisplayResolution)
-            .padding([Spacing::SM, Spacing::MD])
-            .style(move |_, status| {
-                corten_theme::iced_styles::corten_text_input_style(palette, status)
-            });
+        let resolution_input = text_input(
+            lang.tr_en("e.g. 1920x1080@60Hz", "Örn. 1920x1080@60Hz"),
+            &self.displays.resolution,
+        )
+        .on_input(Message::SetDisplayResolution)
+        .padding([Spacing::SM, Spacing::MD])
+        .style(move |_, status| {
+            corten_theme::iced_styles::corten_text_input_style(palette, status)
+        });
 
         let night_light_cb = Self::pill_switch(
             self.displays.night_light,
@@ -3844,13 +4315,13 @@ impl CortenSettingsApp {
             corten_services::color_management::ColorSpace::parse_str(&self.displays.color_space);
         let color_space_picker = row![
             Self::segment_button(
-                "sRGB (Standart)",
+                lang.tr_en("sRGB (Standard)", "sRGB (Standart)"),
                 cur_cs == corten_services::color_management::ColorSpace::Srgb,
                 Message::SetDisplayColorSpace("srgb".into()),
                 palette,
             ),
             Self::segment_button(
-                "DCI-P3 (Geniş Gamut)",
+                lang.tr_en("DCI-P3 (Wide Gamut)", "DCI-P3 (Geniş Gamut)"),
                 cur_cs == corten_services::color_management::ColorSpace::DciP3,
                 Message::SetDisplayColorSpace("dci-p3".into()),
                 palette,
@@ -3889,14 +4360,14 @@ impl CortenSettingsApp {
                 } else {
                     path.split('/')
                         .next_back()
-                        .unwrap_or("Özel Profil")
+                        .unwrap_or(lang.tr_en("Custom Profile", "Özel Profil"))
                         .to_string()
                 };
             row![
                 text(label)
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
-                button(text("Kaldır").size(11.0))
+                button(text(lang.tr_en("Remove", "Kaldır")).size(11.0))
                     .padding([4, 8])
                     .style(move |_, status| {
                         button::Style {
@@ -3921,10 +4392,13 @@ impl CortenSettingsApp {
             .align_y(Alignment::Center)
         } else {
             row![
-                text("Varsayılan Donanım Profili (EDID)")
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_muted.to_iced()),
-                button(text("Profil Yükle (.icc)").size(11.0))
+                text(lang.tr_en(
+                    "Default Hardware Profile (EDID)",
+                    "Varsayılan Donanım Profili (EDID)",
+                ))
+                .size(Typography::BODY_SM)
+                .color(palette.text_muted.to_iced()),
+                button(text(lang.tr_en("Load Profile (.icc)", "Profil Yükle (.icc)")).size(11.0))
                     .padding([4, 8])
                     .style(move |_, status| {
                         button::Style {
@@ -3990,30 +4464,54 @@ impl CortenSettingsApp {
 
         let bento_scale = Self::bento_card(
             Icon::MONITOR,
-            "Ekran Ölçeği & Çözünürlük",
+            lang.tr_en("Display Scale & Resolution", "Ekran Ölçeği & Çözünürlük"),
             Some("DRM / KMS"),
             column![
                 Self::setting_item(
-                    "Birincil Ekran Ölçeği (eDP-1 / Dizüstü)",
-                    "Dahili birincil ekranın kesirli arayüz ölçeğini ayarlayın",
+                    lang.tr_en(
+                        "Primary Display Scale (eDP-1 / Laptop)",
+                        "Birincil Ekran Ölçeği (eDP-1 / Dizüstü)",
+                    ),
+                    lang.tr_en(
+                        "Set fractional interface scaling for the built-in display",
+                        "Dahili birincil ekranın kesirli arayüz ölçeğini ayarlayın",
+                    ),
                     scale_control,
                     palette,
                 ),
                 Self::setting_item(
-                    "Çözünürlük ve Yenileme Hızı",
-                    "DRM tarafından desteklenen biçim: genişlik x yükseklik @ Hz",
+                    lang.tr_en(
+                        "Resolution & Refresh Rate",
+                        "Çözünürlük ve Yenileme Hızı",
+                    ),
+                    lang.tr_en(
+                        "DRM-supported format: width x height @ Hz",
+                        "DRM tarafından desteklenen biçim: genişlik x yükseklik @ Hz",
+                    ),
                     resolution_input,
                     palette,
                 ),
                 Self::setting_item(
-                    "İkincil Ekran Ölçeği (Harici)",
-                    "Çift ekran kurulumunda çıkışa özel bağımsız ölçek katsayısı",
+                    lang.tr_en(
+                        "Secondary Display Scale (External)",
+                        "İkincil Ekran Ölçeği (Harici)",
+                    ),
+                    lang.tr_en(
+                        "Per-output independent scale factor for dual-display setups",
+                        "Çift ekran kurulumunda çıkışa özel bağımsız ölçek katsayısı",
+                    ),
                     secondary_scale_control,
                     palette,
                 ),
                 Self::setting_item(
-                    "Otomatik Tam Ekran Oyun Modu",
-                    "Tam ekran oyunlarda VRR, Tearing, Direct Scanout ve blur kapatmayı otomatik etkinleştirir",
+                    lang.tr_en(
+                        "Auto Fullscreen Game Mode",
+                        "Otomatik Tam Ekran Oyun Modu",
+                    ),
+                    lang.tr_en(
+                        "Automatically enables VRR, Tearing, Direct Scanout, and blur bypass for fullscreen games",
+                        "Tam ekran oyunlarda VRR, Tearing, Direct Scanout ve blur kapatmayı otomatik etkinleştirir",
+                    ),
                     Self::pill_switch(
                         self.displays.auto_fullscreen_game_mode,
                         Message::ToggleAutoFullscreenGameMode(
@@ -4024,8 +4522,14 @@ impl CortenSettingsApp {
                     palette,
                 ),
                 Self::setting_item(
-                    "XWayland Keskin Ölçekleme (Force Zero Scaling)",
-                    "Kesirli ölçeklemede (%125/%150) eski X11 uygulamalarının bulanıklaşmasını önler",
+                    lang.tr_en(
+                        "XWayland Crisp Scaling (Force Zero Scaling)",
+                        "XWayland Keskin Ölçekleme (Force Zero Scaling)",
+                    ),
+                    lang.tr_en(
+                        "Prevents legacy X11 apps from looking blurry under fractional scaling (125%/150%)",
+                        "Kesirli ölçeklemede (%125/%150) eski X11 uygulamalarının bulanıklaşmasını önler",
+                    ),
                     Self::pill_switch(
                         self.displays.xwayland_force_zero_scaling,
                         Message::ToggleXwaylandZeroScaling(!self.displays.xwayland_force_zero_scaling),
@@ -4034,8 +4538,11 @@ impl CortenSettingsApp {
                     palette,
                 ),
                 Self::setting_item(
-                    "Ekran Parlaklığı",
-                    "Donanım arka aydınlatma parlaklığı kontrolü",
+                    lang.tr_en("Screen Brightness", "Ekran Parlaklığı"),
+                    lang.tr_en(
+                        "Hardware backlight brightness control",
+                        "Donanım arka aydınlatma parlaklığı kontrolü",
+                    ),
                     brightness_slider,
                     palette,
                 ),
@@ -4046,30 +4553,57 @@ impl CortenSettingsApp {
 
         let bento_refresh = Self::bento_card(
             Icon::SUN,
-            "Görüntüleme & Yenileme Teknolojileri",
-            Some("VRR & Gece Işığı"),
+            lang.tr_en(
+                "Display & Refresh Technologies",
+                "Görüntüleme & Yenileme Teknolojileri",
+            ),
+            Some(lang.tr_en("VRR & Night Light", "VRR & Gece Işığı")),
             column![
                 Self::setting_item(
-                    "Gece Işığı (Night Light - Mavi Işık Filtresi)",
-                    "Göz yorgunluğunu azaltmak için ekran renk sıcaklığını sıcak tonlara kaydır",
+                    lang.tr_en(
+                        "Night Light (Blue Light Filter)",
+                        "Gece Işığı (Night Light - Mavi Işık Filtresi)",
+                    ),
+                    lang.tr_en(
+                        "Shift display color temperature toward warm tones to reduce eye strain",
+                        "Göz yorgunluğunu azaltmak için ekran renk sıcaklığını sıcak tonlara kaydır",
+                    ),
                     night_light_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Otomatik Gün Batımı / Gece Işığı Zamanlayıcısı",
-                    "Günün saatine göre (19:00 - 07:00) mavi ışık filtresini otomatik olarak açıp kapatır",
+                    lang.tr_en(
+                        "Automatic Sunset / Night Light Schedule",
+                        "Otomatik Gün Batımı / Gece Işığı Zamanlayıcısı",
+                    ),
+                    lang.tr_en(
+                        "Automatically toggles the blue light filter based on time of day (19:00 - 07:00)",
+                        "Günün saatine göre (19:00 - 07:00) mavi ışık filtresini otomatik olarak açıp kapatır",
+                    ),
                     auto_night_light_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "VRR (FreeSync / Değişken Tazeleme Hızı)",
-                    "Desteklenen monitörlerde ekran yenileme hızını dinamik FPS ile senkronize eder",
+                    lang.tr_en(
+                        "VRR (FreeSync / Variable Refresh Rate)",
+                        "VRR (FreeSync / Değişken Tazeleme Hızı)",
+                    ),
+                    lang.tr_en(
+                        "Synchronizes monitor refresh rate dynamically with game FPS on supported panels",
+                        "Desteklenen monitörlerde ekran yenileme hızını dinamik FPS ile senkronize eder",
+                    ),
                     vrr_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Düşük Gecikmeli Oyun Modu (Tearing / V-Sync Bypass)",
-                    "Rekabetçi oyunlarda V-Sync giriş gecikmesini (input lag) tamamen ortadan kaldırır",
+                    lang.tr_en(
+                        "Low-Latency Game Mode (Tearing / V-Sync Bypass)",
+                        "Düşük Gecikmeli Oyun Modu (Tearing / V-Sync Bypass)",
+                    ),
+                    lang.tr_en(
+                        "Eliminates V-Sync input lag completely in competitive games",
+                        "Rekabetçi oyunlarda V-Sync giriş gecikmesini (input lag) tamamen ortadan kaldırır",
+                    ),
                     tearing_cb,
                     palette,
                 ),
@@ -4080,30 +4614,48 @@ impl CortenSettingsApp {
 
         let bento_color = Self::bento_card(
             Icon::DROPLET,
-            "Renk Yönetimi & HDR (Color Management)",
+            lang.tr_en(
+                "Color Management & HDR",
+                "Renk Yönetimi & HDR (Color Management)",
+            ),
             Some("Wayland Color v1"),
             column![
                 Self::setting_item(
-                    "Renk Uzayı ve Gamut (Color Space)",
-                    "Monitör panelinin renk kapsamı (sRGB / DCI-P3 / BT.2020)",
+                    lang.tr_en("Color Space & Gamut", "Renk Uzayı ve Gamut (Color Space)"),
+                    lang.tr_en(
+                        "Monitor panel color gamut (sRGB / DCI-P3 / BT.2020)",
+                        "Monitör panelinin renk kapsamı (sRGB / DCI-P3 / BT.2020)",
+                    ),
                     color_space_picker,
                     palette,
                 ),
                 Self::setting_item(
-                    "HDR10 / ST.2084 PQ Çıkışı",
-                    "10-bit SMPTE ST 2084 dinamik aralık ve geniş renk gamutu DRM metadata sinyali",
+                    lang.tr_en("HDR10 / ST.2084 PQ Output", "HDR10 / ST.2084 PQ Çıkışı"),
+                    lang.tr_en(
+                        "10-bit SMPTE ST 2084 high dynamic range and wide gamut DRM metadata signaling",
+                        "10-bit SMPTE ST 2084 dinamik aralık ve geniş renk gamutu DRM metadata sinyali",
+                    ),
                     hdr_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "HDR Tepe Parlaklığı (Peak Luminance)",
-                    "Monitör donanımının desteklediği maksimum tepe parlaklık düzeyi (cd/m²)",
+                    lang.tr_en("HDR Peak Luminance", "HDR Tepe Parlaklığı (Peak Luminance)"),
+                    lang.tr_en(
+                        "Maximum peak brightness supported by the monitor hardware (cd/m²)",
+                        "Monitör donanımının desteklediği maksimum tepe parlaklık düzeyi (cd/m²)",
+                    ),
                     max_luminance_slider,
                     palette,
                 ),
                 Self::setting_item(
-                    "Monitör ICC Kalibrasyon Profili",
-                    "Donanımsal renk doğruluğu ve ICC renk yönetim profili",
+                    lang.tr_en(
+                        "Monitor ICC Calibration Profile",
+                        "Monitör ICC Kalibrasyon Profili",
+                    ),
+                    lang.tr_en(
+                        "Hardware color accuracy and ICC color management profile",
+                        "Donanımsal renk doğruluğu ve ICC renk yönetim profili",
+                    ),
                     icc_status,
                     palette,
                 ),
@@ -4128,21 +4680,25 @@ impl CortenSettingsApp {
     }
 
     fn view_sound(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Ses ve Girişler")
+            text(lang.tr_en("Sound & Inputs", "Ses ve Girişler"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Ana ses düzeyini, stereo PipeWire yönlendirmesini ve mikrofon kayıt seviyesini yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure master volume, stereo PipeWire routing, and microphone gain",
+                "Ana ses düzeyini, stereo PipeWire yönlendirmesini ve mikrofon kayıt seviyesini yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
         let test_btn = button(
             row![
                 text(Icon::VOLUME).font(LUCIDE_FONT).size(13.0),
-                text("Sesi Test Et")
+                text(lang.tr_en("Test Sound", "Sesi Test Et"))
                     .size(Typography::CAPTION)
                     .font(NOTO_SANS_SEMIBOLD),
             ]
@@ -4184,9 +4740,13 @@ impl CortenSettingsApp {
                 .width(Length::Fixed(220.0))
                 .style(corten_theme::iced_styles::capsule_slider_style(palette)),
             container(
-                text(format!("%{}", self.sound.output_volume))
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_primary.to_iced())
+                text(if lang == Language::Tr {
+                    format!("%{}", self.sound.output_volume)
+                } else {
+                    format!("{}%", self.sound.output_volume)
+                })
+                .size(Typography::BODY_SM)
+                .color(palette.text_primary.to_iced())
             )
             .padding([2, 8])
             .style(move |_| container::Style {
@@ -4208,9 +4768,13 @@ impl CortenSettingsApp {
                 .width(Length::Fixed(220.0))
                 .style(corten_theme::iced_styles::capsule_slider_style(palette)),
             container(
-                text(format!("%{}", self.sound.input_volume))
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_primary.to_iced())
+                text(if lang == Language::Tr {
+                    format!("%{}", self.sound.input_volume)
+                } else {
+                    format!("{}%", self.sound.input_volume)
+                })
+                .size(Typography::BODY_SM)
+                .color(palette.text_primary.to_iced())
             )
             .padding([2, 8])
             .style(move |_| container::Style {
@@ -4234,7 +4798,10 @@ impl CortenSettingsApp {
         );
 
         let output_device = text_input(
-            "Varsayılan aygıt veya PipeWire node adı",
+            lang.tr_en(
+                "Default device or PipeWire node name",
+                "Varsayılan aygıt veya PipeWire node adı",
+            ),
             &self.sound.output_device,
         )
         .on_input(Message::SetOutputDevice)
@@ -4247,29 +4814,41 @@ impl CortenSettingsApp {
         // Output Group
         let out_vol_row = Self::settings_row(
             Some(Icon::VOLUME),
-            "Çıkış Ses Düzeyi",
-            Some("Varsayılan ses çıkışındaki ana sistem oynatma düzeyi"),
+            lang.tr_en("Output Volume", "Çıkış Ses Düzeyi"),
+            Some(lang.tr_en(
+                "Master system playback level on default audio output",
+                "Varsayılan ses çıkışındaki ana sistem oynatma düzeyi",
+            )),
             out_vol_slider,
             palette,
         );
         let mute_row = Self::settings_row(
             Some(Icon::VOLUME),
-            "Tüm Sesleri Sustur (Mute)",
-            Some("Tüm sistem ses çıkışını anında sessize al"),
+            lang.tr_en("Mute All Audio", "Tüm Sesleri Sustur (Mute)"),
+            Some(lang.tr_en(
+                "Immediately mute all system audio output",
+                "Tüm sistem ses çıkışını anında sessize al",
+            )),
             mute_cb,
             palette,
         );
         let dev_row = Self::settings_row(
             Some(Icon::MUSIC),
-            "Ses Çıkış Aygıtı",
-            Some("wpctl ile kullanılan varsayılan PipeWire ses aygıtı"),
+            lang.tr_en("Audio Output Device", "Ses Çıkış Aygıtı"),
+            Some(lang.tr_en(
+                "Default PipeWire audio sink used with wpctl",
+                "wpctl ile kullanılan varsayılan PipeWire ses aygıtı",
+            )),
             output_device,
             palette,
         );
         let test_row = Self::settings_row(
             Some(Icon::VOLUME),
-            "Hoparlör Testi",
-            Some("PipeWire ses çıkış kanalına stereo test sinyali gönder"),
+            lang.tr_en("Speaker Test", "Hoparlör Testi"),
+            Some(lang.tr_en(
+                "Send a stereo test chime to the PipeWire audio output",
+                "PipeWire ses çıkış kanalına stereo test sinyali gönder",
+            )),
             test_btn,
             palette,
         );
@@ -4279,8 +4858,11 @@ impl CortenSettingsApp {
         // Input Group
         let in_vol_row = Self::settings_row(
             Some(Icon::MIC),
-            "Mikrofon Giriş Düzeyi",
-            Some("Varsayılan ses kayıt seviyesi ve mikrofon giriş hassasiyeti"),
+            lang.tr_en("Microphone Input Level", "Mikrofon Giriş Düzeyi"),
+            Some(lang.tr_en(
+                "Default recording level and microphone input gain",
+                "Varsayılan ses kayıt seviyesi ve mikrofon giriş hassasiyeti",
+            )),
             in_vol_slider,
             palette,
         );
@@ -4288,9 +4870,21 @@ impl CortenSettingsApp {
 
         column![
             heading,
-            Self::section_header("SES ÇIKIŞI (HOPARLÖR & KULAKLIK)", palette),
+            Self::section_header(
+                lang.tr_en(
+                    "AUDIO OUTPUT (SPEAKERS & HEADPHONES)",
+                    "SES ÇIKIŞI (HOPARLÖR & KULAKLIK)",
+                ),
+                palette,
+            ),
             output_group,
-            Self::section_header("SES GİRİŞİ (MİKROFON & KAYIT)", palette),
+            Self::section_header(
+                lang.tr_en(
+                    "AUDIO INPUT (MICROPHONE & RECORDING)",
+                    "SES GİRİŞİ (MİKROFON & KAYIT)",
+                ),
+                palette,
+            ),
             input_group,
         ]
         .spacing(Spacing::MD)
@@ -4298,14 +4892,18 @@ impl CortenSettingsApp {
     }
 
     fn view_bluetooth(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Bluetooth Aygıtları")
+            text(lang.tr_en("Network & Bluetooth Devices", "Bluetooth Aygıtları"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Kablosuz çevre birimlerini, ses aygıtlarını, klavye ve fareleri yönetin")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Manage wireless peripherals, audio devices, VPN profiles, and Wi-Fi hotspot",
+                "Kablosuz çevre birimlerini, ses aygıtlarını, klavye ve fareleri yönetin",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -4326,14 +4924,21 @@ impl CortenSettingsApp {
                 row![
                     row![
                         text(Icon::WIFI).font(LUCIDE_FONT).size(16).color(palette.primary.to_iced()),
-                        text("KABLOSUZ BLUEZ BAĞLANTI MERKEZİ")
+                        text(lang.tr_en(
+                            "WIRELESS BLUEZ CONNECTION HUB",
+                            "KABLOSUZ BLUEZ BAĞLANTI MERKEZİ",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
                     ].spacing(Spacing::XS).align_y(Alignment::Center),
                     horizontal_space(),
                     container(
-                        text(if self.bluetooth_powered { "Adaptör Açık" } else { "Adaptör Kapalı" })
+                        text(if self.bluetooth_powered {
+                            lang.tr_en("Adapter On", "Adaptör Açık")
+                        } else {
+                            lang.tr_en("Adapter Off", "Adaptör Kapalı")
+                        })
                             .size(Typography::CAPTION)
                             .color(if self.bluetooth_powered { palette.primary.to_iced() } else { palette.text_muted.to_iced() })
                     )
@@ -4344,7 +4949,11 @@ impl CortenSettingsApp {
                         ..Default::default()
                     }),
                     container(
-                        text(format!("{} Bağlı Cihaz", connected_count))
+                        text(format!(
+                            "{} {}",
+                            connected_count,
+                            lang.tr_en("Connected Devices", "Bağlı Cihaz")
+                        ))
                             .size(Typography::CAPTION)
                             .color(palette.primary.to_iced())
                     )
@@ -4359,7 +4968,10 @@ impl CortenSettingsApp {
                 .width(Length::Fill),
                 vertical_space().height(Spacing::XS),
                 row![
-                    text("D-Bus org.bluez üzerinden donanım adaptörleriyle düşük gecikmeli eşleşme ve ses iletimi sağlanır.")
+                    text(lang.tr_en(
+                        "Provides low-latency pairing and audio streaming with hardware adapters over D-Bus org.bluez.",
+                        "D-Bus org.bluez üzerinden donanım adaptörleriyle düşük gecikmeli eşleşme ve ses iletimi sağlanır.",
+                    ))
                         .size(Typography::BODY_SM)
                         .color(palette.text_muted.to_iced()),
                 ],
@@ -4371,15 +4983,21 @@ impl CortenSettingsApp {
         let mut devices_col = column![].spacing(Spacing::SM);
         if !self.bluetooth_powered {
             devices_col = devices_col.push(
-                text("Bluetooth kapalı. Aygıtları görmek ve bağlanmak için Bluetooth'u açın.")
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Bluetooth is off. Turn on Bluetooth to view and connect to devices.",
+                    "Bluetooth kapalı. Aygıtları görmek ve bağlanmak için Bluetooth'u açın.",
+                ))
+                .size(Typography::BODY_SM)
+                .color(palette.text_muted.to_iced()),
             );
         } else if self.bluetooth_devices.is_empty() {
             devices_col = devices_col.push(
-                text("Eşleşmiş veya yakında herhangi bir Bluetooth aygıtı bulunamadı.")
-                    .size(Typography::BODY_SM)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "No paired or nearby Bluetooth devices found.",
+                    "Eşleşmiş veya yakında herhangi bir Bluetooth aygıtı bulunamadı.",
+                ))
+                .size(Typography::BODY_SM)
+                .color(palette.text_muted.to_iced()),
             );
         } else {
             for dev in &self.bluetooth_devices {
@@ -4388,9 +5006,9 @@ impl CortenSettingsApp {
 
                 let action_btn = button(
                     text(if is_conn {
-                        "Bağlantıyı Kes"
+                        lang.tr_en("Disconnect", "Bağlantıyı Kes")
                     } else {
-                        "Bağlan"
+                        lang.tr_en("Connect", "Bağlan")
                     })
                     .size(Typography::BODY_SM)
                     .color(if is_conn {
@@ -4435,11 +5053,14 @@ impl CortenSettingsApp {
 
         let bento_power = Self::bento_card(
             Icon::WIFI,
-            "Bluetooth Gücü",
-            Some("BlueZ Adaptör"),
+            lang.tr_en("Bluetooth Power", "Bluetooth Gücü"),
+            Some(lang.tr_en("BlueZ Adapter", "BlueZ Adaptör")),
             column![Self::setting_item(
-                "Kablosuz Adaptör Gücü",
-                "Kablosuz Bluetooth radyosunu etkinleştirin veya pil tasarrufu için kapatın",
+                lang.tr_en("Wireless Adapter Power", "Kablosuz Adaptör Gücü"),
+                lang.tr_en(
+                    "Enable Bluetooth radio or turn off to conserve battery",
+                    "Kablosuz Bluetooth radyosunu etkinleştirin veya pil tasarrufu için kapatın",
+                ),
                 power_cb,
                 palette,
             ),]
@@ -4449,8 +5070,8 @@ impl CortenSettingsApp {
 
         let bento_devices = Self::bento_card(
             Icon::MONITOR,
-            "Aygıtlar ve Çevre Birimleri",
-            Some("Kayıtlı Listesi"),
+            lang.tr_en("Devices & Peripherals", "Aygıtlar ve Çevre Birimleri"),
+            Some(lang.tr_en("Saved List", "Kayıtlı Listesi")),
             devices_col,
             palette,
         );
@@ -4469,7 +5090,7 @@ impl CortenSettingsApp {
                         palette, status
                     )
                 ),
-            text_input("Parola", &self.hotspot_password)
+            text_input(lang.tr_en("Password", "Parola"), &self.hotspot_password)
                 .on_input(Message::HotspotPasswordChanged)
                 .padding([6, 10])
                 .width(Length::Fixed(120.0))
@@ -4480,9 +5101,9 @@ impl CortenSettingsApp {
                 ),
             button(
                 text(if self.hotspot_active {
-                    "Hotspot Kapat"
+                    lang.tr_en("Stop Hotspot", "Hotspot Kapat")
                 } else {
-                    "Hotspot Başlat"
+                    lang.tr_en("Start Hotspot", "Hotspot Başlat")
                 })
                 .size(Typography::CAPTION),
             )
@@ -4541,15 +5162,21 @@ impl CortenSettingsApp {
 
         let mut vpn_col = column![
             Self::setting_item(
-                "Wi-Fi Erişim Noktası (Hotspot) & QR Paylaşım",
-                "Kablosuz internetinizi paylaşın ve QR kod üretin",
+                lang.tr_en(
+                    "Wi-Fi Hotspot & QR Share",
+                    "Wi-Fi Erişim Noktası (Hotspot) & QR Paylaşım",
+                ),
+                lang.tr_en(
+                    "Share your wireless connection and generate a QR code",
+                    "Kablosuz internetinizi paylaşın ve QR kod üretin",
+                ),
                 hotspot_ctrl,
                 palette,
             ),
             row![
                 qr_visual,
                 column![
-                    text("QR Paylaşım Kodu")
+                    text(lang.tr_en("QR Share Code", "QR Paylaşım Kodu"))
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
                     text(qr_payload)
@@ -4573,9 +5200,9 @@ impl CortenSettingsApp {
                             .size(Typography::BODY)
                             .color(palette.text_primary.to_iced()),
                         text(if v_active {
-                            "Bağlı (Aktif Tünel)"
+                            lang.tr_en("Connected (Active Tunnel)", "Bağlı (Aktif Tünel)")
                         } else {
-                            "Bağlı Değil"
+                            lang.tr_en("Disconnected", "Bağlı Değil")
                         })
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced()),
@@ -4615,33 +5242,49 @@ impl CortenSettingsApp {
     }
 
     fn view_power(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Güç ve Pil")
+            text(lang.tr_en("Power & Battery", "Güç ve Pil"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Enerji profillerini, UPower işlemci hızını ve ekran uyku zaman aşımını yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure energy profiles, UPower CPU scaling, and screen sleep timeout",
+                "Enerji profillerini, UPower işlemci hızını ve ekran uyku zaman aşımını yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
         // ==================== 1. HERO POWER CONSOLE ====================
         let profile_label = match self.power.power_profile.as_str() {
-            "power-saver" => "Güç Tasarrufu Modu (Düşük Isı & Pil)",
-            "performance" => "Yüksek Performans (Maksimum Saat Hızı)",
-            _ => "Dengeli Profil (Otomatik Frekans)",
+            "power-saver" => lang.tr_en(
+                "Power Saver Mode (Low Thermals & Battery)",
+                "Güç Tasarrufu Modu (Düşük Isı & Pil)",
+            ),
+            "performance" => lang.tr_en(
+                "High Performance (Maximum Clock Speed)",
+                "Yüksek Performans (Maksimum Saat Hızı)",
+            ),
+            _ => lang.tr_en(
+                "Balanced Profile (Dynamic Frequency)",
+                "Dengeli Profil (Otomatik Frekans)",
+            ),
         };
 
         let hero_canvas = Self::hero_stage(
             column![
                 row![
-                    text("UPower & Linux Güç Yönetimi Konsolu")
+                    text(lang.tr_en(
+                        "UPower & Linux Power Management Console",
+                        "UPower & Linux Güç Yönetimi Konsolu",
+                    ))
                         .size(11.0)
                         .font(NOTO_SANS_MEDIUM)
                         .color(palette.text_muted.to_iced()),
                     horizontal_space(),
-                    container(text("Sistem Hazır").size(10.0).color(palette.primary.to_iced()))
+                    container(text(lang.tr_en("System Ready", "Sistem Hazır")).size(10.0).color(palette.primary.to_iced()))
                         .padding([2, 8])
                         .style(move |_| container::Style {
                             background: Some(iced::Background::Color(iced::Color::from_rgba(palette.primary.r, palette.primary.g, palette.primary.b, 0.14))),
@@ -4669,13 +5312,29 @@ impl CortenSettingsApp {
                             .size(Typography::TITLE_SM)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.text_primary.to_iced()),
-                        text("Linux çekirdeği enerji profili D-Bus servisi ile gerçek zamanlı eşitlenir")
+                        text(lang.tr_en(
+                            "Linux kernel power profile syncs in real time with D-Bus",
+                            "Linux çekirdeği enerji profili D-Bus servisi ile gerçek zamanlı eşitlenir",
+                        ))
                             .size(11.0)
                             .color(palette.text_muted.to_iced()),
                     ]
                     .spacing(2),
                     horizontal_space(),
-                    container(text(format!("Uyku: {} dk", if self.power.screen_sleep_mins == 0 { "Asla".into() } else { self.power.screen_sleep_mins.to_string() })).size(11.0).color(palette.primary.to_iced()))
+                    container(text(if self.power.screen_sleep_mins == 0 {
+                        format!(
+                            "{}: {}",
+                            lang.tr_en("Sleep", "Uyku"),
+                            lang.tr_en("Never", "Asla")
+                        )
+                    } else {
+                        format!(
+                            "{}: {} {}",
+                            lang.tr_en("Sleep", "Uyku"),
+                            self.power.screen_sleep_mins,
+                            lang.tr_en("min", "dk")
+                        )
+                    }).size(11.0).color(palette.primary.to_iced()))
                         .padding([4, 10])
                         .style(move |_| container::Style {
                             background: Some(iced::Background::Color(iced::Color::from_rgba(palette.primary.r, palette.primary.g, palette.primary.b, 0.16))),
@@ -4697,19 +5356,19 @@ impl CortenSettingsApp {
         // ==================== BENTO CARDS ====================
         let profile_control = row![
             Self::segment_button(
-                "Güç Tasarrufu",
+                lang.tr_en("Power Saver", "Güç Tasarrufu"),
                 self.power.power_profile == "power-saver",
                 Message::SetPowerProfile("power-saver".into()),
                 palette,
             ),
             Self::segment_button(
-                "Dengeli",
+                lang.tr_en("Balanced", "Dengeli"),
                 self.power.power_profile == "balanced",
                 Message::SetPowerProfile("balanced".into()),
                 palette,
             ),
             Self::segment_button(
-                "Performans",
+                lang.tr_en("Performance", "Performans"),
                 self.power.power_profile == "performance",
                 Message::SetPowerProfile("performance".into()),
                 palette,
@@ -4719,25 +5378,25 @@ impl CortenSettingsApp {
 
         let sleep_control = row![
             Self::segment_button(
-                "5 dk",
+                lang.tr_en("5 min", "5 dk"),
                 self.power.screen_sleep_mins == 5,
                 Message::SetScreenSleep(5),
                 palette,
             ),
             Self::segment_button(
-                "15 dk",
+                lang.tr_en("15 min", "15 dk"),
                 self.power.screen_sleep_mins == 15,
                 Message::SetScreenSleep(15),
                 palette,
             ),
             Self::segment_button(
-                "30 dk",
+                lang.tr_en("30 min", "30 dk"),
                 self.power.screen_sleep_mins == 30,
                 Message::SetScreenSleep(30),
                 palette,
             ),
             Self::segment_button(
-                "Hiçbir zaman",
+                lang.tr_en("Never", "Hiçbir zaman"),
                 self.power.screen_sleep_mins == 0,
                 Message::SetScreenSleep(0),
                 palette,
@@ -4747,12 +5406,18 @@ impl CortenSettingsApp {
 
         let profile_bento = Self::bento_card(
             Icon::BATTERY,
-            "UPower Enerji ve Isıl Profil",
-            Some("Donanım"),
+            lang.tr_en(
+                "UPower Energy & Thermal Profile",
+                "UPower Enerji ve Isıl Profil",
+            ),
+            Some(lang.tr_en("Hardware", "Donanım")),
             column![
                 Self::setting_item(
-                    "Sistem Enerji Profili",
-                    "Pil ömrü veya maksimum performans için çekirdek işlemci hızını ve ısıl sınırları yönetin",
+                    lang.tr_en("System Power Profile", "Sistem Enerji Profili"),
+                    lang.tr_en(
+                        "Manage CPU governor frequency and thermal limits for battery life or peak performance",
+                        "Pil ömrü veya maksimum performans için çekirdek işlemci hızını ve ısıl sınırları yönetin",
+                    ),
                     profile_control,
                     palette,
                 ),
@@ -4763,11 +5428,17 @@ impl CortenSettingsApp {
 
         let sleep_bento = Self::bento_card(
             Icon::CLOCK,
-            "Ekran Uyku & Boşta Kalma Zaman Aşımı",
-            Some("Güç Tasarrufu"),
+            lang.tr_en(
+                "Display Sleep & Idle Timeout",
+                "Ekran Uyku & Boşta Kalma Zaman Aşımı",
+            ),
+            Some(lang.tr_en("Power Saving", "Güç Tasarrufu")),
             column![Self::setting_item(
-                "Ekranı Kapatma Süresi",
-                "Klavye veya fare etkinliği algılanmadığında ekranı otomatik olarak kapatın",
+                lang.tr_en("Turn Off Screen After", "Ekranı Kapatma Süresi"),
+                lang.tr_en(
+                    "Automatically power off the display when no keyboard or mouse input is detected",
+                    "Klavye veya fare etkinliği algılanmadığında ekranı otomatik olarak kapatın",
+                ),
                 sleep_control,
                 palette,
             ),]
@@ -4781,14 +5452,18 @@ impl CortenSettingsApp {
     }
 
     fn view_notifications(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Bildirim Servisi")
+            text(lang.tr_en("Notification Service", "Bildirim Servisi"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Bildirim sürelerini, kapatma kurallarını ve masaüstü bildirim sunucusu davranışını yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure notification timeouts, dismissal rules, and notification daemon behavior",
+                "Bildirim sürelerini, kapatma kurallarını ve masaüstü bildirim sunucusu davranışını yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -4803,7 +5478,10 @@ impl CortenSettingsApp {
                             .font(LUCIDE_FONT)
                             .size(16)
                             .color(palette.primary.to_iced()),
-                        text("BİLDİRİM KARTI · ÖNİZLEME")
+                        text(lang.tr_en(
+                            "NOTIFICATION CARD · PREVIEW",
+                            "BİLDİRİM KARTI · ÖNİZLEME",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
@@ -4812,7 +5490,11 @@ impl CortenSettingsApp {
                     .align_y(Alignment::Center),
                     horizontal_space(),
                     container(
-                        text(format!("{} Saniye Sonra Otomatik Kapanır", timeout_secs))
+                        text(if lang == Language::Tr {
+                            format!("{} Saniye Sonra Otomatik Kapanır", timeout_secs)
+                        } else {
+                            format!("Auto-dismisses after {} Seconds", timeout_secs)
+                        })
                             .size(Typography::CAPTION)
                             .color(palette.primary.to_iced())
                     )
@@ -4843,13 +5525,13 @@ impl CortenSettingsApp {
                                 .font(LUCIDE_FONT)
                                 .size(14)
                                 .color(palette.primary.to_iced()),
-                            text("Corten Sistem")
+                            text(lang.tr_en("Corten System", "Corten Sistem"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                             text("•")
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
-                            text("Şimdi")
+                            text(lang.tr_en("Now", "Şimdi"))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
                             horizontal_space(),
@@ -4861,13 +5543,14 @@ impl CortenSettingsApp {
                         .spacing(Spacing::XS)
                         .align_y(Alignment::Center)
                         .width(Length::Fill),
-                        text("Ayarlar Güncellendi")
+                        text(lang.tr_en("Settings Updated", "Ayarlar Güncellendi"))
                             .size(Typography::BODY)
                             .font(NOTO_SANS_SEMIBOLD)
                             .color(palette.text_primary.to_iced()),
-                        text(
-                            "Bildirim görüntüleme ve döşeme kuralları başarıyla senkronize edildi."
-                        )
+                        text(lang.tr_en(
+                            "Notification display and tiling rules have been synchronized successfully.",
+                            "Bildirim görüntüleme ve döşeme kuralları başarıyla senkronize edildi.",
+                        ))
                         .size(Typography::BODY_SM)
                         .color(palette.text_muted.to_iced()),
                         // Progress bar simulating timeout
@@ -4941,7 +5624,7 @@ impl CortenSettingsApp {
                 palette,
             ),
             Self::segment_button(
-                "5 sn (Varsayılan)",
+                lang.tr_en("5s (Default)", "5 sn (Varsayılan)"),
                 self.notify.default_timeout_ms == 5000,
                 Message::SetNotifyTimeout(5000),
                 palette,
@@ -4957,11 +5640,14 @@ impl CortenSettingsApp {
 
         let bento_timeout = Self::bento_card(
             Icon::BELL,
-            "Görüntüleme Süresi",
-            Some("Zaman Aşımı"),
+            lang.tr_en("Display Duration", "Görüntüleme Süresi"),
+            Some(lang.tr_en("Timeout", "Zaman Aşımı")),
             column![Self::setting_item(
-                "Bildirim Kapatma Süresi",
-                "Standart bildirim kartlarının ekranda kalacağı ve otomatik kaybolacağı süre",
+                lang.tr_en("Notification Auto-Dismiss", "Bildirim Kapatma Süresi"),
+                lang.tr_en(
+                    "How long standard notification cards stay on screen before auto-dismissing",
+                    "Standart bildirim kartlarının ekranda kalacağı ve otomatik kaybolacağı süre",
+                ),
                 timeout_control,
                 palette,
             ),]
@@ -4981,25 +5667,43 @@ impl CortenSettingsApp {
     }
 
     fn view_compositor(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Pencere Yöneticisi ve Döşeme")
-                .size(Typography::TITLE)
-                .font(NOTO_SANS_BOLD)
-                .color(palette.text_primary.to_iced()),
-            text("Wayland Master-Stack dinamik döşeme algoritmasını, pencere boşluklarını ve çalışma alanı davranışını yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Window Management & Tiling",
+                "Pencere Yöneticisi ve Döşeme",
+            ))
+            .size(Typography::TITLE)
+            .font(NOTO_SANS_BOLD)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "Configure Wayland Master-Stack dynamic tiling, window gaps, and workspace rules",
+                "Wayland Master-Stack dinamik döşeme algoritmasını, pencere boşluklarını ve çalışma alanı davranışını yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
         // Compositor Stage: Interactive wireframe of current layout
         let current_layout_name = match self.compositor.layout_mode {
-            corten_config::LayoutMode::Floating => "Serbest Yüzen · Floating",
-            corten_config::LayoutMode::MasterStack => "Ana-Yığın · Master-Stack",
-            corten_config::LayoutMode::Dwindle => "Altın Oran Sarmal · Dwindle",
-            corten_config::LayoutMode::Bsp => "İkili Ağaç · BSP",
-            corten_config::LayoutMode::Scrollable => "Yatay Şerit · Scrollable (Niri)",
-            corten_config::LayoutMode::Monocle => "Tek Odak · Monocle",
+            corten_config::LayoutMode::Floating => {
+                lang.tr_en("Free Floating · Floating", "Serbest Yüzen · Floating")
+            }
+            corten_config::LayoutMode::MasterStack => {
+                lang.tr_en("Master-Stack · Tiling", "Ana-Yığın · Master-Stack")
+            }
+            corten_config::LayoutMode::Dwindle => {
+                lang.tr_en("Golden Spiral · Dwindle", "Altın Oran Sarmal · Dwindle")
+            }
+            corten_config::LayoutMode::Bsp => lang.tr_en("Binary Tree · BSP", "İkili Ağaç · BSP"),
+            corten_config::LayoutMode::Scrollable => lang.tr_en(
+                "Horizontal Strip · Scrollable",
+                "Yatay Şerit · Scrollable (Niri)",
+            ),
+            corten_config::LayoutMode::Monocle => {
+                lang.tr_en("Single Focus · Monocle", "Tek Odak · Monocle")
+            }
         };
 
         let gap_px = self.compositor.gap;
@@ -5073,13 +5777,17 @@ impl CortenSettingsApp {
                 column![
                     titlebar,
                     vertical_space(),
-                    text(if is_active { "Odaklı" } else { "Arka Plan" })
-                        .size(Typography::CAPTION)
-                        .color(if is_active {
-                            palette.primary.to_iced()
-                        } else {
-                            palette.text_muted.to_iced()
-                        }),
+                    text(if is_active {
+                        lang.tr_en("Focused", "Odaklı")
+                    } else {
+                        lang.tr_en("Background", "Arka Plan")
+                    })
+                    .size(Typography::CAPTION)
+                    .color(if is_active {
+                        palette.primary.to_iced()
+                    } else {
+                        palette.text_muted.to_iced()
+                    }),
                 ]
                 .padding(6.0)
                 .width(Length::Fill)
@@ -5104,7 +5812,12 @@ impl CortenSettingsApp {
                 mini_win("Master: IDE", true, 0.60, 1.0),
                 column![
                     mini_win("Stack 1: Terminal", false, 1.0, 0.50),
-                    mini_win("Stack 2: Tarayıcı", false, 1.0, 0.50),
+                    mini_win(
+                        lang.tr_en("Stack 2: Browser", "Stack 2: Tarayıcı"),
+                        false,
+                        1.0,
+                        0.50
+                    ),
                 ]
                 .spacing(gap_px.max(4) as f32)
                 .width(Length::FillPortion(40))
@@ -5115,21 +5828,31 @@ impl CortenSettingsApp {
             .height(Length::Fixed(120.0))
             .into(),
             corten_config::LayoutMode::Floating => row![
-                mini_win("Pencere A", false, 0.35, 0.8),
-                mini_win("Pencere B (Ön Plan)", true, 0.40, 1.0),
-                mini_win("Pencere C", false, 0.35, 0.7),
+                mini_win(lang.tr_en("Window A", "Pencere A"), false, 0.35, 0.8),
+                mini_win(
+                    lang.tr_en("Window B (Foreground)", "Pencere B (Ön Plan)"),
+                    true,
+                    0.40,
+                    1.0
+                ),
+                mini_win(lang.tr_en("Window C", "Pencere C"), false, 0.35, 0.7),
             ]
             .spacing(12.0)
             .width(Length::Fill)
             .height(Length::Fixed(120.0))
             .into(),
             corten_config::LayoutMode::Dwindle | corten_config::LayoutMode::Bsp => row![
-                mini_win("Kök Sol (Master)", true, 0.50, 1.0),
+                mini_win(
+                    lang.tr_en("Root Left (Master)", "Kök Sol (Master)"),
+                    true,
+                    0.50,
+                    1.0
+                ),
                 column![
-                    mini_win("Bölüm Üst", false, 1.0, 0.55),
+                    mini_win(lang.tr_en("Top Split", "Bölüm Üst"), false, 1.0, 0.55),
                     row![
-                        mini_win("Bölüm Sol", false, 0.50, 1.0),
-                        mini_win("Bölüm Sağ", false, 0.50, 1.0),
+                        mini_win(lang.tr_en("Bottom Left", "Bölüm Sol"), false, 0.50, 1.0),
+                        mini_win(lang.tr_en("Bottom Right", "Bölüm Sağ"), false, 0.50, 1.0),
                     ]
                     .spacing(gap_px.max(4) as f32)
                     .height(Length::FillPortion(45))
@@ -5143,16 +5866,24 @@ impl CortenSettingsApp {
             .height(Length::Fixed(120.0))
             .into(),
             corten_config::LayoutMode::Scrollable => row![
-                mini_win("Sütun 1: IDE", true, 0.45, 1.0),
-                mini_win("Sütun 2: Terminal", false, 0.35, 1.0),
-                mini_win("Sütun 3 →", false, 0.20, 1.0),
+                mini_win(lang.tr_en("Col 1: IDE", "Sütun 1: IDE"), true, 0.45, 1.0),
+                mini_win(
+                    lang.tr_en("Col 2: Terminal", "Sütun 2: Terminal"),
+                    false,
+                    0.35,
+                    1.0
+                ),
+                mini_win(lang.tr_en("Col 3 →", "Sütun 3 →"), false, 0.20, 1.0),
             ]
             .spacing(gap_px.max(4) as f32)
             .width(Length::Fill)
             .height(Length::Fixed(120.0))
             .into(),
             corten_config::LayoutMode::Monocle => column![mini_win(
-                "Monocle Modu (Tam Odak: 1/4 Pencere)",
+                lang.tr_en(
+                    "Monocle Mode (Full Focus: 1/4 Windows)",
+                    "Monocle Modu (Tam Odak: 1/4 Pencere)",
+                ),
                 true,
                 1.0,
                 1.0
@@ -5167,14 +5898,21 @@ impl CortenSettingsApp {
                 row![
                     row![
                         text(Icon::APP_WINDOW).font(LUCIDE_FONT).size(16).color(palette.primary.to_iced()),
-                        text("DÖŞEME DÜZENİ · ÖNİZLEME")
+                        text(lang.tr_en(
+                            "TILING LAYOUT · PREVIEW",
+                            "DÖŞEME DÜZENİ · ÖNİZLEME",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
                     ].spacing(Spacing::XS).align_y(Alignment::Center),
                     horizontal_space(),
                     container(
-                        text(format!("Kenar Boşluğu: {}px", gap_px))
+                        text(format!(
+                            "{}: {}px",
+                            lang.tr_en("Outer Gap", "Kenar Boşluğu"),
+                            gap_px
+                        ))
                             .size(Typography::CAPTION)
                             .color(palette.text_primary.to_iced())
                     )
@@ -5202,7 +5940,10 @@ impl CortenSettingsApp {
                 layout_wireframe,
                 vertical_space().height(Spacing::XS),
                 row![
-                    text("İpucu: Super+Tab ile çalışma anında döşeme algoritmaları arasında anlık geçiş yapabilirsiniz")
+                    text(lang.tr_en(
+                        "Tip: Press Super+Tab to switch between tiling layouts on the fly",
+                        "İpucu: Super+Tab ile çalışma anında döşeme algoritmaları arasında anlık geçiş yapabilirsiniz",
+                    ))
                         .size(Typography::CAPTION)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -5213,37 +5954,37 @@ impl CortenSettingsApp {
 
         let layout_control = row![
             Self::segment_button(
-                "Serbest",
+                lang.tr_en("Floating", "Serbest"),
                 self.compositor.layout_mode == corten_config::LayoutMode::Floating,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::Floating),
                 palette,
             ),
             Self::segment_button(
-                "Ana-Yığın",
+                lang.tr_en("Master-Stack", "Ana-Yığın"),
                 self.compositor.layout_mode == corten_config::LayoutMode::MasterStack,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::MasterStack),
                 palette,
             ),
             Self::segment_button(
-                "Sarmal",
+                lang.tr_en("Dwindle", "Sarmal"),
                 self.compositor.layout_mode == corten_config::LayoutMode::Dwindle,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::Dwindle),
                 palette,
             ),
             Self::segment_button(
-                "İkili Ağaç",
+                lang.tr_en("BSP Tree", "İkili Ağaç"),
                 self.compositor.layout_mode == corten_config::LayoutMode::Bsp,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::Bsp),
                 palette,
             ),
             Self::segment_button(
-                "Yatay Şerit",
+                lang.tr_en("Scrollable", "Yatay Şerit"),
                 self.compositor.layout_mode == corten_config::LayoutMode::Scrollable,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::Scrollable),
                 palette,
             ),
             Self::segment_button(
-                "Tek Odak",
+                lang.tr_en("Monocle", "Tek Odak"),
                 self.compositor.layout_mode == corten_config::LayoutMode::Monocle,
                 Message::SetCompositorLayoutMode(corten_config::LayoutMode::Monocle),
                 palette,
@@ -5253,19 +5994,19 @@ impl CortenSettingsApp {
 
         let gap_control = row![
             Self::segment_button(
-                "0px (Bitişik)",
+                lang.tr_en("0px (Flush)", "0px (Bitişik)"),
                 self.compositor.gap == 0,
                 Message::SetCompositorGap(0),
                 palette,
             ),
             Self::segment_button(
-                "12px (Standart Corten)",
+                lang.tr_en("12px (Standard)", "12px (Standart Corten)"),
                 self.compositor.gap == 12,
                 Message::SetCompositorGap(12),
                 palette,
             ),
             Self::segment_button(
-                "20px (Havadar)",
+                lang.tr_en("20px (Airy)", "20px (Havadar)"),
                 self.compositor.gap == 20,
                 Message::SetCompositorGap(20),
                 palette,
@@ -5275,17 +6016,20 @@ impl CortenSettingsApp {
 
         let bento_layout = Self::bento_card(
             Icon::APP_WINDOW,
-            "Varsayılan Döşeme Düzeni",
-            Some("Yerleşim Algoritması"),
+            lang.tr_en("Default Tiling Layout", "Varsayılan Döşeme Düzeni"),
+            Some(lang.tr_en("Layout Engine", "Yerleşim Algoritması")),
             column![
                 column![
-                    text("Algoritma Seçimi")
+                    text(lang.tr_en("Algorithm Selection", "Algoritma Seçimi"))
                         .size(Typography::BODY)
                         .font(NOTO_SANS_BOLD)
                         .color(palette.text_primary.to_iced()),
-                    text("Açılan yeni pencerelerin ekrana otomatik dağıtım düzeni")
-                        .size(Typography::CAPTION)
-                        .color(palette.text_muted.to_iced()),
+                    text(lang.tr_en(
+                        "Automatic placement layout for newly opened windows",
+                        "Açılan yeni pencerelerin ekrana otomatik dağıtım düzeni",
+                    ))
+                    .size(Typography::CAPTION)
+                    .color(palette.text_muted.to_iced()),
                 ]
                 .spacing(2),
                 layout_control,
@@ -5296,11 +6040,14 @@ impl CortenSettingsApp {
 
         let bento_gap = Self::bento_card(
             Icon::GAUGE,
-            "Pencere Boşlukları (Gaps)",
-            Some("Kenar & Ayrım"),
+            lang.tr_en("Window Gaps", "Pencere Boşlukları (Gaps)"),
+            Some(lang.tr_en("Edges & Spacing", "Kenar & Ayrım")),
             column![Self::setting_item(
-                "İç ve Dış Kenar Boşluğu",
-                "Pencereler ve ekran sınırları arasındaki mesafe",
+                lang.tr_en("Inner & Outer Gap", "İç ve Dış Kenar Boşluğu"),
+                lang.tr_en(
+                    "Spacing between windows and screen edges",
+                    "Pencereler ve ekran sınırları arasındaki mesafe",
+                ),
                 gap_control,
                 palette,
             ),]
@@ -5310,7 +6057,10 @@ impl CortenSettingsApp {
 
         let rule_creator = row![
             text_input(
-                "Uygulama Kimliği (örn: firefox, mpv)",
+                lang.tr_en(
+                    "App ID (e.g. firefox, mpv)",
+                    "Uygulama Kimliği (örn: firefox, mpv)",
+                ),
                 &self.new_rule_app_id
             )
             .on_input(Message::RuleAppIdChanged)
@@ -5319,32 +6069,33 @@ impl CortenSettingsApp {
             .style(move |_, status| {
                 corten_theme::iced_styles::corten_text_input_style(palette, status)
             }),
-            text_input("Alan (1-9)", &self.new_rule_workspace)
-                .on_input(Message::RuleWorkspaceChanged)
-                .padding([6, 10])
-                .width(Length::Fixed(70.0))
-                .style(
-                    move |_, status| corten_theme::iced_styles::corten_text_input_style(
-                        palette, status
-                    )
-                ),
+            text_input(
+                lang.tr_en("WS (1-9)", "Alan (1-9)"),
+                &self.new_rule_workspace
+            )
+            .on_input(Message::RuleWorkspaceChanged)
+            .padding([6, 10])
+            .width(Length::Fixed(70.0))
+            .style(move |_, status| {
+                corten_theme::iced_styles::corten_text_input_style(palette, status)
+            }),
             Self::segment_button(
                 if self.new_rule_floating {
-                    "Yüzen"
+                    lang.tr_en("Floating", "Yüzen")
                 } else {
-                    "Döşeli"
+                    lang.tr_en("Tiled", "Döşeli")
                 },
                 self.new_rule_floating,
                 Message::ToggleRuleFloating(!self.new_rule_floating),
                 palette,
             ),
             Self::segment_button(
-                "Sabit (PiP)",
+                lang.tr_en("Sticky (PiP)", "Sabit (PiP)"),
                 self.new_rule_sticky,
                 Message::ToggleRuleSticky(!self.new_rule_sticky),
                 palette,
             ),
-            button(text("+ Kural Ekle").size(Typography::CAPTION))
+            button(text(lang.tr_en("+ Add Rule", "+ Kural Ekle")).size(Typography::CAPTION))
                 .padding([6, 12])
                 .on_press(Message::AddWindowRule),
         ]
@@ -5356,15 +6107,15 @@ impl CortenSettingsApp {
             let app_label = rule.app_id.as_deref().unwrap_or("*");
             let ws_label = rule
                 .workspace
-                .map(|w| format!("Alan {}", w))
-                .unwrap_or_else(|| "Mevcut Alan".into());
+                .map(|w| format!("{} {}", lang.tr_en("Workspace", "Alan"), w))
+                .unwrap_or_else(|| lang.tr_en("Current Workspace", "Mevcut Alan").into());
             let float_label = if rule.floating.unwrap_or(false) {
-                "Yüzen"
+                lang.tr_en("Floating", "Yüzen")
             } else {
-                "Döşeli"
+                lang.tr_en("Tiled", "Döşeli")
             };
             let sticky_label = if rule.sticky.unwrap_or(false) {
-                " · Sabit (PiP)"
+                lang.tr_en(" · Sticky (PiP)", " · Sabit (PiP)")
             } else {
                 ""
             };
@@ -5378,7 +6129,7 @@ impl CortenSettingsApp {
                     .color(palette.text_primary.to_iced())
                     .width(Length::Fill),
                     button(
-                        text("Sil")
+                        text(lang.tr_en("Delete", "Sil"))
                             .size(Typography::CAPTION)
                             .color(palette.danger.to_iced())
                     )
@@ -5391,8 +6142,11 @@ impl CortenSettingsApp {
 
         let bento_rules = Self::bento_card(
             Icon::SETTINGS,
-            "Pencere Kuralları Görsel Editörü (Window Rules)",
-            Some("Otomasyon"),
+            lang.tr_en(
+                "Window Rules Visual Editor",
+                "Pencere Kuralları Görsel Editörü (Window Rules)",
+            ),
+            Some(lang.tr_en("Automation", "Otomasyon")),
             rules_col,
             palette,
         );
@@ -5413,31 +6167,34 @@ impl CortenSettingsApp {
     }
 
     fn view_shortcuts(&self, palette: Palette) -> Element<'_, Message> {
-        let heading =
-            row![
-                column![
-                text("Klavye Kısayolları")
+        let lang = self.lang();
+        let heading = row![
+            column![
+                text(lang.tr_en("Keyboard Shortcuts", "Klavye Kısayolları"))
                     .size(Typography::TITLE)
                     .color(palette.text_primary.to_iced()),
-                text("Kısayol kombinasyonlarını düzenleyin (ör. Super+Return, Super+E) ve kaydedin")
+                text(lang.tr_en(
+                    "Edit keybinding combinations (e.g. Super+Return, Super+E) and save",
+                    "Kısayol kombinasyonlarını düzenleyin (ör. Super+Return, Super+E) ve kaydedin",
+                ))
+                .size(Typography::CAPTION)
+                .color(palette.text_muted.to_iced()),
+            ]
+            .spacing(Spacing::XXS),
+            horizontal_space(),
+            button(
+                text(lang.tr_en("Reset to Defaults", "Varsayılanlara Sıfırla"))
                     .size(Typography::CAPTION)
-                    .color(palette.text_muted.to_iced()),
-            ]
-                .spacing(Spacing::XXS),
-                horizontal_space(),
-                button(
-                    text("Varsayılanlara Sıfırla")
-                        .size(Typography::CAPTION)
-                        .color(palette.text_primary.to_iced()),
-                )
-                .padding([6, 12])
-                .on_press(Message::ResetShortcutsToDefault)
-                .style(move |_, status| {
-                    corten_theme::iced_styles::secondary_button_style(palette, status)
-                }),
-            ]
-            .align_y(Alignment::Center)
-            .width(Length::Fill);
+                    .color(palette.text_primary.to_iced()),
+            )
+            .padding([6, 12])
+            .on_press(Message::ResetShortcutsToDefault)
+            .style(move |_, status| {
+                corten_theme::iced_styles::secondary_button_style(palette, status)
+            }),
+        ]
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
 
         let shortcut_item = |label: &str, action_key: &str, chord: &str| -> Element<'_, Message> {
             let key_owned = action_key.to_string();
@@ -5478,202 +6235,238 @@ impl CortenSettingsApp {
 
         let shortcuts_list = column![
             shortcut_item(
-                "Spotlight / Pano",
+                lang.tr_en("Spotlight / Clipboard", "Spotlight / Pano"),
                 "launcher",
                 &self.compositor.keybindings.launcher
             ),
             shortcut_item(
-                "Uygulama Paneli",
+                lang.tr_en("App Dashboard", "Uygulama Paneli"),
                 "dashboard",
                 &self.compositor.keybindings.dashboard
             ),
             shortcut_item(
-                "Terminali Aç",
+                lang.tr_en("Open Terminal", "Terminali Aç"),
                 "terminal",
                 &self.compositor.keybindings.terminal
             ),
             shortcut_item(
-                "Dosya Yöneticisini Aç",
+                lang.tr_en("Open File Manager", "Dosya Yöneticisini Aç"),
                 "file_manager",
                 &self.compositor.keybindings.file_manager
             ),
             shortcut_item(
-                "Görev Yöneticisini Aç",
+                lang.tr_en("Open Task Manager", "Görev Yöneticisini Aç"),
                 "task_manager",
                 &self.compositor.keybindings.task_manager
             ),
             shortcut_item(
-                "Ayarları Aç",
+                lang.tr_en("Open Settings", "Ayarları Aç"),
                 "settings",
                 &self.compositor.keybindings.settings
             ),
             shortcut_item(
-                "Aktif Pencereyi Kapat",
+                lang.tr_en("Close Active Window", "Aktif Pencereyi Kapat"),
                 "close_window",
                 &self.compositor.keybindings.close_window
             ),
             shortcut_item(
-                "Sonraki Pencereye Odaklan",
+                lang.tr_en("Focus Next Window", "Sonraki Pencereye Odaklan"),
                 "focus_next",
                 &self.compositor.keybindings.focus_next
             ),
             shortcut_item(
-                "Önceki Pencereye Odaklan",
+                lang.tr_en("Focus Previous Window", "Önceki Pencereye Odaklan"),
                 "focus_previous",
                 &self.compositor.keybindings.focus_previous
             ),
             shortcut_item(
-                "Master Alanını Küçült",
+                lang.tr_en("Shrink Master Area", "Master Alanını Küçült"),
                 "decrease_master",
                 &self.compositor.keybindings.decrease_master
             ),
             shortcut_item(
-                "Master Alanını Büyüt",
+                lang.tr_en("Expand Master Area", "Master Alanını Büyüt"),
                 "increase_master",
                 &self.compositor.keybindings.increase_master
             ),
             shortcut_item(
-                "Pencereyi Sonraki Ekrana Taşı",
+                lang.tr_en(
+                    "Move Window to Next Monitor",
+                    "Pencereyi Sonraki Ekrana Taşı"
+                ),
                 "move_next_output",
                 &self.compositor.keybindings.move_next_output
             ),
             shortcut_item(
-                "Pencereyi Önceki Ekrana Taşı",
+                lang.tr_en(
+                    "Move Window to Previous Monitor",
+                    "Pencereyi Önceki Ekrana Taşı"
+                ),
                 "move_previous_output",
                 &self.compositor.keybindings.move_previous_output
             ),
             shortcut_item(
-                "Ekran Görüntüsü",
+                lang.tr_en("Screenshot", "Ekran Görüntüsü"),
                 "screenshot",
                 &self.compositor.keybindings.screenshot
             ),
             shortcut_item(
-                "Tam Ekran",
+                lang.tr_en("Fullscreen", "Tam Ekran"),
                 "toggle_fullscreen",
                 &self.compositor.keybindings.toggle_fullscreen
             ),
             shortcut_item(
-                "Döşeme Düzenini Değiştir",
+                lang.tr_en("Cycle Tiling Layout", "Döşeme Düzenini Değiştir"),
                 "cycle_layout",
                 &self.compositor.keybindings.cycle_layout
             ),
             shortcut_item(
-                "Yüzen Pencere Modu",
+                lang.tr_en("Toggle Floating Mode", "Yüzen Pencere Modu"),
                 "toggle_floating",
                 &self.compositor.keybindings.toggle_floating
             ),
             shortcut_item(
-                "Ana Pencereyle Yer Değiştir",
+                lang.tr_en("Swap with Master Window", "Ana Pencereyle Yer Değiştir"),
                 "swap_master",
                 &self.compositor.keybindings.swap_master
             ),
             shortcut_item(
-                "Sonraki Pencereyle Yer Değiştir",
+                lang.tr_en("Swap with Next Window", "Sonraki Pencereyle Yer Değiştir"),
                 "swap_next",
                 &self.compositor.keybindings.swap_next
             ),
             shortcut_item(
-                "Önceki Pencereyle Yer Değiştir",
+                lang.tr_en(
+                    "Swap with Previous Window",
+                    "Önceki Pencereyle Yer Değiştir"
+                ),
                 "swap_previous",
                 &self.compositor.keybindings.swap_previous
             ),
             shortcut_item(
-                "Pencereyi Küçült",
+                lang.tr_en("Minimize Window", "Pencereyi Küçült"),
                 "minimize",
                 &self.compositor.keybindings.minimize
             ),
             shortcut_item(
-                "Ekranı Kilitle",
+                lang.tr_en("Lock Screen", "Ekranı Kilitle"),
                 "lock_screen",
                 &self.compositor.keybindings.lock_screen
             ),
             shortcut_item(
-                "Çalışma Alanı 1",
+                lang.tr_en("Workspace 1", "Çalışma Alanı 1"),
                 "workspace_1",
                 &self.compositor.keybindings.workspace_1
             ),
             shortcut_item(
-                "Çalışma Alanı 2",
+                lang.tr_en("Workspace 2", "Çalışma Alanı 2"),
                 "workspace_2",
                 &self.compositor.keybindings.workspace_2
             ),
             shortcut_item(
-                "Çalışma Alanı 3",
+                lang.tr_en("Workspace 3", "Çalışma Alanı 3"),
                 "workspace_3",
                 &self.compositor.keybindings.workspace_3
             ),
             shortcut_item(
-                "Çalışma Alanı 4",
+                lang.tr_en("Workspace 4", "Çalışma Alanı 4"),
                 "workspace_4",
                 &self.compositor.keybindings.workspace_4
             ),
             shortcut_item(
-                "Çalışma Alanı 5",
+                lang.tr_en("Workspace 5", "Çalışma Alanı 5"),
                 "workspace_5",
                 &self.compositor.keybindings.workspace_5
             ),
             shortcut_item(
-                "Çalışma Alanı 6",
+                lang.tr_en("Workspace 6", "Çalışma Alanı 6"),
                 "workspace_6",
                 &self.compositor.keybindings.workspace_6
             ),
             shortcut_item(
-                "Çalışma Alanı 7",
+                lang.tr_en("Workspace 7", "Çalışma Alanı 7"),
                 "workspace_7",
                 &self.compositor.keybindings.workspace_7
             ),
             shortcut_item(
-                "Çalışma Alanı 8",
+                lang.tr_en("Workspace 8", "Çalışma Alanı 8"),
                 "workspace_8",
                 &self.compositor.keybindings.workspace_8
             ),
             shortcut_item(
-                "Çalışma Alanı 9",
+                lang.tr_en("Workspace 9", "Çalışma Alanı 9"),
                 "workspace_9",
                 &self.compositor.keybindings.workspace_9
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 1'e Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 1",
+                    "Pencereyi Çalışma Alanı 1'e Taşı"
+                ),
                 "move_to_workspace_1",
                 &self.compositor.keybindings.move_to_workspace_1
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 2'ye Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 2",
+                    "Pencereyi Çalışma Alanı 2'ye Taşı"
+                ),
                 "move_to_workspace_2",
                 &self.compositor.keybindings.move_to_workspace_2
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 3'e Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 3",
+                    "Pencereyi Çalışma Alanı 3'e Taşı"
+                ),
                 "move_to_workspace_3",
                 &self.compositor.keybindings.move_to_workspace_3
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 4'e Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 4",
+                    "Pencereyi Çalışma Alanı 4'e Taşı"
+                ),
                 "move_to_workspace_4",
                 &self.compositor.keybindings.move_to_workspace_4
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 5'e Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 5",
+                    "Pencereyi Çalışma Alanı 5'e Taşı"
+                ),
                 "move_to_workspace_5",
                 &self.compositor.keybindings.move_to_workspace_5
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 6'ya Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 6",
+                    "Pencereyi Çalışma Alanı 6'ya Taşı"
+                ),
                 "move_to_workspace_6",
                 &self.compositor.keybindings.move_to_workspace_6
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 7'ye Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 7",
+                    "Pencereyi Çalışma Alanı 7'ye Taşı"
+                ),
                 "move_to_workspace_7",
                 &self.compositor.keybindings.move_to_workspace_7
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 8'e Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 8",
+                    "Pencereyi Çalışma Alanı 8'e Taşı"
+                ),
                 "move_to_workspace_8",
                 &self.compositor.keybindings.move_to_workspace_8
             ),
             shortcut_item(
-                "Pencereyi Çalışma Alanı 9'a Taşı",
+                lang.tr_en(
+                    "Move Window to Workspace 9",
+                    "Pencereyi Çalışma Alanı 9'a Taşı"
+                ),
                 "move_to_workspace_9",
                 &self.compositor.keybindings.move_to_workspace_9
             ),
@@ -5690,13 +6483,20 @@ impl CortenSettingsApp {
     }
 
     fn view_accessibility(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Erişilebilirlik ve Kapsayıcı Tasarım")
-                .size(Typography::TITLE)
-                .color(palette.text_primary.to_iced()),
-            text("Yüksek karşıtlık, renk körlüğü filtreleri, metin ölçeklendirme ve ekran okuyucu entegrasyonu")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Accessibility & Inclusive Design",
+                "Erişilebilirlik ve Kapsayıcı Tasarım",
+            ))
+            .size(Typography::TITLE)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "High contrast, colorblind filters, text scaling, and screen reader integration",
+                "Yüksek karşıtlık, renk körlüğü filtreleri, metin ölçeklendirme ve ekran okuyucu entegrasyonu",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -5708,31 +6508,31 @@ impl CortenSettingsApp {
 
         let color_filters = row![
             Self::segment_button(
-                "Yok",
+                lang.tr_en("None", "Yok"),
                 self.accessibility.color_filter == ColorFilterChoice::None,
                 Message::SelectColorFilter(ColorFilterChoice::None),
                 palette,
             ),
             Self::segment_button(
-                "Protanopi",
+                lang.tr_en("Protanopia", "Protanopi"),
                 self.accessibility.color_filter == ColorFilterChoice::Protanopia,
                 Message::SelectColorFilter(ColorFilterChoice::Protanopia),
                 palette,
             ),
             Self::segment_button(
-                "Döteranopi",
+                lang.tr_en("Deuteranopia", "Döteranopi"),
                 self.accessibility.color_filter == ColorFilterChoice::Deuteranopia,
                 Message::SelectColorFilter(ColorFilterChoice::Deuteranopia),
                 palette,
             ),
             Self::segment_button(
-                "Tritanopi",
+                lang.tr_en("Tritanopia", "Tritanopi"),
                 self.accessibility.color_filter == ColorFilterChoice::Tritanopia,
                 Message::SelectColorFilter(ColorFilterChoice::Tritanopia),
                 palette,
             ),
             Self::segment_button(
-                "Monokrom",
+                lang.tr_en("Monochrome", "Monokrom"),
                 self.accessibility.color_filter == ColorFilterChoice::Monochrome,
                 Message::SelectColorFilter(ColorFilterChoice::Monochrome),
                 palette,
@@ -5803,14 +6603,24 @@ impl CortenSettingsApp {
                 row![
                     row![
                         text(Icon::EYE).font(LUCIDE_FONT).size(16).color(palette.primary.to_iced()),
-                        text("KAPSAYICI TASARIM & WCAG 2.1 AAA")
+                        text(lang.tr_en(
+                            "INCLUSIVE DESIGN & WCAG 2.1 AAA",
+                            "KAPSAYICI TASARIM & WCAG 2.1 AAA",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
                     ].spacing(Spacing::XS).align_y(Alignment::Center),
                     horizontal_space(),
                     container(
-                        text(if self.accessibility.high_contrast { "Yüksek Karşıtlık: Açık (>18:1)" } else { "Standart Karşıtlık" })
+                        text(if self.accessibility.high_contrast {
+                            lang.tr_en(
+                                "High Contrast: On (>18:1)",
+                                "Yüksek Karşıtlık: Açık (>18:1)",
+                            )
+                        } else {
+                            lang.tr_en("Standard Contrast", "Standart Karşıtlık")
+                        })
                             .size(Typography::CAPTION)
                             .color(if self.accessibility.high_contrast { palette.success.to_iced() } else { palette.text_muted.to_iced() })
                     )
@@ -5821,7 +6631,11 @@ impl CortenSettingsApp {
                         ..Default::default()
                     }),
                     container(
-                        text(format!("Metin Ölçeği: {:.2}x", self.accessibility.font_scale))
+                        text(format!(
+                            "{}: {:.2}x",
+                            lang.tr_en("Text Scale", "Metin Ölçeği"),
+                            self.accessibility.font_scale
+                        ))
                             .size(Typography::CAPTION)
                             .color(palette.primary.to_iced())
                     )
@@ -5836,7 +6650,10 @@ impl CortenSettingsApp {
                 .width(Length::Fill),
                 vertical_space().height(Spacing::XS),
                 row![
-                    text("Corten, görme veya hareket kısıtı bulunan kullanıcılar için donanım seviyesinde renk dönüşümü, dinamik metin ölçekleme ve AT-SPI2 ekran okuyucu entegrasyonu sunar.")
+                    text(lang.tr_en(
+                        "Corten provides hardware-level color transforms, dynamic text scaling, and AT-SPI2 screen reader integration for users with visual or motor impairments.",
+                        "Corten, görme veya hareket kısıtı bulunan kullanıcılar için donanım seviyesinde renk dönüşümü, dinamik metin ölçekleme ve AT-SPI2 ekran okuyucu entegrasyonu sunar.",
+                    ))
                         .size(Typography::BODY_SM)
                         .color(palette.text_muted.to_iced()),
                 ],
@@ -5847,36 +6664,60 @@ impl CortenSettingsApp {
 
         let bento_visual = Self::bento_card(
             Icon::EYE,
-            "Görsel Erişilebilirlik",
-            Some("WCAG & Tipografi"),
+            lang.tr_en("Visual Accessibility", "Görsel Erişilebilirlik"),
+            Some(lang.tr_en("WCAG & Typography", "WCAG & Tipografi")),
             column![
                 Self::setting_item(
-                    "Yüksek Karşıtlık Modu (WCAG AAA)",
-                    "Arayüz öğelerinde saf siyah/beyaz ve yüksek kontrastlı renkler (>18:1) uygular",
+                    lang.tr_en(
+                        "High Contrast Mode (WCAG AAA)",
+                        "Yüksek Karşıtlık Modu (WCAG AAA)",
+                    ),
+                    lang.tr_en(
+                        "Applies pure black/white and high-contrast colors (>18:1) across UI elements",
+                        "Arayüz öğelerinde saf siyah/beyaz ve yüksek kontrastlı renkler (>18:1) uygular",
+                    ),
                     hc_toggle,
                     palette,
                 ),
                 Self::setting_item(
-                    "Renk Körlüğü ve Görüş Filtresi",
-                    "Renk algısı bozuklukları için Bretell/Machado renk matrisi dönüşümü uygular",
+                    lang.tr_en(
+                        "Colorblind & Vision Filter",
+                        "Renk Körlüğü ve Görüş Filtresi",
+                    ),
+                    lang.tr_en(
+                        "Applies Bretell/Machado color matrix transform for color vision deficiency",
+                        "Renk algısı bozuklukları için Bretell/Machado renk matrisi dönüşümü uygular",
+                    ),
                     color_filters,
                     palette,
                 ),
                 Self::setting_item(
-                    "Genel Metin Ölçekleme",
-                    "Tüm sistem yazı tipleri için metin ölçek katsayısını ayarlar",
+                    lang.tr_en("Global Text Scaling", "Genel Metin Ölçekleme"),
+                    lang.tr_en(
+                        "Sets the font scale multiplier across all system typography",
+                        "Tüm sistem yazı tipleri için metin ölçek katsayısını ayarlar",
+                    ),
                     font_scales,
                     palette,
                 ),
                 Self::setting_item(
-                    "Büyük İmleç (48px)",
-                    "İmleç boyutunu varsayılan 24px'ten yüksek görünürlüklü 48px'e çıkarır",
+                    lang.tr_en("Large Cursor (48px)", "Büyük İmleç (48px)"),
+                    lang.tr_en(
+                        "Increases cursor size from default 24px to high-visibility 48px",
+                        "İmleç boyutunu varsayılan 24px'ten yüksek görünürlüklü 48px'e çıkarır",
+                    ),
                     cursor_toggle,
                     palette,
                 ),
                 Self::setting_item(
-                    "Yüksek Görünürlüklü Odak Çerçevesi (3px)",
-                    "Aktif odaklı pencere etrafında belirgin 3px kalın neon çerçeve çizer",
+                    lang.tr_en(
+                        "High-Visibility Focus Ring (3px)",
+                        "Yüksek Görünürlüklü Odak Çerçevesi (3px)",
+                    ),
+                    lang.tr_en(
+                        "Draws a crisp 3px high-contrast frame around the currently focused window",
+                        "Aktif odaklı pencere etrafında belirgin 3px kalın neon çerçeve çizer",
+                    ),
                     focus_ring_toggle,
                     palette,
                 ),
@@ -5887,18 +6728,33 @@ impl CortenSettingsApp {
 
         let bento_assistive = Self::bento_card(
             Icon::VOLUME,
-            "İşitsel & Yardımcı Teknolojiler",
+            lang.tr_en(
+                "Auditory & Assistive Technologies",
+                "İşitsel & Yardımcı Teknolojiler",
+            ),
             Some("AT-SPI2 & Orca"),
             column![
                 Self::setting_item(
-                    "Erişilebilirlik Sesli Geri Bildirimi",
-                    "Masaüstü değişimi, pencere odağı ve ekran görüntüsü alımında sesli geri bildirim çalar",
+                    lang.tr_en(
+                        "Accessibility Sound Feedback",
+                        "Erişilebilirlik Sesli Geri Bildirimi",
+                    ),
+                    lang.tr_en(
+                        "Plays audio feedback on workspace changes, window focus, and screenshots",
+                        "Masaüstü değişimi, pencere odağı ve ekran görüntüsü alımında sesli geri bildirim çalar",
+                    ),
                     sound_feedback_toggle,
                     palette,
                 ),
                 Self::setting_item(
-                    "Ekran Okuyucu (AT-SPI2 / Orca)",
-                    "Görme engelliler için AT-SPI2 D-Bus erişilebilirlik altyapısını ve Orca desteğini etkinleştirir",
+                    lang.tr_en(
+                        "Screen Reader (AT-SPI2 / Orca)",
+                        "Ekran Okuyucu (AT-SPI2 / Orca)",
+                    ),
+                    lang.tr_en(
+                        "Enables the AT-SPI2 D-Bus accessibility bus and Orca screen reader support",
+                        "Görme engelliler için AT-SPI2 D-Bus erişilebilirlik altyapısını ve Orca desteğini etkinleştirir",
+                    ),
                     screen_reader_toggle,
                     palette,
                 ),
@@ -5921,14 +6777,18 @@ impl CortenSettingsApp {
     }
 
     fn view_about(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Corten Hakkında")
+            text(lang.tr_en("About Corten", "Corten Hakkında"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Modern, bütünleşik ve bellek güvenli Wayland masaüstü ortamı")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Modern, integrated, memory-safe Wayland desktop environment",
+                "Modern, bütünleşik ve bellek güvenli Wayland masaüstü ortamı",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -5945,7 +6805,11 @@ impl CortenSettingsApp {
                             .font(NOTO_SANS_BOLD)
                             .color(palette.text_primary.to_iced()),
                         container(
-                            text(format!("v{} · Geliştirme Sürümü", env!("CARGO_PKG_VERSION")))
+                            text(format!(
+                                "v{} · {}",
+                                env!("CARGO_PKG_VERSION"),
+                                lang.tr_en("Development Build", "Geliştirme Sürümü")
+                            ))
                                 .size(Typography::CAPTION)
                                 .color(palette.success.to_iced())
                         )
@@ -5958,7 +6822,10 @@ impl CortenSettingsApp {
                     ]
                     .spacing(Spacing::SM)
                     .align_y(Alignment::Center),
-                    text("Katı Unix felsefesi ilkelerini izleyen saf Rust mimarisi üzerine inşa edilmiş, döşemeli ve akrilik kompozitör.")
+                    text(lang.tr_en(
+                        "Tiling and acrylic Wayland compositor built on a pure Rust architecture following Unix philosophy.",
+                        "Katı Unix felsefesi ilkelerini izleyen saf Rust mimarisi üzerine inşa edilmiş, döşemeli ve akrilik kompozitör.",
+                    ))
                         .size(Typography::BODY)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -5971,34 +6838,46 @@ impl CortenSettingsApp {
             palette,
         );
 
-        let session_type =
-            std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "bilinmiyor".into());
+        let session_type = std::env::var("XDG_SESSION_TYPE")
+            .unwrap_or_else(|_| lang.tr_en("unknown", "bilinmiyor").into());
         let wayland_display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "—".into());
 
         let bento_stack = Self::bento_card(
             Icon::CPU,
-            "Sistem & Protokol Mimarisi",
+            lang.tr_en(
+                "System & Protocol Architecture",
+                "Sistem & Protokol Mimarisi",
+            ),
             Some("Smithay"),
             column![
                 Self::setting_item(
-                    "Grafik Kompozitörü",
-                    "Smithay tabanlı, Rust ile yazılmış Wayland sunucusu (DRM/KMS)",
+                    lang.tr_en("Display Compositor", "Grafik Kompozitörü"),
+                    lang.tr_en(
+                        "Smithay-based Wayland server written in Rust (DRM/KMS)",
+                        "Smithay tabanlı, Rust ile yazılmış Wayland sunucusu (DRM/KMS)",
+                    ),
                     text("corten-compositor")
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
                     palette,
                 ),
                 Self::setting_item(
-                    "Oturum Türü",
-                    "Bu uygulamanın çalıştığı oturum ve Wayland soketi",
+                    lang.tr_en("Session Type", "Oturum Türü"),
+                    lang.tr_en(
+                        "Session and Wayland socket running this application",
+                        "Bu uygulamanın çalıştığı oturum ve Wayland soketi",
+                    ),
                     text(format!("{} · {}", session_type, wayland_display))
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
                     palette,
                 ),
                 Self::setting_item(
-                    "Kullanıcı Arayüz Araç Seti",
-                    "iced GUI kütüphanesi, tiny-skia (CPU) çizim motoru",
+                    lang.tr_en("UI Toolkit", "Kullanıcı Arayüz Araç Seti"),
+                    lang.tr_en(
+                        "iced GUI library with tiny-skia (CPU) renderer",
+                        "iced GUI kütüphanesi, tiny-skia (CPU) çizim motoru",
+                    ),
                     text("iced · tiny-skia")
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
@@ -6012,20 +6891,26 @@ impl CortenSettingsApp {
         let active_theme = format!(
             "{} · {}",
             if self.appearance.theme_mode == ThemeModeChoice::Dark {
-                "Koyu Antrasit"
+                lang.tr_en("Dark Anthracite", "Koyu Antrasit")
             } else {
-                "Sıcak Açık"
+                lang.tr_en("Warm Light", "Sıcak Açık")
             },
             PatinaVariant::from_code(&self.appearance.patina).name(),
         );
 
         let bento_design = Self::bento_card(
             Icon::SMILE,
-            "Tasarım Kimliği",
+            lang.tr_en("Design Identity", "Tasarım Kimliği"),
             Some("Corten Identity"),
             column![Self::setting_item(
-                "Endüstriyel Ham Çelik & Metalik Patina",
-                "Koyu antrasit zeminler üzerinde dövme bakır, korozyon yeşili ve titanyum vurgular",
+                lang.tr_en(
+                    "Industrial Raw Steel & Metallic Patina",
+                    "Endüstriyel Ham Çelik & Metalik Patina",
+                ),
+                lang.tr_en(
+                    "Forged copper, verdigris green, and titanium accents over dark anthracite surfaces",
+                    "Koyu antrasit zeminler üzerinde dövme bakır, korozyon yeşili ve titanyum vurgular",
+                ),
                 text(active_theme)
                     .size(Typography::BODY_SM)
                     .color(palette.primary.to_iced()),
@@ -6049,20 +6934,24 @@ impl CortenSettingsApp {
     }
 
     fn view_footer(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let status = if let Some(msg) = &self.status_message {
             text(msg.clone())
                 .size(Typography::BODY_SM)
                 .color(palette.primary.to_iced())
         } else {
-            text("Değişiklikler kaydedildiğinde diske hemen eşitlenir")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced())
+            text(lang.tr_en(
+                "Changes are synced to disk immediately when saved",
+                "Değişiklikler kaydedildiğinde diske hemen eşitlenir",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced())
         };
 
         let save_btn = button(
             row![
                 text(Icon::POWER).font(LUCIDE_FONT).size(15),
-                text("Değişiklikleri Kaydet"),
+                text(lang.tr_en("Save Changes", "Değişiklikleri Kaydet")),
             ]
             .spacing(Spacing::XS)
             .align_y(Alignment::Center),
@@ -6095,14 +6984,18 @@ impl CortenSettingsApp {
     }
 
     fn view_ai(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.lang();
         let heading = column![
-            text("Yapay Zeka (Corten AI)")
+            text(lang.tr_en("Artificial Intelligence (Corten AI)", "Yapay Zeka (Corten AI)"))
                 .size(Typography::TITLE)
                 .font(NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Yerel AI sunucusu (UDS / TCP), dinamik model seçimi ve Oyun Modu GPU korumasını yapılandırın")
-                .size(Typography::CAPTION)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Configure local AI server (UDS / TCP), dynamic model selection, and Game Mode GPU protection",
+                "Yerel AI sunucusu (UDS / TCP), dinamik model seçimi ve Oyun Modu GPU korumasını yapılandırın",
+            ))
+            .size(Typography::CAPTION)
+            .color(palette.text_muted.to_iced()),
         ]
         .spacing(Spacing::XXS);
 
@@ -6119,7 +7012,7 @@ impl CortenSettingsApp {
         );
 
         let active_model_badge = if self.ai.selected_model.trim().is_empty() {
-            "Model: Otomatik".to_string()
+            lang.tr_en("Model: Auto", "Model: Otomatik").to_string()
         } else {
             format!("Model: {}", self.ai.selected_model.trim())
         };
@@ -6132,7 +7025,10 @@ impl CortenSettingsApp {
                             .font(LUCIDE_FONT)
                             .size(16)
                             .color(palette.primary.to_iced()),
-                        text("YEREL DİL MODELİ MOTORU")
+                        text(lang.tr_en(
+                            "LOCAL LANGUAGE MODEL ENGINE",
+                            "YEREL DİL MODELİ MOTORU",
+                        ))
                             .size(Typography::CAPTION)
                             .font(NOTO_SANS_BOLD)
                             .color(palette.primary.to_iced()),
@@ -6142,9 +7038,9 @@ impl CortenSettingsApp {
                     horizontal_space(),
                     container(
                         text(if self.ai.enabled {
-                            "Etkin"
+                            lang.tr_en("Enabled", "Etkin")
                         } else {
-                            "Devre Dışı"
+                            lang.tr_en("Disabled", "Devre Dışı")
                         })
                         .size(Typography::CAPTION)
                         .color(if self.ai.enabled {
@@ -6192,7 +7088,10 @@ impl CortenSettingsApp {
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
                 vertical_space().height(Spacing::XS),
-                text("AURA-CORE (UDS soketi veya TCP 11435), Ollama (11434) ya da llama-server (8080) üzerinden her boyuttaki yerel modeli (3B, 14B, 30B+) çalıştırır.")
+                text(lang.tr_en(
+                    "Runs local models of any size (3B, 14B, 30B+) over AURA-CORE (UDS socket or TCP 11435), Ollama (11434), or llama-server (8080).",
+                    "AURA-CORE (UDS soketi veya TCP 11435), Ollama (11434) ya da llama-server (8080) üzerinden her boyuttaki yerel modeli (3B, 14B, 30B+) çalıştırır.",
+                ))
                     .size(Typography::BODY_SM)
                     .color(palette.text_muted.to_iced()),
             ]
@@ -6202,18 +7101,27 @@ impl CortenSettingsApp {
 
         let bento_agent = Self::bento_card(
             Icon::CPU,
-            "Sistem Asistanı & Oyun Koruması",
+            lang.tr_en(
+                "System Assistant & Game Protection",
+                "Sistem Asistanı & Oyun Koruması",
+            ),
             Some("Wayland HUD"),
             column![
                 Self::setting_item(
-                    "Corten AI Sistem Asistanı",
-                    "Wayland HUD (Super+Alt+Space) yerel yapay zeka erişimini etkinleştir",
+                    lang.tr_en("Corten AI System Assistant", "Corten AI Sistem Asistanı"),
+                    lang.tr_en(
+                        "Enable local AI access via the Wayland HUD (Super+Alt+Space)",
+                        "Wayland HUD (Super+Alt+Space) yerel yapay zeka erişimini etkinleştir",
+                    ),
                     ai_enabled_cb,
                     palette,
                 ),
                 Self::setting_item(
-                    "Oyun Modu GPU Koruması",
-                    "Tam ekran oyun açıldığında AI VRAM kullanımını serbest bırakarak maksimum FPS sağlar",
+                    lang.tr_en("Game Mode GPU Protection", "Oyun Modu GPU Koruması"),
+                    lang.tr_en(
+                        "Releases AI VRAM when a fullscreen game starts for maximum FPS",
+                        "Tam ekran oyun açıldığında AI VRAM kullanımını serbest bırakarak maksimum FPS sağlar",
+                    ),
                     game_gpu_cb,
                     palette,
                 ),
@@ -6223,7 +7131,10 @@ impl CortenSettingsApp {
         );
 
         let endpoint_input = text_input(
-            "http://127.0.0.1:11435 veya unix:///run/user/1000/corten/aura.sock",
+            lang.tr_en(
+                "http://127.0.0.1:11435 or unix:///run/user/1000/corten/aura.sock",
+                "http://127.0.0.1:11435 veya unix:///run/user/1000/corten/aura.sock",
+            ),
             &self.ai.backend_url,
         )
         .on_input(Message::SetAiBackendUrl)
@@ -6232,7 +7143,10 @@ impl CortenSettingsApp {
         .size(Typography::BODY_SM);
 
         let model_input = text_input(
-            "Otomatik (Corten AI içinden seçilir)",
+            lang.tr_en(
+                "Auto (selected inside Corten AI)",
+                "Otomatik (Corten AI içinden seçilir)",
+            ),
             &self.ai.selected_model,
         )
         .on_input(Message::SetAiSelectedModel)
@@ -6241,13 +7155,16 @@ impl CortenSettingsApp {
         .size(Typography::BODY_SM);
 
         let (reach_label, reach_color) = match self.ai_endpoint_reachable {
-            None => ("Kontrol ediliyor...", palette.text_muted),
-            Some(true) => ("Erişilebilir", palette.success),
-            Some(false) => ("Yanıt yok", palette.danger),
+            None => (
+                lang.tr_en("Checking...", "Kontrol ediliyor..."),
+                palette.text_muted,
+            ),
+            Some(true) => (lang.tr_en("Reachable", "Erişilebilir"), palette.success),
+            Some(false) => (lang.tr_en("No response", "Yanıt yok"), palette.danger),
         };
 
         let test_conn_btn = button(
-            text("Bağlantıyı Test Et")
+            text(lang.tr_en("Test Connection", "Bağlantıyı Test Et"))
                 .size(Typography::CAPTION)
                 .color(palette.text_primary.to_iced()),
         )
@@ -6271,24 +7188,36 @@ impl CortenSettingsApp {
 
         let bento_model = Self::bento_card(
             Icon::GAUGE,
-            "Bağlantı & Dinamik Model Seçimi",
+            lang.tr_en(
+                "Connection & Dynamic Model Selection",
+                "Bağlantı & Dinamik Model Seçimi",
+            ),
             Some("UDS + TCP"),
             column![
                 Self::setting_item(
-                    "Sunucu Adresi (UDS / TCP)",
-                    "Önce $XDG_RUNTIME_DIR/corten/aura.sock denenir; yoksa bu adres kullanılır",
+                    lang.tr_en("Server Address (UDS / TCP)", "Sunucu Adresi (UDS / TCP)"),
+                    lang.tr_en(
+                        "Tries $XDG_RUNTIME_DIR/corten/aura.sock first; falls back to this address",
+                        "Önce $XDG_RUNTIME_DIR/corten/aura.sock denenir; yoksa bu adres kullanılır",
+                    ),
                     endpoint_input,
                     palette,
                 ),
                 Self::setting_item(
-                    "Varsayılan Model",
-                    "Herhangi bir boyut (ör. qwen2.5:30b, qwen2.5:3b); boş bırakılırsa otomatik seçilir",
+                    lang.tr_en("Default Model", "Varsayılan Model"),
+                    lang.tr_en(
+                        "Any model size (e.g. qwen2.5:30b, qwen2.5:3b); leave blank for auto-select",
+                        "Herhangi bir boyut (ör. qwen2.5:30b, qwen2.5:3b); boş bırakılırsa otomatik seçilir",
+                    ),
                     model_input,
                     palette,
                 ),
                 Self::setting_item(
-                    "Sunucu Durumu",
-                    "UDS soketi veya tanımlı TCP uç noktasının anlık erişilebilirlik durumu",
+                    lang.tr_en("Server Status", "Sunucu Durumu"),
+                    lang.tr_en(
+                        "Live reachability of the UDS socket or configured TCP endpoint",
+                        "UDS soketi veya tanımlı TCP uç noktasının anlık erişilebilirlik durumu",
+                    ),
                     row![
                         column![
                             text(reach_label)
@@ -6469,5 +7398,14 @@ mod tests {
 
         let _ = app.update(Message::SearchChanged("orca".into()));
         assert_eq!(app.category, SettingsCategory::Accessibility);
+
+        let _ = app.update(Message::SearchChanged("night light".into()));
+        assert_eq!(app.category, SettingsCategory::Displays);
+
+        let _ = app.update(Message::SearchChanged("microphone".into()));
+        assert_eq!(app.category, SettingsCategory::Sound);
+
+        let _ = app.update(Message::SearchChanged("shortcuts".into()));
+        assert_eq!(app.category, SettingsCategory::Shortcuts);
     }
 }

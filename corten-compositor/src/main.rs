@@ -26,6 +26,7 @@ use corten_config::{
     AppearanceConfig, ConfigManager, DisplaySettingsConfig, InputSettingsConfig, KeybindingsConfig,
     LayoutMode, PowerSettingsConfig, WindowRuleConfig,
 };
+use corten_i18n::Language;
 use corten_theme::{Palette, PatinaVariant, ThemeMode};
 use glow_shader::{DualKawaseBlurPipeline, GlassRegion, GlowShaderManager};
 use handlers::ClientState;
@@ -169,6 +170,78 @@ pub(crate) fn request_system_suspend() {
     });
 }
 
+pub(crate) fn current_language() -> Language {
+    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+        .map(|mgr| Language::from_code(&mgr.get().language))
+        .unwrap_or_else(|_| Language::detect_system())
+}
+
+pub(crate) fn send_overview_osd() {
+    let lang = current_language();
+    send_osd_notification(
+        "overview",
+        lang.tr_en("Window Overview", "Pencere Genel Bakışı"),
+        lang.tr_en("Exposé Mode Active", "Exposé Modu Aktif"),
+        100,
+    );
+}
+
+fn spawn_volume_change_osd(wpctl_arg: &'static str) {
+    std::thread::spawn(move || {
+        let _ = Command::new("wpctl")
+            .args(["set-volume", "@DEFAULT_AUDIO_SINK@", wpctl_arg])
+            .status();
+        if let Ok(out) = Command::new("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+            .output()
+            && let Some((pct, muted)) = parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout))
+        {
+            let lang = current_language();
+            let title = if muted {
+                if lang == Language::Tr {
+                    format!("Ses: %{pct} (Sessiz)")
+                } else {
+                    format!("Volume: {pct}% (Muted)")
+                }
+            } else if lang == Language::Tr {
+                format!("Ses Seviyesi: %{pct}")
+            } else {
+                format!("Volume: {pct}%")
+            };
+            send_osd_notification(
+                "volume",
+                &title,
+                lang.tr_en("PipeWire Audio Output", "PipeWire Ses Çıkışı"),
+                pct,
+            );
+        }
+    });
+}
+
+fn spawn_brightness_change_osd(brightness_arg: &'static str) {
+    std::thread::spawn(move || {
+        let _ = Command::new("brightnessctl")
+            .args(["set", brightness_arg])
+            .status();
+        if let Ok(out) = Command::new("brightnessctl").output()
+            && let Some(pct) = parse_brightnessctl_pct(&String::from_utf8_lossy(&out.stdout))
+        {
+            let lang = current_language();
+            let title = if lang == Language::Tr {
+                format!("Ekran Parlaklığı: %{pct}")
+            } else {
+                format!("Screen Brightness: {pct}%")
+            };
+            send_osd_notification(
+                "brightness",
+                &title,
+                lang.tr_en("Backlight Level", "Arka Işık Seviyesi"),
+                pct,
+            );
+        }
+    });
+}
+
 pub(crate) fn send_osd_notification(sync_tag: &str, summary: &str, body: &str, pct: u8) {
     let tag = sync_tag.to_string();
     let sum = summary.to_string();
@@ -253,45 +326,11 @@ pub(crate) fn parse_brightnessctl_pct(output: &str) -> Option<u8> {
 pub(crate) fn handle_media_keys(sym: u32) -> bool {
     match sym {
         keysyms::KEY_XF86AudioRaiseVolume => {
-            std::thread::spawn(|| {
-                let _ = Command::new("wpctl")
-                    .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%+"])
-                    .status();
-                if let Ok(out) = Command::new("wpctl")
-                    .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-                    .output()
-                    && let Some((pct, muted)) =
-                        parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout))
-                {
-                    let title = if muted {
-                        format!("Ses: %{pct} (Sessiz)")
-                    } else {
-                        format!("Ses Seviyesi: %{pct}")
-                    };
-                    send_osd_notification("volume", &title, "PipeWire Ses Çıkışı", pct);
-                }
-            });
+            spawn_volume_change_osd("5%+");
             true
         }
         keysyms::KEY_XF86AudioLowerVolume => {
-            std::thread::spawn(|| {
-                let _ = Command::new("wpctl")
-                    .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"])
-                    .status();
-                if let Ok(out) = Command::new("wpctl")
-                    .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-                    .output()
-                    && let Some((pct, muted)) =
-                        parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout))
-                {
-                    let title = if muted {
-                        format!("Ses: %{pct} (Sessiz)")
-                    } else {
-                        format!("Ses Seviyesi: %{pct}")
-                    };
-                    send_osd_notification("volume", &title, "PipeWire Ses Çıkışı", pct);
-                }
-            });
+            spawn_volume_change_osd("5%-");
             true
         }
         keysyms::KEY_XF86AudioMute => {
@@ -305,48 +344,34 @@ pub(crate) fn handle_media_keys(sym: u32) -> bool {
                     && let Some((pct, muted)) =
                         parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout))
                 {
+                    let lang = current_language();
                     let (title, bar_pct) = if muted {
-                        ("Ses Kapatıldı (Sessiz)".to_string(), 0)
-                    } else {
+                        (
+                            lang.tr_en("Audio Muted", "Ses Kapatıldı (Sessiz)")
+                                .to_string(),
+                            0,
+                        )
+                    } else if lang == Language::Tr {
                         (format!("Ses Açıldı: %{pct}"), pct)
+                    } else {
+                        (format!("Audio Unmuted: {pct}%"), pct)
                     };
-                    send_osd_notification("volume", &title, "PipeWire Ses Çıkışı", bar_pct);
+                    send_osd_notification(
+                        "volume",
+                        &title,
+                        lang.tr_en("PipeWire Audio Output", "PipeWire Ses Çıkışı"),
+                        bar_pct,
+                    );
                 }
             });
             true
         }
         keysyms::KEY_XF86MonBrightnessUp => {
-            std::thread::spawn(|| {
-                let _ = Command::new("brightnessctl").args(["set", "+5%"]).status();
-                if let Ok(out) = Command::new("brightnessctl").output()
-                    && let Some(pct) =
-                        parse_brightnessctl_pct(&String::from_utf8_lossy(&out.stdout))
-                {
-                    send_osd_notification(
-                        "brightness",
-                        &format!("Ekran Parlaklığı: %{pct}"),
-                        "Arka Işık Seviyesi",
-                        pct,
-                    );
-                }
-            });
+            spawn_brightness_change_osd("+5%");
             true
         }
         keysyms::KEY_XF86MonBrightnessDown => {
-            std::thread::spawn(|| {
-                let _ = Command::new("brightnessctl").args(["set", "5%-"]).status();
-                if let Ok(out) = Command::new("brightnessctl").output()
-                    && let Some(pct) =
-                        parse_brightnessctl_pct(&String::from_utf8_lossy(&out.stdout))
-                {
-                    send_osd_notification(
-                        "brightness",
-                        &format!("Ekran Parlaklığı: %{pct}"),
-                        "Arka Işık Seviyesi",
-                        pct,
-                    );
-                }
-            });
+            spawn_brightness_change_osd("5%-");
             true
         }
         _ => false,
@@ -1742,7 +1767,7 @@ fn main() -> anyhow::Result<()> {
                                         info!("Compositor Hotkey: Super+W triggered (Toggle Window Overview)");
                                         state.overview_mode = !state.overview_mode;
                                         if state.overview_mode {
-                                            send_osd_notification("overview", "Pencere Genel Bakışı", "Exposé Modu Aktif", 100);
+                                            send_overview_osd();
                                         }
                                         return FilterResult::Intercept(());
                                     }

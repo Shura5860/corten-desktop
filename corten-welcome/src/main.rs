@@ -24,7 +24,7 @@ const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo.png");
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
-    tracing::info!("Starting Corten Welcome Presentation (Hoş Geldiniz Sunumu)...");
+    tracing::info!("Starting Corten Welcome Presentation...");
 
     CortenWelcomeApp::run(Settings {
         id: Some("corten-welcome".into()),
@@ -125,7 +125,6 @@ pub struct CortenWelcomeApp {
     slide: Slide,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
-    #[allow(dead_code)]
     language: Language,
     pub night_light: bool,
     pub dont_show_again: bool,
@@ -303,6 +302,7 @@ impl Application for CortenWelcomeApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let lang = self.language;
         let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
         let pulse = (self.anim_tick.sin() * 0.5 + 0.5).clamp(0.0, 1.0);
 
@@ -317,7 +317,7 @@ impl Application for CortenWelcomeApp {
                 .size(15.0)
                 .font(corten_theme::NOTO_SANS_BOLD)
                 .color(palette.primary.to_iced()),
-            text("• Hoş Geldiniz Sunumu")
+            text(lang.tr_en("• Welcome Tour", "• Hoş Geldiniz Sunumu"))
                 .size(13.0)
                 .color(palette.text_muted.to_iced()),
         ]
@@ -357,7 +357,7 @@ impl Application for CortenWelcomeApp {
         // Persistent Skip / Desktop Launch Button in Header
         let skip_button = button(
             row![
-                text("Masaüstüne Geç")
+                text(lang.tr_en("Skip to Desktop", "Masaüstüne Geç"))
                     .size(12)
                     .color(palette.text_muted.to_iced()),
                 text(Icon::CHEVRON_RIGHT)
@@ -420,7 +420,7 @@ impl Application for CortenWelcomeApp {
                         .font(LUCIDE_FONT)
                         .size(14)
                         .color(palette.text_muted.to_iced()),
-                    text("Önceki Slayt")
+                    text(lang.tr_en("Previous Slide", "Önceki Slayt"))
                         .size(13)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -489,13 +489,16 @@ impl Application for CortenWelcomeApp {
                     },
                     ..Default::default()
                 }),
-                text("Bu sunumu bir daha gösterme")
-                    .size(12)
-                    .color(if self.dont_show_again {
-                        palette.text_primary.to_iced()
-                    } else {
-                        palette.text_muted.to_iced()
-                    }),
+                text(lang.tr_en(
+                    "Don't show this welcome tour again",
+                    "Bu sunumu bir daha gösterme",
+                ))
+                .size(12)
+                .color(if self.dont_show_again {
+                    palette.text_primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                }),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -505,8 +508,8 @@ impl Application for CortenWelcomeApp {
         .on_press(Message::ToggleDontShowAgain(!self.dont_show_again));
 
         // On the final slide (Slide::Ready), keep the bottom-right slot as a passive indicator
-        // so rapid clicks on "Sonraki Slayt" never accidentally close the wizard before the user
-        // reads the final screen and clicks the central "Masaüstünü Başlat" button.
+        // so rapid clicks on Next never accidentally close the wizard before the user
+        // reads the final screen and clicks the central Start Desktop button.
         let next_btn: Element<'_, Message> = if self.slide == Slide::Ready {
             container(
                 row![
@@ -514,7 +517,7 @@ impl Application for CortenWelcomeApp {
                         .font(LUCIDE_FONT)
                         .size(14)
                         .color(palette.primary.to_iced()),
-                    text("Son Adım")
+                    text(lang.tr_en("Final Step", "Son Adım"))
                         .size(13)
                         .color(palette.text_muted.to_iced()),
                 ]
@@ -535,7 +538,7 @@ impl Application for CortenWelcomeApp {
         } else {
             button(
                 row![
-                    text("Sonraki Slayt")
+                    text(lang.tr_en("Next Slide", "Sonraki Slayt"))
                         .size(14)
                         .font(corten_theme::NOTO_SANS_SEMIBOLD)
                         .color(palette.on_primary().to_iced()),
@@ -637,6 +640,7 @@ impl Application for CortenWelcomeApp {
 impl CortenWelcomeApp {
     // --- Slide 1: Welcome ---
     fn render_slide_welcome(&self, palette: Palette, pulse: f32) -> Element<'_, Message> {
+        let lang = self.language;
         let emblem_glow_alpha = 0.10 + 0.15 * pulse;
         let emblem_border_alpha = 0.45 + 0.45 * pulse;
 
@@ -719,13 +723,13 @@ impl CortenWelcomeApp {
                     .font(LUCIDE_FONT)
                     .size(13)
                     .color(palette.primary.to_iced()),
-                hw_badge("İşlemci:", &self.system_info.cpu),
+                hw_badge(lang.tr_en("CPU:", "İşlemci:"), &self.system_info.cpu),
                 text("•").size(10).color(palette.text_muted.to_iced()),
-                hw_badge("Bellek:", &self.system_info.ram),
+                hw_badge(lang.tr_en("Memory:", "Bellek:"), &self.system_info.ram),
                 text("•").size(10).color(palette.text_muted.to_iced()),
-                hw_badge("Grafik:", &self.system_info.gpu),
+                hw_badge(lang.tr_en("GPU:", "Grafik:"), &self.system_info.gpu),
                 text("•").size(10).color(palette.text_muted.to_iced()),
-                hw_badge("Çekirdek:", &self.system_info.kernel),
+                hw_badge(lang.tr_en("Kernel:", "Çekirdek:"), &self.system_info.kernel),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center),
@@ -744,18 +748,42 @@ impl CortenWelcomeApp {
         column![
             emblem,
             vertical_space().height(Spacing::SM),
-            text("Corten Masaüstüne Hoş Geldiniz")
+            text(lang.tr_en("Welcome to Corten Desktop", "Corten Masaüstüne Hoş Geldiniz"))
                 .size(28)
                 .font(corten_theme::NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Saf Rust ve Wayland mimarisiyle sıfırdan inşa edilmiş, minimalist endüstriyel zarafet ve ödün vermeyen performans.")
-                .size(Typography::BODY)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Built from scratch with Pure Rust and Wayland for minimalist industrial elegance and uncompromised performance.",
+                "Saf Rust ve Wayland mimarisiyle sıfırdan inşa edilmiş, minimalist endüstriyel zarafet ve ödün vermeyen performans.",
+            ))
+            .size(Typography::BODY)
+            .color(palette.text_muted.to_iced()),
             vertical_space().height(Spacing::MD),
             row![
-                feature_pill(Icon::CPU, "Saf Rust & DRM/KMS", "Doğrudan GPU donanımı üzerinde ultra düşük gecikme ve sıfır hantallık."),
-                feature_pill(Icon::SUN, "Corten Patina", "Dövme çelik, sıcak bakır ve derin füme akrilik cam katmanları."),
-                feature_pill(Icon::SHIELD, "Yerel Güvenlik", "Sıfır telemetri ve arka planda çalışan yapay zeka koruma kalkanı."),
+                feature_pill(
+                    Icon::CPU,
+                    lang.tr_en("Pure Rust & DRM/KMS", "Saf Rust & DRM/KMS"),
+                    lang.tr_en(
+                        "Ultra-low latency directly on GPU hardware with zero bloat.",
+                        "Doğrudan GPU donanımı üzerinde ultra düşük gecikme ve sıfır hantallık.",
+                    ),
+                ),
+                feature_pill(
+                    Icon::SUN,
+                    "Corten Patina",
+                    lang.tr_en(
+                        "Forged steel, warm copper accents, and deep smoked acrylic glass layers.",
+                        "Dövme çelik, sıcak bakır ve derin füme akrilik cam katmanları.",
+                    ),
+                ),
+                feature_pill(
+                    Icon::SHIELD,
+                    lang.tr_en("Local Security", "Yerel Güvenlik"),
+                    lang.tr_en(
+                        "Zero telemetry and a local-first AI protection layer running on-device.",
+                        "Sıfır telemetri ve arka planda çalışan yapay zeka koruma kalkanı.",
+                    ),
+                ),
             ]
             .spacing(Spacing::MD)
             .width(Length::Fill),
@@ -769,6 +797,7 @@ impl CortenWelcomeApp {
 
     // --- Slide 2: Aesthetics & Live Configuration ---
     fn render_slide_aesthetics(&self, palette: Palette, pulse: f32) -> Element<'_, Message> {
+        let lang = self.language;
         // 4 Patina Variants: Rust, Verdigris, Titanium, Molten
         let mut patina_cards_row = row![].spacing(Spacing::SM).width(Length::Fill);
 
@@ -784,10 +813,14 @@ impl CortenWelcomeApp {
             };
 
             let subtitle_text = match p {
-                PatinaVariant::Rust => "Pas & Akkor Kehribar",
-                PatinaVariant::Verdigris => "Zümrüt & Oksit Yeşil",
-                PatinaVariant::Titanium => "Titanyum & Gümüş Çelik",
-                PatinaVariant::Molten => "Erimiş & Sıcak Altın",
+                PatinaVariant::Rust => lang.tr_en("Rust & Glowing Amber", "Pas & Akkor Kehribar"),
+                PatinaVariant::Verdigris => {
+                    lang.tr_en("Emerald & Oxide Green", "Zümrüt & Oksit Yeşil")
+                }
+                PatinaVariant::Titanium => {
+                    lang.tr_en("Titanium & Silver Steel", "Titanyum & Gümüş Çelik")
+                }
+                PatinaVariant::Molten => lang.tr_en("Molten & Warm Gold", "Erimiş & Sıcak Altın"),
             };
 
             let card_border_color = if is_selected {
@@ -803,12 +836,14 @@ impl CortenWelcomeApp {
             };
 
             let status_badge = if is_selected {
-                text("✓ Aktif")
+                text(lang.tr_en("✓ Active", "✓ Aktif"))
                     .size(11)
                     .font(corten_theme::NOTO_SANS_BOLD)
                     .color(prim_c.to_iced())
             } else {
-                text("Seç").size(11).color(palette.text_muted.to_iced())
+                text(lang.tr_en("Select", "Seç"))
+                    .size(11)
+                    .color(palette.text_muted.to_iced())
             };
 
             let swatch = container(row![])
@@ -921,8 +956,16 @@ impl CortenWelcomeApp {
         };
 
         let mode_row = row![
-            mode_btn(ThemeMode::Dark, "Koyu Mod (Derin Akrilik)", Icon::MOON),
-            mode_btn(ThemeMode::Light, "Açık Mod (Dövme Çelik)", Icon::SUN),
+            mode_btn(
+                ThemeMode::Dark,
+                lang.tr_en("Dark Mode (Deep Acrylic)", "Koyu Mod (Derin Akrilik)"),
+                Icon::MOON,
+            ),
+            mode_btn(
+                ThemeMode::Light,
+                lang.tr_en("Light Mode (Forged Steel)", "Açık Mod (Dövme Çelik)"),
+                Icon::SUN,
+            ),
             horizontal_space(),
             button(
                 row![
@@ -964,7 +1007,7 @@ impl CortenWelcomeApp {
                         },
                         ..Default::default()
                     }),
-                    text("Gece Işığı (Sıcak Ton)")
+                    text(lang.tr_en("Night Light (Warm Tone)", "Gece Işığı (Sıcak Ton)"))
                         .size(12)
                         .color(if self.night_light {
                             palette.text_primary.to_iced()
@@ -990,9 +1033,12 @@ impl CortenWelcomeApp {
                     .font(LUCIDE_FONT)
                     .size(16)
                     .color(palette.primary.to_iced()),
-                text("Seçtiğiniz renk paleti ve tema modu anında uygulanır ve tüm masaüstü bileşenlerine kaydedilir.")
-                    .size(12)
-                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en(
+                    "Your selected patina palette and theme mode apply immediately and save across all desktop components.",
+                    "Seçtiğiniz renk paleti ve tema modu anında uygulanır ve tüm masaüstü bileşenlerine kaydedilir.",
+                ))
+                .size(12)
+                .color(palette.text_muted.to_iced()),
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center),
@@ -1010,24 +1056,33 @@ impl CortenWelcomeApp {
         });
 
         column![
-            text("Kişiselleştirme ve Tasarım Seçimi")
-                .size(26)
-                .font(corten_theme::NOTO_SANS_BOLD)
-                .color(palette.text_primary.to_iced()),
-            text("Masaüstünüzün görsel kimliğini belirleyin; pencere kenarları, dock vurguları ve menüler anında güncellenir:")
-                .size(Typography::BODY)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Personalization & Theme Design",
+                "Kişiselleştirme ve Tasarım Seçimi",
+            ))
+            .size(26)
+            .font(corten_theme::NOTO_SANS_BOLD)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "Define your desktop's visual identity; window borders, dock highlights, and menus update live:",
+                "Masaüstünüzün görsel kimliğini belirleyin; pencere kenarları, dock vurguları ve menüler anında güncellenir:",
+            ))
+            .size(Typography::BODY)
+            .color(palette.text_muted.to_iced()),
             vertical_space().height(Spacing::SM),
-            text("1. Patina Metalik Vurgu Rengi")
+            text(lang.tr_en("1. Patina Metallic Accent", "1. Patina Metalik Vurgu Rengi"))
                 .size(13)
                 .font(corten_theme::NOTO_SANS_SEMIBOLD)
                 .color(palette.primary.to_iced()),
             patina_cards_row,
             vertical_space().height(Spacing::SM),
-            text("2. Arayüz Modu & Ekran Konforu")
-                .size(13)
-                .font(corten_theme::NOTO_SANS_SEMIBOLD)
-                .color(palette.primary.to_iced()),
+            text(lang.tr_en(
+                "2. Appearance Mode & Display Comfort",
+                "2. Arayüz Modu & Ekran Konforu",
+            ))
+            .size(13)
+            .font(corten_theme::NOTO_SANS_SEMIBOLD)
+            .color(palette.primary.to_iced()),
             mode_row,
             vertical_space().height(Spacing::SM),
             preview_note,
@@ -1040,6 +1095,7 @@ impl CortenWelcomeApp {
 
     // --- Slide 3: Dock & Navigation ---
     fn render_slide_dock(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let card = |icon_char: char, title: &'static str, desc: &'static str| {
             container(
                 row![
@@ -1098,28 +1154,49 @@ impl CortenWelcomeApp {
         };
 
         column![
-            text("Merkezi Kapsül Dock & Ayrı Başlatıcı")
-                .size(26)
-                .font(corten_theme::NOTO_SANS_BOLD)
-                .color(palette.text_primary.to_iced()),
-            text("Masaüstünüzü yönetmenin en zarif ve doğrudan yolu:")
-                .size(Typography::BODY)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Central Capsule Dock & Standalone Launcher",
+                "Merkezi Kapsül Dock & Ayrı Başlatıcı",
+            ))
+            .size(26)
+            .font(corten_theme::NOTO_SANS_BOLD)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "The cleanest, most direct way to manage your desktop:",
+                "Masaüstünüzü yönetmenin en zarif ve doğrudan yolu:",
+            ))
+            .size(Typography::BODY)
+            .color(palette.text_muted.to_iced()),
             vertical_space().height(Spacing::SM),
             card(
                 Icon::APP_WINDOW,
-                "Ayrı Corten Başlatıcı Butonu (Orb)",
-                "Dock'un solundaki bağımsız Corten orb'una tıklayarak veya klavyenizdeki Super tuşuna basarak ekranın merkezinde açılan başlatıcıya erişin."
+                lang.tr_en(
+                    "Standalone Corten Launcher Orb",
+                    "Ayrı Corten Başlatıcı Butonu (Orb)",
+                ),
+                lang.tr_en(
+                    "Click the standalone Corten orb to the left of the dock or press Super on your keyboard to open the center Spotlight launcher.",
+                    "Dock'un solundaki bağımsız Corten orb'una tıklayarak veya klavyenizdeki Super tuşuna basarak ekranın merkezinde açılan başlatıcıya erişin.",
+                ),
             ),
             card(
                 Icon::TERMINAL,
-                "Dinamik Boyutlanan Kapsül Dock",
-                "Sabitlenmiş uygulamalarınız (Terminal, Dosya Gezgini, Ayarlar, Kod Düzenleyici, Tarayıcı) ve çalışan pencerelerinizle senkronize şekilde boyutlanır."
+                lang.tr_en(
+                    "Dynamic Scaling Capsule Dock",
+                    "Dinamik Boyutlanan Kapsül Dock",
+                ),
+                lang.tr_en(
+                    "Automatically resizes in sync with your pinned apps (Terminal, Files, Settings, Code Editor, Browser) and running windows.",
+                    "Sabitlenmiş uygulamalarınız (Terminal, Dosya Gezgini, Ayarlar, Kod Düzenleyici, Tarayıcı) ve çalışan pencerelerinizle senkronize şekilde boyutlanır.",
+                ),
             ),
             card(
                 Icon::CLOCK,
-                "Modern Masaüstü Desklet",
-                "Sağ üst köşedeki minimalist cam widget, saat, takvim ve CPU/RAM kullanımınızı kesintisiz izlemenizi sağlar."
+                lang.tr_en("Modern Desktop Widgets", "Modern Masaüstü Desklet"),
+                lang.tr_en(
+                    "Minimalist glass widgets on your desktop let you monitor time, calendar, and live CPU/RAM metrics without clutter.",
+                    "Sağ üst köşedeki minimalist cam widget, saat, takvim ve CPU/RAM kullanımınızı kesintisiz izlemenizi sağlar.",
+                ),
             ),
         ]
         .spacing(Spacing::SM)
@@ -1130,6 +1207,7 @@ impl CortenWelcomeApp {
 
     // --- Slide 4: Shortcuts ---
     fn render_slide_shortcuts(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let shortcut_tile = |key: &'static str, desc: &'static str| {
             container(
                 row![
@@ -1176,29 +1254,48 @@ impl CortenWelcomeApp {
         };
 
         column![
-            text("Işık Hızında Klavye İş Akışı")
-                .size(26)
-                .font(corten_theme::NOTO_SANS_BOLD)
-                .color(palette.text_primary.to_iced()),
-            text(
-                "Elinizi klavyeden kaldırmadan tüm sistemi yönetmenizi sağlayan temel kısayollar:"
-            )
+            text(lang.tr_en(
+                "Lightning-Fast Keyboard Workflow",
+                "Işık Hızında Klavye İş Akışı",
+            ))
+            .size(26)
+            .font(corten_theme::NOTO_SANS_BOLD)
+            .color(palette.text_primary.to_iced()),
+            text(lang.tr_en(
+                "Essential shortcuts to control the entire desktop without leaving your keyboard:",
+                "Elinizi klavyeden kaldırmadan tüm sistemi yönetmenizi sağlayan temel kısayollar:",
+            ))
             .size(Typography::BODY)
             .color(palette.text_muted.to_iced()),
             vertical_space().height(Spacing::SM),
             row![
-                shortcut_tile("Super + Space", "Spotlight Başlatıcı & Arama"),
-                shortcut_tile("Super + Return", "Hızlı GPU Terminal (Alacritty)"),
+                shortcut_tile(
+                    "Super + Space",
+                    lang.tr_en("Spotlight Launcher & Search", "Spotlight Başlatıcı & Arama"),
+                ),
+                shortcut_tile(
+                    "Super + Return",
+                    lang.tr_en("Fast GPU Terminal", "Hızlı GPU Terminal (Alacritty)"),
+                ),
             ]
             .spacing(Spacing::MD),
             row![
-                shortcut_tile("Super + E", "Corten Dosya Gezgini"),
-                shortcut_tile("Alt + Tab", "Akrilik Pencere Değiştirici"),
+                shortcut_tile(
+                    "Super + E",
+                    lang.tr_en("Corten File Manager", "Corten Dosya Gezgini"),
+                ),
+                shortcut_tile(
+                    "Alt + Tab",
+                    lang.tr_en("Acrylic Window Switcher", "Akrilik Pencere Değiştirici"),
+                ),
             ]
             .spacing(Spacing::MD),
             row![
-                shortcut_tile("Super + N", "Hızlı Not Defteri"),
-                shortcut_tile("Super + Q", "Aktif Pencereyi Kapat"),
+                shortcut_tile("Super + N", lang.tr_en("Quick Notes", "Hızlı Not Defteri"),),
+                shortcut_tile(
+                    "Super + Q",
+                    lang.tr_en("Close Active Window", "Aktif Pencereyi Kapat"),
+                ),
             ]
             .spacing(Spacing::MD),
         ]
@@ -1210,6 +1307,7 @@ impl CortenWelcomeApp {
 
     // --- Slide 5: AURA-CORE Local AI & Security ---
     fn render_slide_aura_ai(&self, palette: Palette) -> Element<'_, Message> {
+        let lang = self.language;
         let card = |icon_char: char, title: &'static str, desc: &'static str| {
             container(
                 row![
@@ -1268,28 +1366,49 @@ impl CortenWelcomeApp {
         };
 
         column![
-            text("Yerel Asistan ve Güvenlik")
+            text(lang.tr_en("Local Assistant & Security", "Yerel Asistan ve Güvenlik"))
                 .size(26)
                 .font(corten_theme::NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Harici bulut veya Python bağımlılığı olmadan tamamen cihazınızda çalışan Saf Rust yapay zekâ motoru:")
-                .size(Typography::BODY)
-                .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Pure Rust AI engine running directly on your hardware with zero external cloud or Python dependencies:",
+                "Harici bulut veya Python bağımlılığı olmadan tamamen cihazınızda çalışan Saf Rust yapay zekâ motoru:",
+            ))
+            .size(Typography::BODY)
+            .color(palette.text_muted.to_iced()),
             vertical_space().height(Spacing::SM),
             card(
                 Icon::CPU,
-                "Saf Rust GGUF & HNSW Vektör Motoru (Super + Alt + Space)",
-                "corten-llm ve corten-vector ile yerel GGUF modelleri, WAL kalıcılıklı uzun süreli hafıza ve kod tabanı RAG araması."
+                lang.tr_en(
+                    "Pure Rust GGUF & HNSW Vector Engine (Super + Alt + Space)",
+                    "Saf Rust GGUF & HNSW Vektör Motoru (Super + Alt + Space)",
+                ),
+                lang.tr_en(
+                    "Local GGUF inference via corten-llm and long-term WAL-backed vector memory with codebase RAG via corten-vector.",
+                    "corten-llm ve corten-vector ile yerel GGUF modelleri, WAL kalıcılıklı uzun süreli hafıza ve kod tabanı RAG araması.",
+                ),
             ),
             card(
                 Icon::TERMINAL,
-                "20 Yerleşik Masaüstü & DevOps Aracı (ReAct Ajanı)",
-                "Çok adımlı Thought -> Action -> Observation döngüsüyle pencere, çalışma alanı, ses, parlaklık, Git ve süreç yönetimi."
+                lang.tr_en(
+                    "20 Built-in Desktop & DevOps Tools (ReAct Agent)",
+                    "20 Yerleşik Masaüstü & DevOps Aracı (ReAct Ajanı)",
+                ),
+                lang.tr_en(
+                    "Multi-step Thought -> Action -> Observation loop for windows, workspaces, audio, brightness, Git, and process management.",
+                    "Çok adımlı Thought -> Action -> Observation döngüsüyle pencere, çalışma alanı, ses, parlaklık, Git ve süreç yönetimi.",
+                ),
             ),
             card(
                 Icon::SHIELD,
-                "HITL (İnsan Onaylı) Güvenlik Kapısı & Denetim İzi",
-                "Yıkıcı veya kritik işlemler asla otomatik çalıştırılmaz; onayınıza sunulur ve hitl_audit.log dosyasına kaydedilir."
+                lang.tr_en(
+                    "HITL Approval Gate & Audit Log",
+                    "HITL (İnsan Onaylı) Güvenlik Kapısı & Denetim İzi",
+                ),
+                lang.tr_en(
+                    "Destructive or privileged commands never run automatically; they require explicit approval and are logged to hitl_audit.log.",
+                    "Yıkıcı veya kritik işlemler asla otomatik çalıştırılmaz; onayınıza sunulur ve hitl_audit.log dosyasına kaydedilir.",
+                ),
             ),
         ]
         .spacing(Spacing::SM)
@@ -1300,6 +1419,7 @@ impl CortenWelcomeApp {
 
     // --- Slide 6: Ready ---
     fn render_slide_ready(&self, palette: Palette, pulse: f32) -> Element<'_, Message> {
+        let lang = self.language;
         let emblem_glow_alpha = 0.12 + 0.18 * pulse;
         let emblem_border_alpha = 0.50 + 0.50 * pulse;
 
@@ -1335,20 +1455,26 @@ impl CortenWelcomeApp {
         column![
             emblem,
             vertical_space().height(Spacing::SM),
-            text("Artık Hazırsınız!")
+            text(lang.tr_en("You Are All Set!", "Artık Hazırsınız!"))
                 .size(30)
                 .font(corten_theme::NOTO_SANS_BOLD)
                 .color(palette.text_primary.to_iced()),
-            text("Corten Masaüstü ortamınız tüm bileşenleriyle kullanıma hazır.")
-                .size(15)
-                .color(palette.text_muted.to_iced()),
-            text("Aşağıdaki butona tıklayarak doğrudan masaüstünüze geçiş yapabilirsiniz.")
-                .size(13)
-                .color(palette.primary.to_iced()),
+            text(lang.tr_en(
+                "Your Corten Desktop environment is configured and ready across all components.",
+                "Corten Masaüstü ortamınız tüm bileşenleriyle kullanıma hazır.",
+            ))
+            .size(15)
+            .color(palette.text_muted.to_iced()),
+            text(lang.tr_en(
+                "Click the button below to launch directly into your desktop.",
+                "Aşağıdaki butona tıklayarak doğrudan masaüstünüze geçiş yapabilirsiniz.",
+            ))
+            .size(13)
+            .color(palette.primary.to_iced()),
             vertical_space().height(Spacing::MD),
             button(
                 row![
-                    text("Masaüstünü Başlat")
+                    text(lang.tr_en("Launch Desktop", "Masaüstünü Başlat"))
                         .size(16)
                         .font(corten_theme::NOTO_SANS_BOLD)
                         .color(palette.on_primary().to_iced()),

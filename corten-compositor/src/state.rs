@@ -550,7 +550,13 @@ impl CortenCompositor {
             corten_services::a11y::play_sound_cue(corten_services::a11y::SoundCue::WorkspaceSwitch);
         }
         if self.accessibility.screen_reader || corten_services::a11y::is_screen_reader_enabled() {
-            corten_services::a11y::announce_screen_reader(&format!("Çalışma Alanı {}", workspace));
+            let lang = crate::current_language();
+            let msg = if lang == corten_i18n::Language::Tr {
+                format!("Çalışma Alanı {}", workspace)
+            } else {
+                format!("Workspace {}", workspace)
+            };
+            corten_services::a11y::announce_screen_reader(&msg);
         }
         let focused_output = self.output_at(self.cursor_location);
         if focused_output.name() == self.output.name() {
@@ -632,14 +638,20 @@ impl CortenCompositor {
         if let Some(prev_ws) = self.pre_show_desktop_workspace.take() {
             if self.accessibility.screen_reader || corten_services::a11y::is_screen_reader_enabled()
             {
-                corten_services::a11y::announce_screen_reader("Pencereler Geri Yüklendi");
+                let lang = crate::current_language();
+                corten_services::a11y::announce_screen_reader(
+                    lang.tr_en("Windows Restored", "Pencereler Geri Yüklendi"),
+                );
             }
             self.switch_workspace(prev_ws);
         } else {
             let current = self.active_workspace;
             if self.accessibility.screen_reader || corten_services::a11y::is_screen_reader_enabled()
             {
-                corten_services::a11y::announce_screen_reader("Masaüstü Gösteriliyor");
+                let lang = crate::current_language();
+                corten_services::a11y::announce_screen_reader(
+                    lang.tr_en("Showing Desktop", "Masaüstü Gösteriliyor"),
+                );
             }
             // Find an empty workspace (prefer 9)
             let occupied = self.layout.occupied_workspaces();
@@ -1047,13 +1059,22 @@ impl CortenCompositor {
         }
 
         // OSD notification & JSON-RPC IPC event broadcast
-        crate::send_osd_notification(
-            "display",
-            "Ekran Ayrıldı",
-            &format!(
+        let lang = crate::current_language();
+        let body = if lang == corten_i18n::Language::Tr {
+            format!(
                 "Pencereler ana ekrana güvenle taşındı ({})",
                 removed_output_name
-            ),
+            )
+        } else {
+            format!(
+                "Windows safely moved to primary display ({})",
+                removed_output_name
+            )
+        };
+        crate::send_osd_notification(
+            "display",
+            lang.tr_en("Display Disconnected", "Ekran Ayrıldı"),
+            &body,
             100,
         );
         if let Some(ref tx) = self.event_broadcaster {
@@ -1502,15 +1523,22 @@ impl CortenCompositor {
                 if self.game_mode { "true" } else { "false" },
             ])
             .spawn();
+        let lang = crate::current_language();
         let msg = if self.game_mode {
-            "Oyun Modu Aktif (VRR + Tearing + Blur Bypass + DND)"
+            lang.tr_en(
+                "Game Mode Active (VRR + Tearing + Blur Bypass + DND)",
+                "Oyun Modu Aktif (VRR + Tearing + Blur Bypass + DND)",
+            )
         } else {
-            "Oyun Modu Kapatıldı (Normal Masaüstü Modu)"
+            lang.tr_en(
+                "Game Mode Disabled (Standard Desktop Mode)",
+                "Oyun Modu Kapatıldı (Normal Masaüstü Modu)",
+            )
         };
         crate::render::send_panel_toast(if self.game_mode {
-            "Oyun Modu: Açık"
+            lang.tr_en("Game Mode: On", "Oyun Modu: Açık")
         } else {
-            "Oyun Modu: Kapalı"
+            lang.tr_en("Game Mode: Off", "Oyun Modu: Kapalı")
         });
         let _ = std::process::Command::new("notify-send")
             .args(["Corten Game Mode", msg])
@@ -1684,10 +1712,14 @@ impl CortenCompositor {
     pub fn adjust_zoom(&mut self, delta: f64) -> f64 {
         self.target_zoom_level = (self.target_zoom_level + delta).clamp(1.0, 4.0);
         self.zoom_level = crate::render::step_smooth_zoom(self.zoom_level, self.target_zoom_level);
-        crate::render::send_panel_toast(&format!(
-            "Yakınlaştırma: %{}",
-            (self.target_zoom_level * 100.0).round() as u32
-        ));
+        let pct = (self.target_zoom_level * 100.0).round() as u32;
+        let lang = crate::current_language();
+        let toast = if lang == corten_i18n::Language::Tr {
+            format!("Yakınlaştırma: %{}", pct)
+        } else {
+            format!("Zoom: {}%", pct)
+        };
+        crate::render::send_panel_toast(&toast);
         self.target_zoom_level
     }
 
@@ -1695,7 +1727,8 @@ impl CortenCompositor {
     pub fn reset_zoom(&mut self) {
         self.target_zoom_level = 1.0;
         self.zoom_level = 1.0;
-        crate::render::send_panel_toast("Yakınlaştırma: %100");
+        let lang = crate::current_language();
+        crate::render::send_panel_toast(lang.tr_en("Zoom: 100%", "Yakınlaştırma: %100"));
     }
 
     /// Steps smooth per-frame compositor visual animations (zoom & scrollable strip).
@@ -1741,10 +1774,14 @@ impl CortenCompositor {
             "toggle-sticky" => {
                 if let Some(active) = self.layout.active_window().cloned() {
                     let pinned = self.layout.toggle_sticky(&active);
+                    let lang = crate::current_language();
                     let msg = if pinned {
-                        "Pencere tüm çalışma alanlarına sabitlendi (Sticky / PiP)"
+                        lang.tr_en(
+                            "Window pinned to all workspaces (Sticky / PiP)",
+                            "Pencere tüm çalışma alanlarına sabitlendi (Sticky / PiP)",
+                        )
                     } else {
-                        "Pencere sabitlemesi kaldırıldı"
+                        lang.tr_en("Window unpinned", "Pencere sabitlemesi kaldırıldı")
                     };
                     let _ = std::process::Command::new("notify-send")
                         .args(["Corten Desktop", msg])
@@ -1774,10 +1811,14 @@ impl CortenCompositor {
                 for (w, r) in self.layout.arrange(usable) {
                     crate::layout::configure_window_geometry(&w, r);
                 }
-                crate::render::send_panel_toast(&format!(
-                    "Sütun Genişliği: %{}",
-                    (frac * 100.0).round() as u32
-                ));
+                let pct = (frac * 100.0).round() as u32;
+                let lang = crate::current_language();
+                let toast = if lang == corten_i18n::Language::Tr {
+                    format!("Sütun Genişliği: %{}", pct)
+                } else {
+                    format!("Column Width: {}%", pct)
+                };
+                crate::render::send_panel_toast(&toast);
             }
             "zoom-in" => {
                 self.adjust_zoom(0.25);
@@ -1793,8 +1834,28 @@ impl CortenCompositor {
                 for (w, r) in self.layout.arrange(usable) {
                     crate::layout::configure_window_geometry(&w, r);
                 }
+                let lang = crate::current_language();
+                let mode_label = match next {
+                    corten_config::LayoutMode::Floating => {
+                        lang.tr_en("Floating", "Serbest / Yüzen")
+                    }
+                    corten_config::LayoutMode::MasterStack => "Master-Stack",
+                    corten_config::LayoutMode::Dwindle => "Dwindle (Spiral)",
+                    corten_config::LayoutMode::Bsp => {
+                        lang.tr_en("BSP (Binary Split)", "BSP (Ağaç Bölme)")
+                    }
+                    corten_config::LayoutMode::Scrollable => {
+                        lang.tr_en("Scrollable (Horizontal Strip)", "Scrollable (Yatay Şerit)")
+                    }
+                    corten_config::LayoutMode::Monocle => {
+                        lang.tr_en("Monocle (Single)", "Monocle (Tekli)")
+                    }
+                };
                 let _ = std::process::Command::new("notify-send")
-                    .args(["Corten Yerleşim Modu", next.label()])
+                    .args([
+                        lang.tr_en("Corten Layout Mode", "Corten Yerleşim Modu"),
+                        mode_label,
+                    ])
                     .spawn();
             }
             "set-layout-scrollable" => {
@@ -1821,33 +1882,64 @@ impl CortenCompositor {
                         }
                         let _ = child.wait();
                     }
-                    let msg = format!("{} — {} panoya kopyalandı ({}, {})", hex, rgb_str, x, y);
+                    let lang = crate::current_language();
+                    let msg = if lang == corten_i18n::Language::Tr {
+                        format!("{} — {} panoya kopyalandı ({}, {})", hex, rgb_str, x, y)
+                    } else {
+                        format!("{} — {} copied to clipboard ({}, {})", hex, rgb_str, x, y)
+                    };
                     let _ = std::process::Command::new("notify-send")
-                        .args(["Corten Renk Seçici", &msg])
+                        .args([
+                            lang.tr_en("Corten Color Picker", "Corten Renk Seçici"),
+                            &msg,
+                        ])
                         .spawn();
                 });
             }
             "save-session" => {
                 if let Ok(path) = self.save_window_session_to_disk() {
-                    let msg = format!("Oturum pencere konumları kaydedildi ({})", path.display());
+                    let lang = crate::current_language();
+                    let msg = if lang == corten_i18n::Language::Tr {
+                        format!("Oturum pencere konumları kaydedildi ({})", path.display())
+                    } else {
+                        format!("Session window positions saved ({})", path.display())
+                    };
                     let _ = std::process::Command::new("notify-send")
-                        .args(["Corten Oturum Yöneticisi", &msg])
+                        .args([
+                            lang.tr_en("Corten Session Manager", "Corten Oturum Yöneticisi"),
+                            &msg,
+                        ])
                         .spawn();
                 }
             }
             "restore-session" => {
                 let count = self.apply_restored_session();
-                let msg = format!("{} pencerenin çalışma alanı ve konumu geri yüklendi", count);
+                let lang = crate::current_language();
+                let msg = if lang == corten_i18n::Language::Tr {
+                    format!("{} pencerenin çalışma alanı ve konumu geri yüklendi", count)
+                } else {
+                    format!("Restored workspace and position for {} window(s)", count)
+                };
                 let _ = std::process::Command::new("notify-send")
-                    .args(["Corten Oturum Yöneticisi", &msg])
+                    .args([
+                        lang.tr_en("Corten Session Manager", "Corten Oturum Yöneticisi"),
+                        &msg,
+                    ])
                     .spawn();
             }
             "toggle-xwayland-zero-scale" => {
                 self.xwayland_force_zero_scaling = !self.xwayland_force_zero_scaling;
+                let lang = crate::current_language();
                 let msg = if self.xwayland_force_zero_scaling {
-                    "XWayland Keskin Ölçekleme (Force Zero Scaling) Aktif"
+                    lang.tr_en(
+                        "XWayland Crisp Scaling (Force Zero Scaling) Active",
+                        "XWayland Keskin Ölçekleme (Force Zero Scaling) Aktif",
+                    )
                 } else {
-                    "XWayland Standart Kompozitör Ölçeklemesi Aktif"
+                    lang.tr_en(
+                        "XWayland Standard Compositor Scaling Active",
+                        "XWayland Standart Kompozitör Ölçeklemesi Aktif",
+                    )
                 };
                 let _ = std::process::Command::new("notify-send")
                     .args(["Corten XWayland", msg])

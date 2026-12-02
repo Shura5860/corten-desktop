@@ -1,10 +1,17 @@
 use corten_config::{AppearanceConfig, ConfigManager, ThemeModeChoice};
+use corten_i18n::Language;
 use corten_theme::PatinaVariant;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tracing::{info, warn};
 use zbus::interface;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+fn current_language() -> Language {
+    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+        .map(|c| Language::from_code(&c.get().language))
+        .unwrap_or_else(|_| Language::detect_system())
+}
 
 fn get_appearance_info() -> (u32, (f64, f64, f64)) {
     if let Ok(cfg) = ConfigManager::<AppearanceConfig>::load_or_default("appearance") {
@@ -139,10 +146,11 @@ impl FileChooserPortal {
             });
 
         let dialog_title = if title.trim().is_empty() {
+            let lang = current_language();
             if directory {
-                "Dizin Seçin".to_string()
+                lang.tr_en("Select Directory", "Dizin Seçin").to_string()
             } else {
-                "Dosya Aç".to_string()
+                lang.tr_en("Open File", "Dosya Aç").to_string()
             }
         } else {
             title
@@ -260,7 +268,9 @@ impl FileChooserPortal {
         };
 
         let dialog_title = if title.trim().is_empty() {
-            "Farklı Kaydet".to_string()
+            current_language()
+                .tr_en("Save As", "Farklı Kaydet")
+                .to_string()
         } else {
             title
         };
@@ -431,6 +441,7 @@ impl ScreenCastPortal {
     async fn discover_targets(&self) -> Vec<CastTarget> {
         let mut targets = Vec::new();
 
+        let lang = current_language();
         if let Ok(conn) = zbus::Connection::session().await
             && let Ok(proxy) = corten_ipc::CompositorControlProxy::new(&conn).await
         {
@@ -440,7 +451,11 @@ impl ScreenCastPortal {
                     targets.push(CastTarget {
                         source_type: CastSourceType::Monitor,
                         id_str: format!("monitor:{}", output_name),
-                        display_label: format!("Tüm Ekran: {} (Çalışma Alanı {})", output_name, ws),
+                        display_label: if lang == Language::Tr {
+                            format!("Tüm Ekran: {} (Çalışma Alanı {})", output_name, ws)
+                        } else {
+                            format!("Entire Screen: {} (Workspace {})", output_name, ws)
+                        },
                         width: 1920,
                         height: 1080,
                     });
@@ -458,7 +473,11 @@ impl ScreenCastPortal {
                     targets.push(CastTarget {
                         source_type: CastSourceType::Window,
                         id_str: format!("window:{}", win_id),
-                        display_label: format!("Pencere: {} [Alan {}]", label, ws),
+                        display_label: if lang == Language::Tr {
+                            format!("Pencere: {} [Alan {}]", label, ws)
+                        } else {
+                            format!("Window: {} [Workspace {}]", label, ws)
+                        },
                         width: 1280,
                         height: 720,
                     });
@@ -471,7 +490,12 @@ impl ScreenCastPortal {
             targets.push(CastTarget {
                 source_type: CastSourceType::Monitor,
                 id_str: "monitor:default".to_string(),
-                display_label: "Varsayılan Ekran (1920x1080)".to_string(),
+                display_label: lang
+                    .tr_en(
+                        "Default Display (1920x1080)",
+                        "Varsayılan Ekran (1920x1080)",
+                    )
+                    .to_string(),
                 width: 1920,
                 height: 1080,
             });
@@ -499,15 +523,28 @@ impl ScreenCastPortal {
             return None;
         }
 
+        let lang = current_language();
         let mut cmd = tokio::process::Command::new("zenity");
         cmd.arg("--list")
             .arg("--radiolist")
-            .arg("--title=Corten Ekran Paylaşımı: Kaynak Seçin")
-            .arg("--text=Paylaşmak istediğiniz ekranı veya pencereyi seçin:")
-            .arg("--column=Seç")
-            .arg("--column=Tür")
-            .arg("--column=Kaynak")
-            .arg("--column=Kimlik")
+            .arg(format!(
+                "--title={}",
+                lang.tr_en(
+                    "Corten Screen Share: Select Source",
+                    "Corten Ekran Paylaşımı: Kaynak Seçin",
+                )
+            ))
+            .arg(format!(
+                "--text={}",
+                lang.tr_en(
+                    "Select the screen or window you want to share:",
+                    "Paylaşmak istediğiniz ekranı veya pencereyi seçin:",
+                )
+            ))
+            .arg(format!("--column={}", lang.tr_en("Pick", "Seç")))
+            .arg(format!("--column={}", lang.tr_en("Type", "Tür")))
+            .arg(format!("--column={}", lang.tr_en("Source", "Kaynak")))
+            .arg(format!("--column={}", lang.tr_en("ID", "Kimlik")))
             .arg("--hide-column=4")
             .arg("--width=520")
             .arg("--height=360");
@@ -515,8 +552,8 @@ impl ScreenCastPortal {
         for (idx, target) in available.iter().enumerate() {
             cmd.arg(if idx == 0 { "TRUE" } else { "FALSE" });
             cmd.arg(match target.source_type {
-                CastSourceType::Monitor => "🖥️ Ekran",
-                CastSourceType::Window => "🪟 Pencere",
+                CastSourceType::Monitor => lang.tr_en("Display", "Ekran"),
+                CastSourceType::Window => lang.tr_en("Window", "Pencere"),
             });
             cmd.arg(&target.display_label);
             cmd.arg(&target.id_str);

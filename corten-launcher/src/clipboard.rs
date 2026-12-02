@@ -1,3 +1,4 @@
+use corten_i18n::Language;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use tracing::debug;
@@ -30,8 +31,14 @@ impl ClipboardManager {
                 .unwrap_or(false)
     }
 
-    /// Fetches the list of clipboard items from `cliphist list`.
+    /// Fetches the list of clipboard items from `cliphist list` (English labels).
+    #[allow(dead_code)]
     pub fn list_entries() -> Result<Vec<ClipboardEntry>, String> {
+        Self::list_entries_localized(Language::En)
+    }
+
+    /// Fetches the list of clipboard items from `cliphist list` with localized labels.
+    pub fn list_entries_localized(lang: Language) -> Result<Vec<ClipboardEntry>, String> {
         let output = Command::new("cliphist")
             .arg("list")
             .output()
@@ -55,7 +62,8 @@ impl ClipboardManager {
                         || preview.contains("image"));
                 let display_preview = if is_image {
                     format!(
-                        "[Görsel] {}",
+                        "{} {}",
+                        lang.tr_en("[Image]", "[Görsel]"),
                         preview
                             .trim_start_matches("[[")
                             .trim_end_matches("]]")

@@ -109,11 +109,11 @@ impl ColorFilterMode {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::None => "Kapalı (Standart)",
-            Self::Protanopia => "Protanopi (Kırmızı Körü)",
-            Self::Deuteranopia => "Deuteranopi (Yeşil Körü)",
-            Self::Tritanopia => "Tritanopi (Mavi Körü)",
-            Self::Monochrome => "Monokrom (Gri Tonlama)",
+            Self::None => "Off (Standard)",
+            Self::Protanopia => "Protanopia (Red-Blind)",
+            Self::Deuteranopia => "Deuteranopia (Green-Blind)",
+            Self::Tritanopia => "Tritanopia (Blue-Blind)",
+            Self::Monochrome => "Monochrome (Grayscale)",
         }
     }
 }
@@ -141,10 +141,10 @@ impl PatinaVariant {
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Rust => "Corten Rust (Pas & Bakır)",
-            Self::Verdigris => "Patina Verdigris (Zümrüt Bakır)",
-            Self::Titanium => "Forged Titanium (Gümüş Çelik)",
-            Self::Molten => "Molten Gold (Akkor Altın)",
+            Self::Rust => "Corten Rust",
+            Self::Verdigris => "Patina Verdigris",
+            Self::Titanium => "Forged Titanium",
+            Self::Molten => "Molten Gold",
         }
     }
 

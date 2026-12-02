@@ -11,6 +11,7 @@ description = "Native XDG Desktop Portal backend implementation for the Corten W
 corten-theme = { path = "../crates/theme" }
 corten-config = { path = "../crates/config" }
 corten-ipc = { path = "../crates/ipc" }
+corten-i18n = { path = "../crates/i18n" }
 
 zbus = { workspace = true, features = ["tokio"] }
 tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "process", "time"] }

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::info;
 
 use corten_config::{AiSettingsConfig, AppearanceConfig, ConfigManager};
+use corten_i18n::Language;
 use corten_theme::iced_styles::input_style;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BYTES, NOTO_SANS_SEMIBOLD, Palette,
@@ -35,19 +36,15 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() > 1 {
         match args[1].as_str() {
             "--help" | "-h" => {
+                println!("Corten AI — Local AI Assistant (UDS / AURA-CORE / Ollama / OpenAI)");
+                println!("Usage:");
+                println!("  corten-ai                  Launch the Wayland desktop HUD");
+                println!("  corten-ai --ask <QUERY>    Run a query directly from the terminal");
+                println!("  corten-ai --prompt <QUERY> Open the HUD with an initial prompt");
                 println!(
-                    "Corten AI — Yerel Yapay Zeka Asistanı (UDS / AURA-CORE / Ollama / OpenAI)"
+                    "  corten-ai --audit <FILE>   Inspect a file for security issues in the HUD"
                 );
-                println!("Kullanım:");
-                println!("  corten-ai                  Masaüstü HUD arayüzünü başlatır (Wayland)");
-                println!(
-                    "  corten-ai --ask <SORGU>    Terminal üzerinden doğrudan sorgu çalıştırır"
-                );
-                println!("  corten-ai --prompt <SORGU> HUD arayüzünü belirtilen sorguyla açar");
-                println!(
-                    "  corten-ai --audit <DOSYA>  Belirtilen dosyayı güvenlik denetimiyle açar"
-                );
-                println!("  corten-ai --daemon         AURA-CORE UDS arka plan servisini başlatır");
+                println!("  corten-ai --daemon         Start the AURA-CORE UDS background daemon");
                 return Ok(());
             }
             "--version" | "-V" => {
@@ -77,7 +74,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                         match chunk {
                             StreamChunk::Token(tok) => print!("{tok}"),
                             StreamChunk::Thought(_) | StreamChunk::Metrics(_) => {}
-                            StreamChunk::Error(err) => eprintln!("\nHata: {err}"),
+                            StreamChunk::Error(err) => eprintln!("\nError: {err}"),
                             StreamChunk::Done => {
                                 println!();
                                 break;
@@ -91,7 +88,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 info!("Starting Corten AI UDS daemon...");
                 match AiEngine::launch_aura_daemon_uds() {
                     Ok(sock) => info!("AURA-CORE UDS daemon launched at {}", sock.display()),
-                    Err(e) => eprintln!("AURA-CORE başlatılamadı: {e}"),
+                    Err(e) => eprintln!("Failed to start AURA-CORE: {e}"),
                 }
                 return Ok(());
             }
@@ -101,8 +98,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         eprintln!(
-            "Hata: Aktif bir Wayland oturumu (WAYLAND_DISPLAY) bulunamadı.\n\
-            Terminal üzerinden sorgu çalıştırmak için: corten-ai --ask \"<sorgunuz>\""
+            "Error: Active Wayland session (WAYLAND_DISPLAY) not found.\n\
+            To run a query from the terminal: corten-ai --ask \"<query>\""
         );
         return Ok(());
     }
@@ -114,11 +111,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if args.len() > 1 && args[1] == "--audit" && args.len() > 2 {
         let file_path = args[2..].join(" ");
         let content = std::fs::read_to_string(&file_path)
-            .unwrap_or_else(|_| "Dosya açılamadı veya ikili (binary) formatta.".to_string());
+            .unwrap_or_else(|_| "Could not open file or file is binary.".to_string());
         let preview = content.lines().take(80).collect::<Vec<_>>().join("\n");
         Some(format!(
-            "Aşağıdaki betik/kod dosyasını bir siber güvenlik uzmanı olarak analiz et. Dosya yolu: {}.\n\
-            Ağ bağlantıları (curl, socket, IP), şüpheli dosya erişimleri (~/.ssh, /etc), yetki yükseltme (sudo), gizli kod veya tehdit var mı kontrol et ve Türkçe kısa bir güvenlik değerlendirme raporu sun:\n\n```\n{}\n```",
+            "Analyze the following script/source file for security issues. File path: {}.\n\
+            Check for network calls (curl, socket, IP), sensitive file access (~/.ssh, /etc), privilege escalation (sudo), obfuscation, or threats, and summarize clearly:\n\n```\n{}\n```",
             file_path, preview
         ))
     } else {
@@ -219,6 +216,7 @@ pub struct CortenAiApp {
     is_launching_daemon: bool,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    language: Language,
     copied_index: Option<usize>,
     cursor_blink: bool,
     expanded_thoughts: HashSet<usize>,
@@ -233,9 +231,15 @@ impl Application for CortenAiApp {
     type Executor = iced::executor::Default;
 
     fn new(flags: Self::Flags) -> (Self, Task<Self::Message>) {
-        let active_patina = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-            .map(|c| PatinaVariant::from_code(&c.get().patina))
-            .unwrap_or(PatinaVariant::Rust);
+        let (active_patina, language) =
+            ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                .map(|c| {
+                    (
+                        PatinaVariant::from_code(&c.get().patina),
+                        Language::from_code(&c.get().language),
+                    )
+                })
+                .unwrap_or_else(|_| (PatinaVariant::Rust, Language::detect_system()));
 
         let ai_config = ConfigManager::<AiSettingsConfig>::load_or_default("ai")
             .map(|c| c.get().clone())
@@ -260,6 +264,7 @@ impl Application for CortenAiApp {
             is_launching_daemon: false,
             theme_mode: ThemeMode::Dark,
             active_patina,
+            language,
             copied_index: None,
             cursor_blink: true,
             expanded_thoughts: HashSet::new(),
@@ -327,7 +332,8 @@ impl Application for CortenAiApp {
                     };
                     let mut content = self.active_stream_content.clone();
                     if !content.trim().is_empty() {
-                        content.push_str("\n\n*(Durduruldu)*");
+                        content
+                            .push_str(self.language.tr_en("\n\n*(Stopped)*", "\n\n*(Durduruldu)*"));
                         self.history.push(ChatMessage {
                             role: MessageRole::Assistant,
                             content,
@@ -342,7 +348,11 @@ impl Application for CortenAiApp {
                 self.query_input = val;
             }
             Message::RefreshBackend => {
-                self.status_notice = Some("Yerel sunucular taranıyor...".into());
+                self.status_notice = Some(
+                    self.language
+                        .tr_en("Scanning local servers...", "Yerel sunucular taranıyor...")
+                        .into(),
+                );
                 let cfg = self.ai_config.clone();
                 return Task::perform(
                     async move { AiEngine::auto_detect_with_config(Some(&cfg)).await },
@@ -368,7 +378,11 @@ impl Application for CortenAiApp {
                 if let Ok(mut mgr) = ConfigManager::<AiSettingsConfig>::load_or_default("ai") {
                     let _ = mgr.update(self.ai_config.clone());
                 }
-                self.status_notice = Some(format!("Model değiştiriliyor: {model_id}"));
+                self.status_notice = Some(if matches!(self.language, Language::Tr) {
+                    format!("Model değiştiriliyor: {model_id}")
+                } else {
+                    format!("Switching model: {model_id}")
+                });
                 let backend = self.backend.clone();
                 return Task::perform(
                     async move { AiEngine::switch_model(backend, model_id).await },
@@ -381,8 +395,14 @@ impl Application for CortenAiApp {
             }
             Message::SetChatMode(mode) => {
                 if mode == ChatMode::Agent && !self.backend.supports_agent_mode() {
-                    self.status_notice =
-                        Some("Ajan modu yalnızca AURA-CORE bağlıyken kullanılabilir.".into());
+                    self.status_notice = Some(
+                        self.language
+                            .tr_en(
+                                "Agent mode is only available when AURA-CORE is connected.",
+                                "Ajan modu yalnızca AURA-CORE bağlıyken kullanılabilir.",
+                            )
+                            .into(),
+                    );
                 } else {
                     self.chat_mode = mode;
                     self.status_notice = None;
@@ -391,7 +411,14 @@ impl Application for CortenAiApp {
             Message::LaunchAuraDaemon => {
                 if !self.is_launching_daemon {
                     self.is_launching_daemon = true;
-                    self.status_notice = Some("AURA-CORE (UDS) başlatılıyor...".into());
+                    self.status_notice = Some(
+                        self.language
+                            .tr_en(
+                                "Starting AURA-CORE (UDS)...",
+                                "AURA-CORE (UDS) başlatılıyor...",
+                            )
+                            .into(),
+                    );
                     return Task::perform(
                         async move {
                             let res = AiEngine::launch_aura_daemon_uds()
@@ -577,6 +604,10 @@ impl Application for CortenAiApp {
                     if new_patina != self.active_patina {
                         self.active_patina = new_patina;
                     }
+                    let new_lang = Language::from_code(&app_cfg.get().language);
+                    if new_lang != self.language {
+                        self.language = new_lang;
+                    }
                 }
                 if let Ok(ai_cfg_mgr) = ConfigManager::<AiSettingsConfig>::load_or_default("ai") {
                     let current_ai = ai_cfg_mgr.get().clone();
@@ -632,15 +663,21 @@ impl Application for CortenAiApp {
             Self::header_icon_btn(
                 Icon::APP_WINDOW,
                 if self.layout_mode == DeckLayoutMode::SideDeck {
-                    "Yüzen"
+                    self.language.tr_en("Floating", "Yüzen")
                 } else {
-                    "Kenar"
+                    self.language.tr_en("Dock", "Kenar")
                 },
                 palette,
                 false,
                 Message::ToggleDeckMode,
             ),
-            Self::header_icon_btn(Icon::TRASH, "Temizle", palette, false, Message::ClearChat),
+            Self::header_icon_btn(
+                Icon::TRASH,
+                self.language.tr_en("Clear", "Temizle"),
+                palette,
+                false,
+                Message::ClearChat,
+            ),
             Self::header_icon_btn(Icon::X, "", palette, true, Message::CloseRequested),
         ]
         .spacing(Spacing::XXS)
@@ -651,7 +688,11 @@ impl Application for CortenAiApp {
             .backend
             .active_model_name()
             .map(truncate_model_name)
-            .unwrap_or_else(|| "Model bağlı değil".to_string());
+            .unwrap_or_else(|| {
+                self.language
+                    .tr_en("No model connected", "Model bağlı değil")
+                    .to_string()
+            });
         let has_models = !self.backend.models().is_empty();
 
         let model_picker_btn = button(
@@ -704,14 +745,14 @@ impl Application for CortenAiApp {
         let mode_switch = container(
             row![
                 Self::mode_pill(
-                    "Sohbet",
+                    self.language.tr_en("Chat", "Sohbet"),
                     chat_active,
                     true,
                     palette,
                     Message::SetChatMode(ChatMode::Chat)
                 ),
                 Self::mode_pill(
-                    "Ajan",
+                    self.language.tr_en("Agent", "Ajan"),
                     agent_active,
                     agent_supported,
                     palette,
@@ -879,9 +920,10 @@ impl Application for CortenAiApp {
         {
             if matches!(self.backend, BackendType::Offline) {
                 let launch_label = if self.is_launching_daemon {
-                    "Başlatılıyor..."
+                    self.language.tr_en("Starting...", "Başlatılıyor...")
                 } else {
-                    "AURA-CORE Başlat (UDS)"
+                    self.language
+                        .tr_en("Start AURA-CORE (UDS)", "AURA-CORE Başlat (UDS)")
                 };
                 let offline_card = container(
                     column![
@@ -890,14 +932,20 @@ impl Application for CortenAiApp {
                                 .font(LUCIDE_FONT)
                                 .size(18.0)
                                 .color(palette.primary.to_iced()),
-                            text("Yerel AI sunucusu bağlı değil")
+                            text(self.language.tr_en(
+                                "No local AI server connected",
+                                "Yerel AI sunucusu bağlı değil",
+                            ))
                                 .font(NOTO_SANS_SEMIBOLD)
                                 .size(Typography::BODY)
                                 .color(palette.text_primary.to_iced()),
                         ]
                         .spacing(Spacing::XS)
                         .align_y(Alignment::Center),
-                        text("Corten AI herhangi bir boyuttaki yerel modeli (3B, 14B, 30B+) AURA-CORE (UDS/TCP), Ollama veya llama-server üzerinden çalıştırır.")
+                        text(self.language.tr_en(
+                            "Corten AI runs local models of any size (3B, 14B, 30B+) over AURA-CORE (UDS/TCP), Ollama, or llama-server.",
+                            "Corten AI herhangi bir boyuttaki yerel modeli (3B, 14B, 30B+) AURA-CORE (UDS/TCP), Ollama veya llama-server üzerinden çalıştırır.",
+                        ))
                             .size(Typography::CAPTION)
                             .color(palette.text_muted.to_iced()),
                         vertical_space().height(Spacing::XXS),
@@ -932,7 +980,7 @@ impl Application for CortenAiApp {
                             })
                             .on_press_maybe((!self.is_launching_daemon).then_some(Message::LaunchAuraDaemon)),
                             button(
-                                text("Yeniden Tara")
+                                text(self.language.tr_en("Rescan", "Yeniden Tara"))
                                     .size(12.0)
                                     .color(palette.text_primary.to_iced())
                             )
@@ -954,7 +1002,10 @@ impl Application for CortenAiApp {
                             .on_press(Message::RefreshBackend),
                         ]
                         .spacing(Spacing::XS),
-                        text("Otomatik algılama sırası: aura.sock (UDS) · port 11435 · Ollama (11434) · llama-server (8080)")
+                        text(self.language.tr_en(
+                            "Auto-detect order: aura.sock (UDS) · port 11435 · Ollama (11434) · llama-server (8080)",
+                            "Otomatik algılama sırası: aura.sock (UDS) · port 11435 · Ollama (11434) · llama-server (8080)",
+                        ))
                             .size(10.5)
                             .color(palette.text_disabled.to_iced()),
                     ]
@@ -974,17 +1025,32 @@ impl Application for CortenAiApp {
             } else {
                 let welcome_card = container(
                     column![
-                        text("Nasıl yardımcı olabilirim?")
+                        text(self.language.tr_en("How can I help?", "Nasıl yardımcı olabilirim?"))
                             .font(NOTO_SANS_SEMIBOLD)
                             .size(Typography::BODY)
                             .color(palette.text_primary.to_iced()),
-                        text("Yukarıdaki menüden dilediğiniz modeli seçebilir, AURA-CORE bağlıyken Ajan moduna geçebilirsiniz.")
+                        text(self.language.tr_en(
+                            "Pick any model from the menu above, or switch to Agent mode when AURA-CORE is connected.",
+                            "Yukarıdaki menüden dilediğiniz modeli seçebilir, AURA-CORE bağlıyken Ajan moduna geçebilirsiniz.",
+                        ))
                             .size(Typography::CAPTION)
                             .color(palette.text_muted.to_iced()),
                         vertical_space().height(Spacing::XXS),
                         row![
-                            Self::prompt_chip("Rust borrow checker özetle", palette),
-                            Self::prompt_chip("Linux disk kullanımını nasıl kontrol ederim?", palette),
+                            Self::prompt_chip(
+                                self.language.tr_en(
+                                    "Summarize Rust's borrow checker",
+                                    "Rust borrow checker özetle",
+                                ),
+                                palette,
+                            ),
+                            Self::prompt_chip(
+                                self.language.tr_en(
+                                    "How do I check Linux disk usage?",
+                                    "Linux disk kullanımını nasıl kontrol ederim?",
+                                ),
+                                palette,
+                            ),
                         ]
                         .spacing(Spacing::XS),
                     ]
@@ -1042,9 +1108,11 @@ impl Application for CortenAiApp {
                         let is_open = self.expanded_thoughts.contains(&msg_idx);
                         let toggle_btn = button(
                             text(if is_open {
-                                "Düşünce Süreci (Gizle)"
+                                self.language
+                                    .tr_en("Thought Process (Hide)", "Düşünce Süreci (Gizle)")
                             } else {
-                                "Düşünce Süreci (Göster)"
+                                self.language
+                                    .tr_en("Thought Process (Show)", "Düşünce Süreci (Göster)")
                             })
                             .size(11.0)
                             .color(palette.text_muted.to_iced()),
@@ -1095,6 +1163,7 @@ impl Application for CortenAiApp {
                     let rendered = Self::render_rich_message(
                         &msg.content,
                         palette,
+                        self.language,
                         &mut code_block_idx,
                         self.copied_index,
                     );
@@ -1122,9 +1191,11 @@ impl Application for CortenAiApp {
             let is_open = self.active_thought_expanded;
             let toggle_btn = button(
                 text(if is_open {
-                    "Düşünce Akışı (Gizle)"
+                    self.language
+                        .tr_en("Thought Stream (Hide)", "Düşünce Akışı (Gizle)")
                 } else {
-                    "Düşünce Akışı (Göster)"
+                    self.language
+                        .tr_en("Thought Stream (Show)", "Düşünce Akışı (Göster)")
                 })
                 .size(11.0)
                 .color(palette.warning.to_iced()),
@@ -1201,6 +1272,7 @@ impl Application for CortenAiApp {
                 Self::render_rich_message(
                     &stream_text,
                     palette,
+                    self.language,
                     &mut code_block_idx,
                     self.copied_index,
                 )
@@ -1225,9 +1297,11 @@ impl Application for CortenAiApp {
         // 4. Input Bar
         let input_elem = text_input(
             if self.chat_mode == ChatMode::Agent {
-                "Ajan görevi yazın..."
+                self.language
+                    .tr_en("Write an agent task...", "Ajan görevi yazın...")
             } else {
-                "Bir soru sorun..."
+                self.language
+                    .tr_en("Ask a question...", "Bir soru sorun...")
             },
             &self.query_input,
         )
@@ -1256,7 +1330,7 @@ impl Application for CortenAiApp {
                         .font(LUCIDE_FONT)
                         .size(12.0)
                         .color(palette.text_primary.to_iced()),
-                    text("Durdur")
+                    text(self.language.tr_en("Stop", "Durdur"))
                         .size(Typography::BODY_SM)
                         .color(palette.text_primary.to_iced()),
                 ]
@@ -1281,7 +1355,7 @@ impl Application for CortenAiApp {
             .on_press(Message::StopStreaming)
         } else {
             button(
-                text("Gönder")
+                text(self.language.tr_en("Send", "Gönder"))
                     .size(Typography::BODY_SM)
                     .color(palette.text_primary.to_iced()),
             )
@@ -1313,12 +1387,32 @@ impl Application for CortenAiApp {
 
         // 5. Clean Single-Line Status Footer (metrics live here, never inside chat text)
         let right_footer = match self.live_tok_per_sec {
-            Some(tps) if tps > 0.0 => format!("{tps:.1} tok/sn"),
-            _ => "Enter: Gönder · Esc: Durdur / Kapat".to_string(),
+            Some(tps) if tps > 0.0 => {
+                if matches!(self.language, Language::Tr) {
+                    format!("{tps:.1} tok/sn")
+                } else {
+                    format!("{tps:.1} tok/s")
+                }
+            }
+            _ => self
+                .language
+                .tr_en(
+                    "Enter: Send · Esc: Stop / Close",
+                    "Enter: Gönder · Esc: Durdur / Kapat",
+                )
+                .to_string(),
+        };
+
+        let left_footer = if matches!(self.backend, BackendType::Offline) {
+            self.language
+                .tr_en("No local server connected", "Bağlı yerel sunucu yok")
+                .to_string()
+        } else {
+            self.backend.status_label()
         };
 
         let micro_footer = row![
-            text(self.backend.status_label())
+            text(left_footer)
                 .size(11.0)
                 .color(palette.text_muted.to_iced()),
             horizontal_space(),
@@ -1447,7 +1541,7 @@ enum ResponseSegment {
     Code { lang: String, code: String },
 }
 
-fn parse_response(raw: &str) -> Vec<ResponseSegment> {
+fn parse_response(raw: &str, code_label: &str) -> Vec<ResponseSegment> {
     let mut segments = Vec::new();
     let parts: Vec<&str> = raw.split("```").collect();
     for (i, part) in parts.iter().enumerate() {
@@ -1462,13 +1556,17 @@ fn parse_response(raw: &str) -> Vec<ResponseSegment> {
                     if !trimmed.is_empty() && !trimmed.contains(' ') {
                         (trimmed.to_uppercase(), rest.trim_end())
                     } else {
-                        ("KOD".to_string(), part.trim())
+                        (code_label.to_string(), part.trim())
                     }
                 }
-                None => ("KOD".to_string(), part.trim()),
+                None => (code_label.to_string(), part.trim()),
             };
             segments.push(ResponseSegment::Code {
-                lang: if lang.is_empty() { "KOD".into() } else { lang },
+                lang: if lang.is_empty() {
+                    code_label.into()
+                } else {
+                    lang
+                },
                 code: code_content.to_string(),
             });
         }
@@ -1595,11 +1693,12 @@ impl CortenAiApp {
     fn render_rich_message<'a>(
         raw: &str,
         palette: Palette,
+        language: Language,
         code_idx_counter: &mut usize,
         copied_idx: Option<usize>,
     ) -> Element<'a, Message> {
         let mut msg_items = column![].spacing(Spacing::SM).width(Length::Fill);
-        let segments = parse_response(raw);
+        let segments = parse_response(raw, language.tr_en("CODE", "KOD"));
 
         for seg in segments {
             match seg {
@@ -1629,13 +1728,17 @@ impl CortenAiApp {
                                     } else {
                                         palette.text_muted.to_iced()
                                     }),
-                                text(if is_copied { "Kopyalandı" } else { "Kopyala" })
-                                    .size(10.5)
-                                    .color(if is_copied {
-                                        palette.success.to_iced()
-                                    } else {
-                                        palette.text_muted.to_iced()
-                                    }),
+                                text(if is_copied {
+                                    language.tr_en("Copied", "Kopyalandı")
+                                } else {
+                                    language.tr_en("Copy", "Kopyala")
+                                })
+                                .size(10.5)
+                                .color(if is_copied {
+                                    palette.success.to_iced()
+                                } else {
+                                    palette.text_muted.to_iced()
+                                }),
                             ]
                             .spacing(4)
                             .align_y(Alignment::Center),

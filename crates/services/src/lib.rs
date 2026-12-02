@@ -740,7 +740,7 @@ pub mod bluetooth {
                     let name = dev_props
                         .get("Name")
                         .and_then(|v| v.downcast_ref::<String>().ok())
-                        .unwrap_or_else(|| "Bilinmeyen Aygıt".into());
+                        .unwrap_or_else(|| "Unknown Device".into());
                     let address = dev_props
                         .get("Address")
                         .and_then(|v| v.downcast_ref::<String>().ok())
@@ -1831,7 +1831,7 @@ pub mod a11y {
             let root_id = "root".to_string();
             let mut root_node =
                 AccessibleNode::new(&root_id, desktop_name, AtspiRole::DesktopFrame);
-            root_node.description = "Corten Wayland Masaüstü Ortamı".to_string();
+            root_node.description = "Corten Wayland Desktop Environment".to_string();
             root_node.states |= atspi_state::ACTIVE;
 
             let mut nodes = std::collections::HashMap::new();
@@ -1935,7 +1935,7 @@ pub mod a11y {
 
                 let display_title = if win.title.is_empty() {
                     if win.app_id.is_empty() {
-                        "İsimsiz Pencere".to_string()
+                        "Untitled Window".to_string()
                     } else {
                         win.app_id.clone()
                     }
@@ -1957,9 +1957,9 @@ pub mod a11y {
                 }
 
                 let desc = format!(
-                    "Çalışma Alanı {}, {}",
+                    "Workspace {}, {}",
                     win.workspace,
-                    if win.is_floating { "Kayar" } else { "Döşeli" }
+                    if win.is_floating { "Floating" } else { "Tiled" }
                 );
 
                 let node = AccessibleNode {
@@ -1997,7 +1997,7 @@ pub mod a11y {
                 );
             }
             if let Some(root) = self.root() {
-                format!("{}: {} açık pencere", root.name, root.children.len())
+                format!("{}: {} open windows", root.name, root.children.len())
             } else {
                 "Corten Desktop".to_string()
             }
@@ -2371,7 +2371,7 @@ mod tests {
         let parsed =
             parse_icc_profile(&profile_bytes).expect("synthetic profile should parse cleanly");
         assert_eq!(parsed.description, "Corten Wide Gamut Test");
-        assert_eq!(parsed.device_class, "Monitör (Ekran)");
+        assert_eq!(parsed.device_class, "Monitor (Display)");
         assert_eq!(parsed.color_space, "RGB");
         assert_eq!(parsed.version_major, 2);
     }
