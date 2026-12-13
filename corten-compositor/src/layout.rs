@@ -1,4 +1,5 @@
 use corten_config::{LayoutMode, WindowRuleConfig};
+use corten_theme::Spring;
 use serde::{Deserialize, Serialize};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::Resource;
@@ -8,6 +9,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 /// Metadata snapshot of a managed window for IPC/Panel synchronization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -775,17 +777,100 @@ impl BspNode {
 ///
 /// Implements Master-Stack tiling algorithm with configurable gaps,
 /// responsive proportions, and smooth Spring physics / animated transitions.
-#[derive(Debug)]
+/// Per-window 2nd-order spring state for smooth geometry interpolation.
+#[derive(Debug, Clone, Copy)]
+struct AnimatedRect {
+    x: Spring,
+    y: Spring,
+    w: Spring,
+    h: Spring,
+}
+
+impl AnimatedRect {
+    fn new(rect: Rectangle<f32, Logical>) -> Self {
+        Self {
+            x: Spring::new(rect.loc.x),
+            y: Spring::new(rect.loc.y),
+            w: Spring::new(rect.size.w),
+            h: Spring::new(rect.size.h),
+        }
+    }
+
+    fn rect(&self) -> Rectangle<f32, Logical> {
+        Rectangle::new(
+            Point::from((self.x.value, self.y.value)),
+            Size::from((self.w.value, self.h.value)),
+        )
+    }
+
+    fn step(&mut self, target: Rectangle<f32, Logical>, dt: f32, stiffness: f32, damping: f32) {
+        self.x.step(target.loc.x, dt, stiffness, damping);
+        self.y.step(target.loc.y, dt, stiffness, damping);
+        self.w.step(target.size.w, dt, stiffness, damping);
+        self.h.step(target.size.h, dt, stiffness, damping);
+    }
+
+    fn is_settled(&self, target: Rectangle<i32, Logical>) -> bool {
+        self.x.is_settled(target.loc.x as f32, 0.75, 1.5)
+            && self.y.is_settled(target.loc.y as f32, 0.75, 1.5)
+            && self.w.is_settled(target.size.w as f32, 0.75, 1.5)
+            && self.h.is_settled(target.size.h as f32, 0.75, 1.5)
+    }
+}
+
+/// Visual ghost state for windows fading & shrinking away when closed or minimized.
+#[derive(Debug, Clone, Copy)]
+pub struct ClosingWindowAnim {
+    pub rect: Rectangle<f32, Logical>,
+    pub target_rect: Rectangle<f32, Logical>,
+    pub alpha: f32,
+}
+
+impl ClosingWindowAnim {
+    fn from_rect(rect: Rectangle<f32, Logical>, alpha: f32) -> Self {
+        let target_w = (rect.size.w * 0.90).max(40.0);
+        let target_h = (rect.size.h * 0.90).max(40.0);
+        let target_x = rect.loc.x + (rect.size.w - target_w) * 0.5;
+        let target_y = rect.loc.y + (rect.size.h - target_h) * 0.5 + 12.0;
+        Self {
+            rect,
+            target_rect: Rectangle::new(
+                Point::from((target_x, target_y)),
+                Size::from((target_w, target_h)),
+            ),
+            alpha: alpha.clamp(0.05, 1.0),
+        }
+    }
+
+    /// Returns rounded integer rectangle for rendering the closing glass plate.
+    pub fn logical_rect(&self) -> Rectangle<i32, Logical> {
+        Rectangle::new(
+            Point::from((
+                self.rect.loc.x.round() as i32,
+                self.rect.loc.y.round() as i32,
+            )),
+            Size::from((
+                self.rect.size.w.round().max(8.0) as i32,
+                self.rect.size.h.round().max(8.0) as i32,
+            )),
+        )
+    }
+}
+
 pub struct LayoutManager {
     windows: Vec<Window>,
     master_ratio: f32, // Ratio for master window (e.g., 0.55 = 55% width)
     gap: i32,          // Outer & Inner margin gap between windows in pixels
     mode: LayoutMode,
     active_index: usize,
-    /// Cached animated window geometries keyed by stable window ID
-    animated_rects: HashMap<u64, Rectangle<f32, Logical>>,
+    /// Cached animated window spring geometries keyed by stable window ID
+    animated_rects: HashMap<u64, AnimatedRect>,
     /// Cached animated window opacity (0.15 -> 1.0 spawn fade-in) keyed by stable window ID
     animated_alphas: HashMap<u64, f32>,
+    /// Smooth focus interpolation factor (`0.0` = unfocused, `1.0` = focused) keyed by stable window ID
+    animated_focus: HashMap<u64, f32>,
+    /// Active close/minimize ghost fade-out animations
+    closing_windows: Vec<ClosingWindowAnim>,
     /// Configured or default target opacity per window
     target_alphas: HashMap<u64, f32>,
     /// Tree representation for manual BSP tiling
@@ -810,6 +895,10 @@ pub struct LayoutManager {
     active_floating: Option<Window>,
     /// Horizontal parallax slide offset (in logical px) during workspace transitions
     workspace_slide_offset: f32,
+    /// Spring velocity for workspace horizontal transitions
+    workspace_slide_vel: f32,
+    /// Timestamp of the last spring simulation step to ensure real `dt` integration
+    last_anim_step: Option<Instant>,
     /// Tabbed window groups (each group contains >= 2 stable window IDs sharing one frame)
     tab_groups: Vec<Vec<u64>>,
     /// Per-workspace layout mode overrides (e.g. WS 1 Floating, WS 2 BSP, WS 3 Scrollable)
@@ -844,6 +933,8 @@ impl LayoutManager {
             active_index: 0,
             animated_rects: HashMap::new(),
             animated_alphas: HashMap::new(),
+            animated_focus: HashMap::new(),
+            closing_windows: Vec::new(),
             target_alphas: HashMap::new(),
             floating_windows: Vec::new(),
             floating_geometries: HashMap::new(),
@@ -856,6 +947,8 @@ impl LayoutManager {
             workspace_floating: HashMap::new(),
             active_floating: None,
             workspace_slide_offset: 0.0,
+            workspace_slide_vel: 0.0,
+            last_anim_step: None,
             tab_groups: Vec::new(),
             workspace_modes: HashMap::new(),
             sticky_windows: HashSet::new(),
@@ -1044,13 +1137,13 @@ impl LayoutManager {
     /// Toggle floating state of the active window or a specific window
     pub fn toggle_floating(&mut self, window: Window) -> bool {
         if let Some(pos) = self.floating_windows.iter().position(|w| w == &window) {
-            // Un-float: return to tiled layout
+            // Un-float: return to tiled layout keeping current animation rect
             self.floating_windows.remove(pos);
             self.add_window(window);
             false
         } else {
-            // Float: remove from tiled layout and add to floating
-            self.remove_window(&window);
+            // Float: remove from tiled layout without spawning a ghost close animation
+            self.remove_window_internal(&window, false, false);
             self.floating_windows.push(window);
             true
         }
@@ -1229,17 +1322,37 @@ impl LayoutManager {
         }
     }
 
-    /// Remove a window from the layout
+    /// Remove a window from the layout and trigger its smooth close fade/shrink animation.
     pub fn remove_window(&mut self, window: &Window) {
+        self.remove_window_internal(window, true, true);
+    }
+
+    fn remove_window_internal(
+        &mut self,
+        window: &Window,
+        spawn_close_anim: bool,
+        drop_anim_state: bool,
+    ) {
         let win_id = window_stable_id(window);
-        self.animated_rects.remove(&win_id);
-        self.animated_alphas.remove(&win_id);
-        self.target_alphas.remove(&win_id);
-        self.floating_geometries.remove(&win_id);
-        self.fullscreen_windows.remove(&win_id);
-        self.maximized_windows.remove(&win_id);
-        self.saved_unmaximized_geometries.remove(&win_id);
-        self.evaluated_windows.remove(&win_id);
+        if drop_anim_state {
+            let prev_rect = self.animated_rects.remove(&win_id).map(|a| a.rect());
+            let prev_alpha = self.animated_alphas.remove(&win_id).unwrap_or(1.0);
+            self.animated_focus.remove(&win_id);
+            self.target_alphas.remove(&win_id);
+            self.floating_geometries.remove(&win_id);
+            self.fullscreen_windows.remove(&win_id);
+            self.maximized_windows.remove(&win_id);
+            self.saved_unmaximized_geometries.remove(&win_id);
+            self.evaluated_windows.remove(&win_id);
+            if spawn_close_anim
+                && let Some(rect) = prev_rect
+                && prev_alpha > 0.1
+                && self.closing_windows.len() < 8
+            {
+                self.closing_windows
+                    .push(ClosingWindowAnim::from_rect(rect, prev_alpha));
+            }
+        }
         if let Some(ref mut tree) = self.bsp_tree {
             if tree.is_leaf_id(win_id) {
                 self.bsp_tree = None;
@@ -1453,8 +1566,26 @@ impl LayoutManager {
         self.active_index = self.active_index.min(self.windows.len().saturating_sub(1));
         self.active_floating = None;
         self.animated_rects.clear();
+        self.closing_windows.clear();
         let slide_dir = if workspace > old { 1.0_f32 } else { -1.0_f32 };
         self.workspace_slide_offset = slide_dir * 160.0;
+        self.workspace_slide_vel = 0.0;
+    }
+
+    /// Cancels programmatic workspace slide parallax (used when touchpad 1:1 swipe already tracks it).
+    pub fn clear_workspace_slide(&mut self) {
+        self.workspace_slide_offset = 0.0;
+        self.workspace_slide_vel = 0.0;
+    }
+
+    /// Seeds the spring position for `window` so subsequent snaps or resizes glide from `rect`.
+    pub fn seed_window_rect(&mut self, window: &Window, rect: Rectangle<i32, Logical>) {
+        let win_id = window_stable_id(window);
+        let frect = Rectangle::new(
+            Point::from((rect.loc.x as f32, rect.loc.y as f32)),
+            Size::from((rect.size.w as f32, rect.size.h as f32)),
+        );
+        self.animated_rects.insert(win_id, AnimatedRect::new(frect));
     }
 
     /// Return count of managed windows
@@ -1575,10 +1706,10 @@ impl LayoutManager {
             // Synchronize animation rect so windows don't jump across disconnected monitor coordinates
             self.animated_rects.insert(
                 *win_id,
-                Rectangle::new(
+                AnimatedRect::new(Rectangle::new(
                     Point::from((rect.loc.x as f32, rect.loc.y as f32)),
                     Size::from((rect.size.w as f32, rect.size.h as f32)),
-                ),
+                )),
             );
         }
     }
@@ -1749,6 +1880,19 @@ impl LayoutManager {
         if target_workspace == self.workspace {
             return None;
         }
+        if let Some(active_fl) = self.active_floating.clone()
+            && let Some(pos) = self.floating_windows.iter().position(|w| w == &active_fl)
+        {
+            let win = self.floating_windows.remove(pos);
+            let wid = window_stable_id(&win);
+            self.animated_rects.remove(&wid);
+            self.active_floating = self.floating_windows.last().cloned();
+            self.workspace_floating
+                .entry(target_workspace)
+                .or_default()
+                .push(win.clone());
+            return Some(win);
+        }
         if !self.windows.is_empty() {
             let idx = self.active_index.min(self.windows.len() - 1);
             let win = self.windows.remove(idx);
@@ -1764,6 +1908,9 @@ impl LayoutManager {
             return Some(win);
         }
         if let Some(win) = self.floating_windows.pop() {
+            let wid = window_stable_id(&win);
+            self.animated_rects.remove(&wid);
+            self.active_floating = self.floating_windows.last().cloned();
             self.workspace_floating
                 .entry(target_workspace)
                 .or_default()
@@ -1776,7 +1923,15 @@ impl LayoutManager {
     /// Minimize a specific window directly to workspace 9 background storage
     pub fn minimize_window(&mut self, window: &Window) -> bool {
         let wid = window_stable_id(window);
-        self.animated_rects.remove(&wid);
+        let prev_rect = self.animated_rects.remove(&wid).map(|a| a.rect());
+        let prev_alpha = self.animated_alphas.get(&wid).copied().unwrap_or(1.0);
+        if let Some(rect) = prev_rect
+            && prev_alpha > 0.1
+            && self.closing_windows.len() < 8
+        {
+            self.closing_windows
+                .push(ClosingWindowAnim::from_rect(rect, prev_alpha));
+        }
         if let Some(pos) = self.windows.iter().position(|w| w == window) {
             let win = self.windows.remove(pos);
             if self.active_index >= self.windows.len() && !self.windows.is_empty() {
@@ -1916,8 +2071,8 @@ impl LayoutManager {
         if self.floating_windows.iter().any(|w| w == window) {
             self.floating_geometries.insert(win_id, rect);
         } else {
-            // If window was tiled, automatically promote it to floating when dragged
-            self.remove_window(window);
+            // If window was tiled, automatically promote it to floating without resetting animation rect
+            self.remove_window_internal(window, false, false);
             self.floating_windows.push(window.clone());
             self.floating_geometries.insert(win_id, rect);
         }
@@ -2050,8 +2205,17 @@ impl LayoutManager {
                 removed = true;
             }
         }
-        self.animated_rects.remove(&wid);
-        self.animated_alphas.remove(&wid);
+        let prev_rect = self.animated_rects.remove(&wid).map(|a| a.rect());
+        let prev_alpha = self.animated_alphas.remove(&wid).unwrap_or(1.0);
+        if removed
+            && let Some(rect) = prev_rect
+            && prev_alpha > 0.1
+            && self.closing_windows.len() < 8
+        {
+            self.closing_windows
+                .push(ClosingWindowAnim::from_rect(rect, prev_alpha));
+        }
+        self.animated_focus.remove(&wid);
         self.target_alphas.remove(&wid);
         self.floating_geometries.remove(&wid);
         removed
@@ -2237,23 +2401,40 @@ impl LayoutManager {
         self.animated_alphas.get(&win_id).copied().unwrap_or(1.0)
     }
 
-    /// Returns true if any window is still mid-transition toward its target geometry or opacity.
-    #[allow(dead_code)]
+    /// Returns the smooth focus blend factor (`0.0` = inactive, `1.0` = active).
+    pub fn window_focus_factor(&self, window: &Window) -> f32 {
+        let win_id = window_stable_id(window);
+        if let Some(&f) = self.animated_focus.get(&win_id) {
+            return f;
+        }
+        if self.active_window().as_ref() == Some(&window) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns active closing/minimizing ghost window rectangles for fade-out rendering.
+    pub fn closing_windows(&self) -> &[ClosingWindowAnim] {
+        &self.closing_windows
+    }
+
+    /// Returns true if any window or workspace transition is still mid-flight.
     pub fn is_animating(&self, usable_area: Rectangle<i32, Logical>) -> bool {
-        if self.workspace_slide_offset.abs() > 0.75 {
+        if !self.closing_windows.is_empty() {
             return true;
         }
+        if self.workspace_slide_offset.abs() > 0.75 || self.workspace_slide_vel.abs() > 2.0 {
+            return true;
+        }
+        let active_id = self.active_window().map(window_stable_id);
         let targets = self.arrange(usable_area);
         for (window, target_rect) in targets {
             let win_id = window_stable_id(&window);
             let Some(current) = self.animated_rects.get(&win_id) else {
                 return true;
             };
-            if (current.loc.x - target_rect.loc.x as f32).abs() > 0.75
-                || (current.loc.y - target_rect.loc.y as f32).abs() > 0.75
-                || (current.size.w - target_rect.size.w as f32).abs() > 0.75
-                || (current.size.h - target_rect.size.h as f32).abs() > 0.75
-            {
+            if !current.is_settled(target_rect) {
                 return true;
             }
             let target_alpha = self.window_target_alpha(&window);
@@ -2261,12 +2442,38 @@ impl LayoutManager {
             if (target_alpha - alpha).abs() > 0.015 {
                 return true;
             }
+            let target_focus = if Some(win_id) == active_id { 1.0 } else { 0.0 };
+            let focus = self
+                .animated_focus
+                .get(&win_id)
+                .copied()
+                .unwrap_or(target_focus);
+            if (target_focus - focus).abs() > 0.02 {
+                return true;
+            }
         }
         for window in &self.floating_windows {
             let win_id = window_stable_id(window);
+            if let Some(target_rect) = self.floating_geometry(window) {
+                let Some(current) = self.animated_rects.get(&win_id) else {
+                    return true;
+                };
+                if !current.is_settled(target_rect) {
+                    return true;
+                }
+            }
             let target_alpha = self.window_target_alpha(window);
             let alpha = self.animated_alphas.get(&win_id).copied().unwrap_or(1.0);
             if (target_alpha - alpha).abs() > 0.015 {
+                return true;
+            }
+            let target_focus = if Some(win_id) == active_id { 1.0 } else { 0.0 };
+            let focus = self
+                .animated_focus
+                .get(&win_id)
+                .copied()
+                .unwrap_or(target_focus);
+            if (target_focus - focus).abs() > 0.02 {
                 return true;
             }
         }
@@ -2550,24 +2757,31 @@ impl LayoutManager {
     }
 
     /// Overview / Exposé layout mode:
-    /// Arranges all windows in an optimal balanced grid with generous margins
-    /// so that every window is completely visible at a glance.
+    /// Arranges all visible tiled and floating windows in a balanced grid below
+    /// the top Spatial Workspace Strip so every window and workspace is visible at a glance.
     pub fn arrange_overview(
         &self,
         usable_area: Rectangle<i32, Logical>,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
-        let count = self.windows.len();
+        let mut combined: Vec<Window> = self.windows.clone();
+        for fw in &self.floating_windows {
+            if !combined.contains(fw) {
+                combined.push(fw.clone());
+            }
+        }
+        let count = combined.len();
         if count == 0 {
             return Vec::new();
         }
 
         let margin = 48;
+        let top_strip_reserve = 84;
         let gap = 24;
 
         let total_x = usable_area.loc.x + margin;
-        let total_y = usable_area.loc.y + margin;
+        let total_y = usable_area.loc.y + top_strip_reserve;
         let total_w = (usable_area.size.w - 2 * margin).max(200);
-        let total_h = (usable_area.size.h - 2 * margin).max(200);
+        let total_h = (usable_area.size.h - top_strip_reserve - margin).max(200);
 
         let cols = match count {
             1 => 1,
@@ -2581,7 +2795,7 @@ impl LayoutManager {
         let cell_h = (total_h - (rows as i32 - 1) * gap) / rows as i32;
 
         let mut results = Vec::with_capacity(count);
-        for (i, window) in self.windows.iter().enumerate() {
+        for (i, window) in combined.iter().enumerate() {
             let col = (i % cols) as i32;
             let row = (i / cols) as i32;
 
@@ -2598,51 +2812,147 @@ impl LayoutManager {
         results
     }
 
-    /// Computes animated geometries with critically-damped spring physics interpolation (stiffness ~ 0.32)
+    /// Returns `(workspace_number, window_count)` sorted for workspaces `1..=9` that contain windows.
+    pub fn workspace_window_counts(&self) -> Vec<(usize, usize)> {
+        let mut counts = Vec::new();
+        for ws in 1..=9 {
+            let mut count = if ws == self.workspace {
+                self.windows.len() + self.floating_windows.len()
+            } else {
+                self.workspace_windows
+                    .get(&ws)
+                    .map(|v| v.len())
+                    .unwrap_or(0)
+                    + self
+                        .workspace_floating
+                        .get(&ws)
+                        .map(|v| v.len())
+                        .unwrap_or(0)
+            };
+            if ws == self.workspace {
+                // Deduplicate floating windows already counted in windows if any
+                let dup = self
+                    .floating_windows
+                    .iter()
+                    .filter(|w| self.windows.contains(w))
+                    .count();
+                count = count.saturating_sub(dup);
+            }
+            if count > 0 || ws <= 4 {
+                counts.push((ws, count));
+            }
+        }
+        counts
+    }
+
+    /// Computes animated geometries with real `dt`-driven 2nd-order spring physics.
     pub fn arrange_animated(
         &mut self,
         usable_area: Rectangle<i32, Logical>,
     ) -> Vec<(Window, Rectangle<i32, Logical>)> {
         let targets = self.arrange(usable_area);
-        let mut animated_results = Vec::with_capacity(targets.len());
+        let mut animated_results = Vec::with_capacity(targets.len() + self.floating_windows.len());
 
-        let spring_stiffness = 0.28; // Silky critically-damped 60-120fps spring interpolation
-        let alpha_stiffness = 0.26_f32;
-        self.workspace_slide_offset *= 0.68;
-        if self.workspace_slide_offset.abs() < 0.75 {
-            self.workspace_slide_offset = 0.0;
+        // Real dt integration; guard <2ms calls from input hit-testing so physics never double-step.
+        let now = Instant::now();
+        let step_dt = match self.last_anim_step {
+            Some(prev) => {
+                let elapsed = prev.elapsed().as_secs_f32();
+                if elapsed < 0.002 {
+                    0.0
+                } else {
+                    self.last_anim_step = Some(now);
+                    elapsed.clamp(0.004, 0.05)
+                }
+            }
+            None => {
+                self.last_anim_step = Some(now);
+                1.0 / 60.0
+            }
+        };
+
+        let spring_stiffness = 320.0_f32;
+        let spring_damping = 34.0_f32;
+        let float_stiffness = 380.0_f32;
+        let float_damping = 37.0_f32;
+
+        if step_dt > 0.0 {
+            let mut slide_spring = Spring {
+                value: self.workspace_slide_offset,
+                velocity: self.workspace_slide_vel,
+            };
+            slide_spring.step(0.0, step_dt, 280.0, 33.0);
+            self.workspace_slide_offset = slide_spring.value;
+            self.workspace_slide_vel = slide_spring.velocity;
+
+            let close_rect_factor = 1.0 - (-20.0 * step_dt).exp();
+            let close_alpha_factor = (-18.0 * step_dt).exp();
+            for anim in &mut self.closing_windows {
+                anim.rect.loc.x += (anim.target_rect.loc.x - anim.rect.loc.x) * close_rect_factor;
+                anim.rect.loc.y += (anim.target_rect.loc.y - anim.rect.loc.y) * close_rect_factor;
+                anim.rect.size.w +=
+                    (anim.target_rect.size.w - anim.rect.size.w) * close_rect_factor;
+                anim.rect.size.h +=
+                    (anim.target_rect.size.h - anim.rect.size.h) * close_rect_factor;
+                anim.alpha *= close_alpha_factor;
+            }
+            self.closing_windows.retain(|a| a.alpha > 0.03);
         }
         let slide_x = self.workspace_slide_offset.round() as i32;
+        let alpha_factor = if step_dt > 0.0 {
+            1.0 - (-18.0 * step_dt).exp()
+        } else {
+            0.0
+        };
+        let focus_factor = if step_dt > 0.0 {
+            1.0 - (-15.0 * step_dt).exp()
+        } else {
+            0.0
+        };
+        let active_id = self.active_window().map(window_stable_id);
 
         for (window, target_rect) in targets {
             let win_id = window_stable_id(&window);
             let target_alpha = self.window_target_alpha(&window);
             let alpha_entry = self.animated_alphas.entry(win_id).or_insert(0.15);
-            *alpha_entry += (target_alpha - *alpha_entry) * alpha_stiffness;
-            if (target_alpha - *alpha_entry).abs() < 0.015 {
-                *alpha_entry = target_alpha;
+            if alpha_factor > 0.0 {
+                *alpha_entry += (target_alpha - *alpha_entry) * alpha_factor;
+                if (target_alpha - *alpha_entry).abs() < 0.015 {
+                    *alpha_entry = target_alpha;
+                }
             }
+
+            let target_focus = if Some(win_id) == active_id { 1.0 } else { 0.0 };
+            let focus_entry = self.animated_focus.entry(win_id).or_insert(target_focus);
+            if focus_factor > 0.0 {
+                *focus_entry += (target_focus - *focus_entry) * focus_factor;
+                if (target_focus - *focus_entry).abs() < 0.015 {
+                    *focus_entry = target_focus;
+                }
+            }
+
             let is_fs = self.is_fullscreen(&window);
-            let target_fx = target_rect.loc.x as f32;
-            let target_fy = target_rect.loc.y as f32;
-            let target_fw = target_rect.size.w as f32;
-            let target_fh = target_rect.size.h as f32;
+            let target_frect = Rectangle::new(
+                Point::from((target_rect.loc.x as f32, target_rect.loc.y as f32)),
+                Size::from((target_rect.size.w as f32, target_rect.size.h as f32)),
+            );
 
             let current_entry = self.animated_rects.entry(win_id).or_insert_with(|| {
-                // Smooth slide-in + scale-up spawn animation (90% scale, slight slide offset)
-                let spawn_inset_x = target_fw * 0.05 + 28.0;
-                let spawn_inset_y = target_fh * 0.05 + 14.0;
-                Rectangle::new(
-                    Point::from((target_fx + spawn_inset_x, target_fy + spawn_inset_y)),
-                    Size::from((target_fw * 0.90, target_fh * 0.90)),
-                )
+                // Smooth slide-in + scale-up spawn animation (92% scale, slight upward glide)
+                let spawn_inset_x = target_frect.size.w * 0.04;
+                let spawn_inset_y = target_frect.size.h * 0.04 + 14.0;
+                AnimatedRect::new(Rectangle::new(
+                    Point::from((
+                        target_frect.loc.x + spawn_inset_x,
+                        target_frect.loc.y + spawn_inset_y,
+                    )),
+                    Size::from((target_frect.size.w * 0.92, target_frect.size.h * 0.92)),
+                ))
             });
 
-            // Exponential decay / spring step
-            current_entry.loc.x += (target_fx - current_entry.loc.x) * spring_stiffness;
-            current_entry.loc.y += (target_fy - current_entry.loc.y) * spring_stiffness;
-            current_entry.size.w += (target_fw - current_entry.size.w) * spring_stiffness;
-            current_entry.size.h += (target_fh - current_entry.size.h) * spring_stiffness;
+            if step_dt > 0.0 {
+                current_entry.step(target_frect, step_dt, spring_stiffness, spring_damping);
+            }
 
             let final_rect = if is_fs {
                 Rectangle::new(
@@ -2655,12 +2965,12 @@ impl LayoutManager {
             } else {
                 Rectangle::new(
                     Point::from((
-                        (current_entry.loc.x.round() as i32) + slide_x,
-                        current_entry.loc.y.round() as i32,
+                        (current_entry.x.value.round() as i32) + slide_x,
+                        current_entry.y.value.round() as i32,
                     )),
                     Size::from((
-                        current_entry.size.w.round() as i32,
-                        current_entry.size.h.round() as i32,
+                        current_entry.w.value.round() as i32,
+                        current_entry.h.value.round() as i32,
                     )),
                 )
             };
@@ -2673,10 +2983,22 @@ impl LayoutManager {
             let win_id = window_stable_id(window);
             let target_alpha = self.window_target_alpha(window);
             let alpha_entry = self.animated_alphas.entry(win_id).or_insert(0.15);
-            *alpha_entry += (target_alpha - *alpha_entry) * alpha_stiffness;
-            if (target_alpha - *alpha_entry).abs() < 0.015 {
-                *alpha_entry = target_alpha;
+            if alpha_factor > 0.0 {
+                *alpha_entry += (target_alpha - *alpha_entry) * alpha_factor;
+                if (target_alpha - *alpha_entry).abs() < 0.015 {
+                    *alpha_entry = target_alpha;
+                }
             }
+
+            let target_focus = if Some(win_id) == active_id { 1.0 } else { 0.0 };
+            let focus_entry = self.animated_focus.entry(win_id).or_insert(target_focus);
+            if focus_factor > 0.0 {
+                *focus_entry += (target_focus - *focus_entry) * focus_factor;
+                if (target_focus - *focus_entry).abs() < 0.015 {
+                    *focus_entry = target_focus;
+                }
+            }
+
             let is_fs = self.is_fullscreen(window);
             let float_rect = if is_fs {
                 Rectangle::new(
@@ -2726,36 +3048,38 @@ impl LayoutManager {
                 initial_rect
             };
 
-            let target_fx = float_rect.loc.x as f32;
-            let target_fy = float_rect.loc.y as f32;
-            let target_fw = float_rect.size.w as f32;
-            let target_fh = float_rect.size.h as f32;
+            let target_frect = Rectangle::new(
+                Point::from((float_rect.loc.x as f32, float_rect.loc.y as f32)),
+                Size::from((float_rect.size.w as f32, float_rect.size.h as f32)),
+            );
 
             let current_entry = self.animated_rects.entry(win_id).or_insert_with(|| {
-                let spawn_inset_x = target_fw * 0.03;
-                let spawn_inset_y = target_fh * 0.03;
-                Rectangle::new(
-                    Point::from((target_fx + spawn_inset_x, target_fy + spawn_inset_y)),
-                    Size::from((target_fw * 0.94, target_fh * 0.94)),
-                )
+                let spawn_inset_x = target_frect.size.w * 0.03;
+                let spawn_inset_y = target_frect.size.h * 0.03 + 10.0;
+                AnimatedRect::new(Rectangle::new(
+                    Point::from((
+                        target_frect.loc.x + spawn_inset_x,
+                        target_frect.loc.y + spawn_inset_y,
+                    )),
+                    Size::from((target_frect.size.w * 0.94, target_frect.size.h * 0.94)),
+                ))
             });
 
-            current_entry.loc.x += (target_fx - current_entry.loc.x) * 0.38;
-            current_entry.loc.y += (target_fy - current_entry.loc.y) * 0.38;
-            current_entry.size.w += (target_fw - current_entry.size.w) * 0.38;
-            current_entry.size.h += (target_fh - current_entry.size.h) * 0.38;
+            if step_dt > 0.0 {
+                current_entry.step(target_frect, step_dt, float_stiffness, float_damping);
+            }
 
             let animated_float_rect = if is_fs {
                 float_rect
             } else {
                 Rectangle::new(
                     Point::from((
-                        (current_entry.loc.x.round() as i32) + slide_x,
-                        current_entry.loc.y.round() as i32,
+                        (current_entry.x.value.round() as i32) + slide_x,
+                        current_entry.y.value.round() as i32,
                     )),
                     Size::from((
-                        current_entry.size.w.round() as i32,
-                        current_entry.size.h.round() as i32,
+                        current_entry.w.value.round() as i32,
+                        current_entry.h.value.round() as i32,
                     )),
                 )
             };
@@ -3099,10 +3423,19 @@ pub fn compute_snap_zone_rect(
 }
 
 /// Returns the logical bounds of the Snap Layouts Flyout anchored below the window's Maximize button.
-pub fn snap_flyout_bounds(win_rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+pub fn snap_flyout_bounds(
+    win_rect: Rectangle<i32, Logical>,
+    buttons_layout: &str,
+) -> Rectangle<i32, Logical> {
     let flyout_w = 186;
     let flyout_h = 54;
-    let fx = (win_rect.loc.x + win_rect.size.w - 194).max(win_rect.loc.x + 8);
+    let fx = if buttons_layout == "left" {
+        (win_rect.loc.x + 10)
+            .min(win_rect.loc.x + win_rect.size.w - flyout_w - 8)
+            .max(win_rect.loc.x + 8)
+    } else {
+        (win_rect.loc.x + win_rect.size.w - 194).max(win_rect.loc.x + 8)
+    };
     let fy = win_rect.loc.y + 34;
     Rectangle::new(Point::from((fx, fy)), Size::from((flyout_w, flyout_h)))
 }
@@ -3111,29 +3444,36 @@ pub fn snap_flyout_bounds(win_rect: Rectangle<i32, Logical>) -> Rectangle<i32, L
 pub fn is_maximize_button_hovered(
     win_rect: Rectangle<i32, Logical>,
     cursor: Point<f64, Logical>,
+    buttons_layout: &str,
 ) -> bool {
-    if win_rect.size.w <= 160 {
+    if buttons_layout == "hidden" || win_rect.size.w <= 160 {
         return false;
     }
     let rel_x = cursor.x - win_rect.loc.x as f64;
     let rel_y = cursor.y - win_rect.loc.y as f64;
-    (4.0..=32.0).contains(&rel_y)
-        && rel_x >= (win_rect.size.w as f64 - 58.0)
-        && rel_x <= (win_rect.size.w as f64 - 34.0)
+    if !(4.0..=36.0).contains(&rel_y) {
+        return false;
+    }
+    if buttons_layout == "left" {
+        (36.0..=60.0).contains(&rel_x)
+    } else {
+        rel_x >= (win_rect.size.w as f64 - 58.0) && rel_x <= (win_rect.size.w as f64 - 34.0)
+    }
 }
 
 /// Returns `true` if `cursor` is hovering the Maximize (`□`) button or the Snap Layouts Flyout below it.
 pub fn is_maximize_or_flyout_hovered(
     win_rect: Rectangle<i32, Logical>,
     cursor: Point<f64, Logical>,
+    buttons_layout: &str,
 ) -> bool {
-    if is_maximize_button_hovered(win_rect, cursor) {
-        return true;
-    }
-    if win_rect.size.w <= 160 {
+    if buttons_layout == "hidden" || win_rect.size.w <= 160 {
         return false;
     }
-    let flyout = snap_flyout_bounds(win_rect);
+    if is_maximize_button_hovered(win_rect, cursor, buttons_layout) {
+        return true;
+    }
+    let flyout = snap_flyout_bounds(win_rect, buttons_layout);
     flyout.to_f64().contains(cursor)
 }
 
@@ -3141,8 +3481,12 @@ pub fn is_maximize_or_flyout_hovered(
 pub fn hit_test_snap_flyout(
     win_rect: Rectangle<i32, Logical>,
     cursor: Point<f64, Logical>,
+    buttons_layout: &str,
 ) -> Option<SnapZone> {
-    let bounds = snap_flyout_bounds(win_rect);
+    if buttons_layout == "hidden" {
+        return None;
+    }
+    let bounds = snap_flyout_bounds(win_rect, buttons_layout);
     if !bounds.to_f64().contains(cursor) {
         return None;
     }
@@ -3180,17 +3524,27 @@ pub fn hit_test_titlebar_tab(
     win_rect: Rectangle<i32, Logical>,
     tab_count: usize,
     cursor: Point<f64, Logical>,
+    buttons_layout: &str,
 ) -> Option<usize> {
     if tab_count < 2 || win_rect.size.w < 260 {
         return None;
     }
     let rel_x = cursor.x - win_rect.loc.x as f64;
     let rel_y = cursor.y - win_rect.loc.y as f64;
-    if !(4.0..=32.0).contains(&rel_y) {
+    if !(4.0..=36.0).contains(&rel_y) {
         return None;
     }
-    let start_x = 148.0;
-    let max_right = (win_rect.size.w as f64 - 96.0).max(start_x + 40.0);
+    let start_x = if buttons_layout == "left" {
+        236.0
+    } else {
+        148.0
+    };
+    let right_reserve = if buttons_layout == "right" {
+        96.0
+    } else {
+        16.0
+    };
+    let max_right = (win_rect.size.w as f64 - right_reserve).max(start_x + 40.0);
     if rel_x < start_x || rel_x > max_right {
         return None;
     }
@@ -3223,6 +3577,69 @@ pub fn detect_drag_tab_target(
         }
     }
     None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewWorkspaceSlot {
+    pub workspace: usize,
+    pub rect: Rectangle<i32, Logical>,
+    pub window_count: usize,
+    pub is_active: bool,
+}
+
+/// Computes centered, symmetrical Spatial Workspace Strip cards at the top of `usable_area`.
+pub fn compute_overview_workspace_slots(
+    usable_area: Rectangle<i32, Logical>,
+    active_ws: usize,
+    counts: &[(usize, usize)],
+) -> Vec<OverviewWorkspaceSlot> {
+    let mut slots_meta: Vec<(usize, usize)> = Vec::new();
+    for ws in 1..=9 {
+        let wc = counts
+            .iter()
+            .find(|(w, _)| *w == ws)
+            .map(|(_, c)| *c)
+            .unwrap_or(0);
+        if ws <= 4 || ws == active_ws || wc > 0 {
+            slots_meta.push((ws, wc));
+        }
+    }
+    if slots_meta.is_empty() {
+        return Vec::new();
+    }
+
+    let count = slots_meta.len() as i32;
+    let gap = 12;
+    let max_total_w = (usable_area.size.w - 48).max(240);
+    let slot_w = ((max_total_w - (count - 1) * gap) / count).clamp(84, 128);
+    let slot_h = 52;
+    let total_w = count * slot_w + (count - 1) * gap;
+    let start_x = usable_area.loc.x + (usable_area.size.w - total_w) / 2;
+    let y = usable_area.loc.y + 16;
+
+    slots_meta
+        .into_iter()
+        .enumerate()
+        .map(|(i, (ws, wc))| OverviewWorkspaceSlot {
+            workspace: ws,
+            rect: Rectangle::new(
+                Point::from((start_x + (i as i32) * (slot_w + gap), y)),
+                Size::from((slot_w, slot_h)),
+            ),
+            window_count: wc,
+            is_active: ws == active_ws,
+        })
+        .collect()
+}
+
+pub fn hit_test_overview_workspace_slot(
+    slots: &[OverviewWorkspaceSlot],
+    cursor: Point<f64, Logical>,
+) -> Option<usize> {
+    slots
+        .iter()
+        .find(|s| s.rect.to_f64().contains(cursor))
+        .map(|s| s.workspace)
 }
 
 #[cfg(test)]
@@ -3309,6 +3726,32 @@ mod tests {
         let manager = LayoutManager::new();
         let area = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
         assert!(manager.arrange_overview(area).is_empty());
+    }
+
+    #[test]
+    fn test_overview_workspace_slots_centered_and_hit_testing() {
+        let area = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
+        let counts = vec![(1, 2), (2, 1), (3, 0), (4, 0), (6, 3)];
+        let slots = compute_overview_workspace_slots(area, 2, &counts);
+        assert_eq!(slots.len(), 5); // 1..=4 + occupied ws 6
+        assert!(slots[1].is_active);
+        assert_eq!(slots[4].workspace, 6);
+        assert_eq!(slots[4].window_count, 3);
+
+        // Verify horizontal centering symmetry around 1920 / 2 = 960
+        let left_margin = slots.first().unwrap().rect.loc.x;
+        let right_end = slots.last().unwrap().rect.loc.x + slots.last().unwrap().rect.size.w;
+        assert!((left_margin - (1920 - right_end)).abs() <= 1);
+
+        let mid_pt = Point::from((
+            slots[4].rect.loc.x as f64 + 10.0,
+            slots[4].rect.loc.y as f64 + 10.0,
+        ));
+        assert_eq!(hit_test_overview_workspace_slot(&slots, mid_pt), Some(6));
+        assert_eq!(
+            hit_test_overview_workspace_slot(&slots, Point::from((5.0, 500.0))),
+            None
+        );
     }
 
     #[test]
@@ -3442,31 +3885,46 @@ mod tests {
         assert_eq!(left_half.size.h, right_half.size.h);
 
         let win_rect = Rectangle::new(Point::from((200, 100)), Size::from((800, 600)));
-        let flyout = snap_flyout_bounds(win_rect);
+        let flyout = snap_flyout_bounds(win_rect, "right");
         assert!(is_maximize_or_flyout_hovered(
             win_rect,
-            Point::from((win_rect.loc.x as f64 + 755.0, win_rect.loc.y as f64 + 18.0))
+            Point::from((win_rect.loc.x as f64 + 755.0, win_rect.loc.y as f64 + 18.0)),
+            "right",
+        ));
+        assert!(!is_maximize_or_flyout_hovered(
+            win_rect,
+            Point::from((win_rect.loc.x as f64 + 755.0, win_rect.loc.y as f64 + 18.0)),
+            "hidden",
+        ));
+        assert!(is_maximize_button_hovered(
+            win_rect,
+            Point::from((win_rect.loc.x as f64 + 48.0, win_rect.loc.y as f64 + 18.0)),
+            "left",
         ));
         assert!(is_maximize_or_flyout_hovered(
             win_rect,
-            Point::from((flyout.loc.x as f64 + 20.0, flyout.loc.y as f64 + 20.0))
+            Point::from((flyout.loc.x as f64 + 20.0, flyout.loc.y as f64 + 20.0)),
+            "right",
         ));
 
         let z1 = hit_test_snap_flyout(
             win_rect,
             Point::from((flyout.loc.x as f64 + 10.0, flyout.loc.y as f64 + 20.0)),
+            "right",
         );
         assert_eq!(z1, Some(SnapZone::LeftHalf));
 
         let z2 = hit_test_snap_flyout(
             win_rect,
             Point::from((flyout.loc.x as f64 + 80.0, flyout.loc.y as f64 + 20.0)),
+            "right",
         );
         assert_eq!(z2, Some(SnapZone::LeftTwoThirds));
 
         let z3 = hit_test_snap_flyout(
             win_rect,
             Point::from((flyout.loc.x as f64 + 160.0, flyout.loc.y as f64 + 42.0)),
+            "right",
         );
         assert_eq!(z3, Some(SnapZone::BottomRightQuarter));
     }
@@ -3482,8 +3940,17 @@ mod tests {
         );
 
         let win_rect = Rectangle::new(Point::from((100, 100)), Size::from((800, 600)));
-        let tab0 = hit_test_titlebar_tab(win_rect, 3, Point::from((265.0, 118.0)));
+        let tab0 = hit_test_titlebar_tab(win_rect, 3, Point::from((265.0, 118.0)), "right");
         assert_eq!(tab0, Some(0));
+        // On left-button layout, titlebar shifts tabs right so x=265 is empty lead area
+        assert_eq!(
+            hit_test_titlebar_tab(win_rect, 3, Point::from((265.0, 118.0)), "left"),
+            None
+        );
+        assert_eq!(
+            hit_test_titlebar_tab(win_rect, 3, Point::from((355.0, 118.0)), "left"),
+            Some(0)
+        );
 
         assert!(manager.detach_window_from_tab_group(202));
         assert_eq!(manager.tab_group_for_window(101), Some(&[101, 303][..]));
@@ -3574,5 +4041,25 @@ mod tests {
         );
         assert_eq!(clamped_min.size.w, 250);
         assert_eq!(clamped_min.size.h, 180);
+    }
+
+    #[test]
+    fn test_closing_window_anim_shrinks_and_fades() {
+        let initial = Rectangle::new(Point::from((100.0, 100.0)), Size::from((800.0, 600.0)));
+        let anim = ClosingWindowAnim::from_rect(initial, 0.95);
+        assert!(anim.target_rect.size.w < initial.size.w);
+        assert!(anim.target_rect.size.h < initial.size.h);
+        assert!(anim.target_rect.loc.y > initial.loc.y);
+        assert!((anim.alpha - 0.95).abs() < 1e-4);
+
+        let mut manager = LayoutManager::new();
+        manager.closing_windows.push(anim);
+        let usable = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
+        assert!(manager.is_animating(usable));
+        for _ in 0..40 {
+            manager.last_anim_step = None;
+            manager.arrange_animated(usable);
+        }
+        assert!(manager.closing_windows().is_empty());
     }
 }

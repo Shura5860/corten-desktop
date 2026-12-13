@@ -18,7 +18,7 @@
         {
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "corten-desktop";
-            version = "0.5.8";
+            version = "0.7.5";
             src = ./.;
 
             cargoLock = {
@@ -51,7 +51,7 @@
             postInstall = ''
               install -Dm755 scripts/corten-terminal \
                 $out/bin/corten-terminal
-              install -Dm644 corten-session/corten.desktop \
+              install -Dm644 assets/corten.desktop \
                 $out/share/wayland-sessions/corten.desktop
               install -Dm644 corten-portal/corten.portal \
                 $out/share/xdg-desktop-portal/portals/corten.portal
@@ -62,7 +62,7 @@
             meta = with pkgs.lib; {
               description = "Pure-Rust Wayland desktop environment with dynamic tiling, floating, scrollable strip & local AI";
               homepage = "https://github.com/Shura5860/corten-desktop";
-              license = with licenses; [ gpl3Plus mit ];
+              license = licenses.gpl3Only;
               platforms = platforms.linux;
               mainProgram = "corten-session";
             };

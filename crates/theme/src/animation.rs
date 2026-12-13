@@ -169,9 +169,61 @@ impl Transition {
     }
 }
 
+/// Critically-damped / under-damped 2nd-order spring state driven by real frame delta (`dt`).
+///
+/// Using velocity + frame delta ensures animations feel identical across 60Hz, 120Hz, and 240Hz
+/// displays without velocity drops or refresh-rate dependence.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spring {
+    pub value: f32,
+    pub velocity: f32,
+}
+
+impl Spring {
+    pub const DEFAULT_STIFFNESS: f32 = 320.0;
+    pub const DEFAULT_DAMPING: f32 = 34.0;
+
+    /// Creates a spring resting at `initial` with zero velocity.
+    pub const fn new(initial: f32) -> Self {
+        Self {
+            value: initial,
+            velocity: 0.0,
+        }
+    }
+
+    /// Advances the spring toward `target` over `dt_secs` seconds.
+    /// Returns `true` if the spring is still in motion.
+    pub fn step(&mut self, target: f32, dt_secs: f32, stiffness: f32, damping: f32) -> bool {
+        let dt = dt_secs.clamp(0.0, 0.05);
+        if dt <= 0.0 {
+            return !self.is_settled(target, 0.05, 0.5);
+        }
+        // Sub-step large deltas (> 12ms) to keep semi-implicit Euler rock-solid even during hitches.
+        let substeps = if dt > 0.012 { 2 } else { 1 };
+        let sub_dt = dt / substeps as f32;
+        for _ in 0..substeps {
+            let accel = (target - self.value) * stiffness - self.velocity * damping;
+            self.velocity += accel * sub_dt;
+            self.value += self.velocity * sub_dt;
+        }
+        if (target - self.value).abs() < 0.05 && self.velocity.abs() < 0.5 {
+            self.value = target;
+            self.velocity = 0.0;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Returns `true` when position and velocity are within resting thresholds of `target`.
+    pub fn is_settled(&self, target: f32, pos_eps: f32, vel_eps: f32) -> bool {
+        (target - self.value).abs() <= pos_eps && self.velocity.abs() <= vel_eps
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Motion, Transition, cubic_bezier};
+    use super::{Motion, Spring, Transition, cubic_bezier};
 
     #[test]
     fn transition_reaches_target() {
@@ -234,5 +286,30 @@ mod tests {
         assert!(t.is_complete());
         assert!((t.staggered(5, 0.08) - 1.0).abs() < f32::EPSILON);
         assert_eq!(t.damped_shake(12.0), 0.0);
+    }
+
+    #[test]
+    fn spring_converges_consistently_at_60hz_and_120hz() {
+        let mut s60 = Spring::new(0.0);
+        for _ in 0..45 {
+            s60.step(
+                500.0,
+                1.0 / 60.0,
+                Spring::DEFAULT_STIFFNESS,
+                Spring::DEFAULT_DAMPING,
+            );
+        }
+        let mut s120 = Spring::new(0.0);
+        for _ in 0..90 {
+            s120.step(
+                500.0,
+                1.0 / 120.0,
+                Spring::DEFAULT_STIFFNESS,
+                Spring::DEFAULT_DAMPING,
+            );
+        }
+        assert!(s60.is_settled(500.0, 0.5, 2.0));
+        assert!(s120.is_settled(500.0, 0.5, 2.0));
+        assert!((s60.value - s120.value).abs() < 2.0);
     }
 }

@@ -801,12 +801,11 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "corten-ai"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
  "corten-ipc",
- "corten-llm",
  "corten-theme",
  "corten-vector",
  "directories",
@@ -825,11 +824,11 @@ dependencies = [
 
 [[package]]
 name = "corten-auth"
-version = "0.7.4"
+version = "0.7.5"
 
 [[package]]
 name = "corten-capture"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "pipewire",
  "thiserror 2.0.21",
@@ -837,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "corten-capture-session"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-capture",
  "corten-services",
@@ -848,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "corten-compositor"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -876,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "corten-config"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "directories",
  "notify",
@@ -888,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "corten-files"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -905,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "corten-forge"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -925,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "corten-greeter"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "corten-auth",
@@ -945,14 +944,14 @@ dependencies = [
 
 [[package]]
 name = "corten-i18n"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "corten-ipc"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "serde",
@@ -965,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "corten-launcher"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -980,6 +979,7 @@ dependencies = [
  "notify",
  "nucleo",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -988,19 +988,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "corten-llm"
-version = "0.7.4"
-dependencies = [
- "anyhow",
- "byteorder",
- "memmap2 0.9.12",
- "rand 0.8.8",
- "rayon",
-]
-
-[[package]]
 name = "corten-lock"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "corten-auth",
@@ -1020,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "corten-monitor"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1033,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "corten-notify"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1054,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "corten-panel"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "corten-config",
@@ -1078,8 +1067,9 @@ dependencies = [
 
 [[package]]
 name = "corten-polkit"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
+ "corten-auth",
  "corten-config",
  "corten-i18n",
  "corten-theme",
@@ -1098,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "corten-portal"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "corten-config",
@@ -1116,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "corten-services"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "futures-lite",
  "thiserror 2.0.21",
@@ -1126,7 +1116,7 @@ dependencies = [
 
 [[package]]
 name = "corten-session"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1142,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "corten-settings"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1161,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "corten-snipper"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1177,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "corten-theme"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "iced",
  "serde",
@@ -1185,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "corten-update"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1199,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "corten-vector"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "rayon",
  "serde",
@@ -1208,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "corten-wallpaper"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-theme",
@@ -1227,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "corten-welcome"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-config",
  "corten-i18n",
@@ -1245,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "corten-widgets"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "chrono",
  "corten-config",
@@ -4682,8 +4672,6 @@ dependencies = [
 [[package]]
 name = "softbuffer"
 version = "0.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3"
 dependencies = [
  "as-raw-xcb-connection",
  "bytemuck",
@@ -4846,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "theme-preview"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "corten-theme",
  "iced",

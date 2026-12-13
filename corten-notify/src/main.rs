@@ -225,6 +225,7 @@ pub enum Message {
     SubmitInlineReply(u32),
     HoverNotification(Option<u32>),
     DismissHistory(u32),
+    HistorySearchChanged(String),
     ClearHistory,
     ToggleHistoryDrawer,
     ActionInvoked(u32, String),
@@ -256,6 +257,7 @@ pub struct CortenNotificationApp {
     reply_inputs: std::collections::HashMap<u32, String>,
     hovered_notification: Option<u32>,
     show_history_drawer: bool,
+    history_search: String,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
     custom_accent: String,
@@ -443,6 +445,7 @@ impl Application for CortenNotificationApp {
                 reply_inputs: std::collections::HashMap::new(),
                 hovered_notification: None,
                 show_history_drawer: false,
+                history_search: String::new(),
                 theme_mode,
                 active_patina,
                 custom_accent,
@@ -647,11 +650,22 @@ impl Application for CortenNotificationApp {
             Message::DismissHistory(id) => {
                 self.notification_history.retain(|n| n.id != id);
             }
+            Message::HistorySearchChanged(query) => {
+                self.history_search = query;
+            }
             Message::ClearHistory => {
                 self.notification_history.clear();
             }
             Message::ToggleHistoryDrawer => {
                 self.show_history_drawer = !self.show_history_drawer;
+                if self.show_history_drawer {
+                    let focus_task =
+                        text_input::focus::<Message>(text_input::Id::new("notify_history_search"));
+                    let size_task = Task::done(Message::LayerAction(
+                        LayershellCustomActions::SizeChange((self.config.card_width + 48, 620)),
+                    ));
+                    return Task::batch(vec![size_task, focus_task]);
+                }
             }
             Message::ActionInvoked(id, action_key) => {
                 info!("Notification {} action invoked: {}", id, action_key);
@@ -797,6 +811,17 @@ impl Application for CortenNotificationApp {
 
             let mut history_list = column![].spacing(Spacing::XS).width(Length::Fill);
 
+            let search_placeholder = self
+                .language
+                .tr_en("Filter notifications...", "Bildirimlerde ara...");
+            let search_box = text_input(search_placeholder, &self.history_search)
+                .id(text_input::Id::new("notify_history_search"))
+                .on_input(Message::HistorySearchChanged)
+                .size(11.5)
+                .padding([5, 8])
+                .width(Length::Fill);
+            history_list = history_list.push(search_box);
+
             if !self.config.muted_apps.is_empty() {
                 let mut muted_row = row![
                     text(Icon::BELL_OFF)
@@ -841,19 +866,41 @@ impl Application for CortenNotificationApp {
                 history_list = history_list.push(muted_row);
             }
 
-            if self.notification_history.is_empty() {
-                history_list = history_list.push(corten_theme::iced_styles::empty_state_card(
-                    Icon::BELL,
+            let filtered_history: Vec<&NotificationItem> = self
+                .notification_history
+                .iter()
+                .rev()
+                .filter(|item| matches_history_query(item, &self.history_search))
+                .take(8)
+                .collect();
+
+            if filtered_history.is_empty() {
+                let empty_title = if self.notification_history.is_empty() {
                     self.language
-                        .tr_en("No notification history", "Geçmiş bildirim yok"),
+                        .tr_en("No notification history", "Geçmiş bildirim yok")
+                } else {
+                    self.language
+                        .tr_en("No matching notifications", "Eşleşen bildirim yok")
+                };
+                let empty_body = if self.notification_history.is_empty() {
                     self.language.tr_en(
                         "New notifications will appear here",
                         "Yeni bildirimler geldiğinde burada listelenir",
-                    ),
+                    )
+                } else {
+                    self.language.tr_en(
+                        "Try a different search keyword",
+                        "Farklı bir arama kelimesi deneyin",
+                    )
+                };
+                history_list = history_list.push(corten_theme::iced_styles::empty_state_card(
+                    Icon::BELL,
+                    empty_title,
+                    empty_body,
                     palette,
                 ));
             } else {
-                for item in self.notification_history.iter().rev().take(8) {
+                for item in filtered_history {
                     let id = item.id;
                     let app_hist_count = self
                         .notification_history
@@ -1248,6 +1295,16 @@ impl Application for CortenNotificationApp {
     }
 }
 
+fn matches_history_query(item: &NotificationItem, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    item.app_name.to_ascii_lowercase().contains(&q)
+        || item.summary.to_ascii_lowercase().contains(&q)
+        || item.body.to_ascii_lowercase().contains(&q)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{VisibleNotification, tick_visible_notification};
@@ -1328,5 +1385,30 @@ mod tests {
             resolve_notification_icon("", "RandomApp", "Battery low"),
             Icon::BATTERY
         );
+    }
+
+    #[test]
+    fn test_matches_history_query() {
+        use super::{NotificationItem, Urgency, matches_history_query};
+
+        let item = NotificationItem {
+            id: 7,
+            app_name: "Firefox".into(),
+            summary: "Download Complete".into(),
+            body: "corten-v0.7.4.tar.gz finished downloading".into(),
+            icon: String::new(),
+            urgency: Urgency::Normal,
+            actions: vec![],
+            timeout_ms: 5000,
+            sync_tag: None,
+            progress: None,
+            image_path: None,
+            has_inline_reply: false,
+        };
+        assert!(matches_history_query(&item, ""));
+        assert!(matches_history_query(&item, "firefox"));
+        assert!(matches_history_query(&item, "complete"));
+        assert!(matches_history_query(&item, "0.7.4"));
+        assert!(!matches_history_query(&item, "spotify"));
     }
 }

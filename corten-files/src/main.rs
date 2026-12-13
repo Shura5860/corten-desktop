@@ -12,12 +12,12 @@ use corten_theme::{
     Radius, Spacing, ThemeMode, Typography,
 };
 use fs_ops::{
-    EntryInspection, EntryKind, FileEntry, SidebarPlace, SortColumn, SortDirection, ViewMode,
-    breadcrumbs, copy_entry_recursive, create_archive, create_file, create_folder,
-    delete_permanently, empty_trash, extract_archive, format_relative_time, format_size,
-    inspect_entry, move_entry, move_to_trash, open_with_system, query_disk_usage, read_directory,
-    rename_entry, restore_from_trash, sibling_directories, spawn_terminal_in, standard_places,
-    trash_files_dir,
+    EntryInspection, EntryKind, FileEntry, GitDirStatus, GitFileStatus, SidebarPlace, SortColumn,
+    SortDirection, ViewMode, breadcrumbs, copy_entry_recursive, create_archive, create_file,
+    create_folder, delete_permanently, empty_trash, extract_archive, format_relative_time,
+    format_size, inspect_entry, move_entry, move_to_trash, open_with_system, query_disk_usage,
+    query_git_dir_status, read_directory, rename_entry, restore_from_trash, sibling_directories,
+    spawn_terminal_in, standard_places, trash_files_dir,
 };
 use iced::widget::{
     button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text,
@@ -177,6 +177,7 @@ pub enum Message {
     CloseBreadcrumbDropdown,
     ToggleQuickLook,
     CloseQuickLook,
+    GitStatusLoaded(PathBuf, GitDirStatus),
     NoOp,
     KeyEvent(keyboard::Key, keyboard::Modifiers),
 }
@@ -212,7 +213,15 @@ pub fn main() -> iced::Result {
         .font(LUCIDE_FONT_BYTES)
         .font(NOTO_SANS_BYTES)
         .default_font(NOTO_SANS)
-        .run()
+        .run_with(|| {
+            let mut app = CortenFilesApp::default();
+            let init_git_task = app
+                .pending_git_dir
+                .take()
+                .map(CortenFilesApp::spawn_git_status_task)
+                .unwrap_or_else(iced::Task::none);
+            (app, init_git_task)
+        })
 }
 
 pub struct CortenFilesApp {
@@ -245,6 +254,9 @@ pub struct CortenFilesApp {
     context_menu: Option<ContextMenuTarget>,
     breadcrumb_dropdown: Option<PathBuf>,
     disk_usage: Option<(u64, u64, f32)>,
+    git_status: GitDirStatus,
+    git_status_dir: Option<PathBuf>,
+    pending_git_dir: Option<PathBuf>,
     show_quick_look: bool,
     show_search_bar: bool,
     show_overflow_menu: bool,
@@ -310,6 +322,9 @@ impl Default for CortenFilesApp {
             context_menu: None,
             breadcrumb_dropdown: None,
             disk_usage: None,
+            git_status: GitDirStatus::default(),
+            git_status_dir: None,
+            pending_git_dir: None,
             show_quick_look: false,
             show_search_bar: false,
             show_overflow_menu: false,
@@ -401,6 +416,11 @@ impl CortenFilesApp {
     fn reload_entries(&mut self) {
         self.places = standard_places(self.language);
         self.disk_usage = query_disk_usage(&self.current_dir);
+        if self.git_status_dir.as_ref() != Some(&self.current_dir) {
+            self.git_status = GitDirStatus::default();
+            self.git_status_dir = Some(self.current_dir.clone());
+            self.pending_git_dir = Some(self.current_dir.clone());
+        }
         self.breadcrumb_dropdown = None;
         let prev_selected_path = self.selected_entry().map(|e| e.path.clone());
 
@@ -578,7 +598,7 @@ impl CortenFilesApp {
                         self.refresh_inspection();
                     }
                 }
-                iced::Task::perform(
+                let mut tasks = vec![iced::Task::perform(
                     async {
                         tokio::task::spawn_blocking(|| {
                             corten_services::udisks2::list_devices().unwrap_or_default()
@@ -587,7 +607,17 @@ impl CortenFilesApp {
                         .unwrap_or_default()
                     },
                     Message::DevicesRefreshed,
-                )
+                )];
+                if let Some(git_dir) = self.pending_git_dir.take() {
+                    tasks.push(Self::spawn_git_status_task(git_dir));
+                }
+                iced::Task::batch(tasks)
+            }
+            Message::GitStatusLoaded(dir, status) => {
+                if dir == self.current_dir {
+                    self.git_status = status;
+                }
+                iced::Task::none()
             }
             Message::MountDevice(obj_path) => {
                 let obj_clone = obj_path.clone();
@@ -638,9 +668,27 @@ impl CortenFilesApp {
                     self.context_menu = None;
                 }
                 self.handle_sync_message(other);
-                iced::Task::none()
+                if let Some(git_dir) = self.pending_git_dir.take() {
+                    Self::spawn_git_status_task(git_dir)
+                } else {
+                    iced::Task::none()
+                }
             }
         }
+    }
+
+    fn spawn_git_status_task(dir: PathBuf) -> iced::Task<Message> {
+        iced::Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let st = query_git_dir_status(&dir);
+                    (dir, st)
+                })
+                .await
+                .unwrap_or_else(|_| (PathBuf::new(), GitDirStatus::default()))
+            },
+            |(d, st)| Message::GitStatusLoaded(d, st),
+        )
     }
 
     fn handle_sync_message(&mut self, message: Message) {
@@ -983,8 +1031,10 @@ impl CortenFilesApp {
                 self.save_config();
             }
             Message::ToggleQuickLook => {
-                if self.selected_entry().is_some() {
-                    self.show_quick_look = !self.show_quick_look;
+                if self.show_quick_look {
+                    self.show_quick_look = false;
+                } else if self.selected_entry().is_some() {
+                    self.show_quick_look = true;
                     self.context_menu = None;
                 }
             }
@@ -1440,7 +1490,7 @@ impl CortenFilesApp {
                         self.handle_sync_message(Message::ActivateSelected);
                     }
                     keyboard::Key::Named(keyboard::key::Named::Space)
-                        if self.search_query.is_empty() =>
+                        if !self.show_search_bar && self.search_query.is_empty() =>
                     {
                         self.handle_sync_message(Message::ToggleQuickLook);
                     }
@@ -1559,6 +1609,7 @@ impl CortenFilesApp {
                     _ => {}
                 }
             }
+            Message::GitStatusLoaded(_, _) => {}
         }
     }
 
@@ -2962,30 +3013,71 @@ impl CortenFilesApp {
             )
             .on_press(Message::ToggleAddressEdit);
 
-            container(
-                row![
-                    scrollable(crumb_row)
-                        .direction(scrollable::Direction::Horizontal(
-                            scrollable::Scrollbar::new().width(0).scroller_width(0),
-                        ))
-                        .width(Length::Shrink),
-                    edit_spacer,
-                ]
-                .align_y(Alignment::Center)
-                .width(Length::Fill),
-            )
-            .padding([3, 10])
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(palette.surface_container_high().to_iced().into()),
-                border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: border::Radius::from(Radius::FULL),
-                },
-                ..Default::default()
-            })
-            .into()
+            let mut bar_row = row![
+                scrollable(crumb_row)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(0).scroller_width(0),
+                    ))
+                    .width(Length::Shrink),
+                edit_spacer,
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+
+            if let Some(ref branch) = self.git_status.branch {
+                let branch_pill = container(
+                    row![
+                        text(Icon::CODE)
+                            .font(LUCIDE_FONT)
+                            .size(11.0)
+                            .color(palette.primary.to_iced()),
+                        text(branch)
+                            .size(11.0)
+                            .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                            .color(palette.primary.to_iced()),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([2, 8])
+                .style(move |_| container::Style {
+                    background: Some(
+                        Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.14,
+                        )
+                        .into(),
+                    ),
+                    border: Border {
+                        color: Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.32,
+                        ),
+                        width: 1.0,
+                        radius: border::Radius::from(Radius::FULL),
+                    },
+                    ..Default::default()
+                });
+                bar_row = bar_row.push(branch_pill);
+            }
+
+            container(bar_row)
+                .padding([3, 10])
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(palette.surface_container_high().to_iced().into()),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: border::Radius::from(Radius::FULL),
+                    },
+                    ..Default::default()
+                })
+                .into()
         };
 
         // Compact List / Grid icon switcher pill
@@ -3731,6 +3823,49 @@ impl CortenFilesApp {
                 };
                 let time_text = format_relative_time(entry.modified_secs, lang);
 
+                let git_badge: Element<'_, Message> = if let Some(st) =
+                    self.git_status.files.get(&entry.name).copied()
+                {
+                    let badge_color = match st {
+                        GitFileStatus::Modified => palette.warning.to_iced(),
+                        GitFileStatus::Added | GitFileStatus::Renamed => palette.primary.to_iced(),
+                        GitFileStatus::Deleted | GitFileStatus::Conflict => {
+                            palette.danger.to_iced()
+                        }
+                        GitFileStatus::Untracked => palette.text_muted.to_iced(),
+                    };
+                    container(
+                        text(st.badge_letter())
+                            .size(10.0)
+                            .font(corten_theme::NOTO_SANS_BOLD)
+                            .color(badge_color),
+                    )
+                    .width(Length::Fixed(20.0))
+                    .height(Length::Fixed(18.0))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(
+                            Color::from_rgba(badge_color.r, badge_color.g, badge_color.b, 0.16)
+                                .into(),
+                        ),
+                        border: Border {
+                            color: Color::from_rgba(
+                                badge_color.r,
+                                badge_color.g,
+                                badge_color.b,
+                                0.38,
+                            ),
+                            width: 1.0,
+                            radius: border::Radius::from(Radius::SM),
+                        },
+                        ..Default::default()
+                    })
+                    .into()
+                } else {
+                    horizontal_space().width(Length::Fixed(0.0)).into()
+                };
+
                 let row_btn = button(
                     row![
                         row![
@@ -3750,8 +3885,9 @@ impl CortenFilesApp {
                                     palette.text_primary.to_iced()
                                 })
                                 .width(Length::Fill),
+                            git_badge,
                         ]
-                        .spacing(10)
+                        .spacing(8)
                         .align_y(Alignment::Center)
                         .width(Length::FillPortion(5)),
                         text(entry.kind.label(lang))
@@ -4433,14 +4569,31 @@ impl CortenFilesApp {
                         palette,
                     ));
                 } else {
-                    tools_col = tools_col.push(Self::context_menu_item(
-                        Icon::CLIPBOARD,
-                        lang.tr_en("Compress as ZIP", "ZIP Olarak Arşivle"),
-                        "",
-                        false,
-                        Message::CompressSelectedArchive("zip".into()),
-                        palette,
-                    ));
+                    tools_col = tools_col
+                        .push(Self::context_menu_item(
+                            Icon::CLIPBOARD,
+                            lang.tr_en("Compress as ZIP", "ZIP Olarak Arşivle"),
+                            "",
+                            false,
+                            Message::CompressSelectedArchive("zip".into()),
+                            palette,
+                        ))
+                        .push(Self::context_menu_item(
+                            Icon::CLIPBOARD,
+                            lang.tr_en("Compress as .tar.gz", ".tar.gz Olarak Arşivle"),
+                            "",
+                            false,
+                            Message::CompressSelectedArchive("tar.gz".into()),
+                            palette,
+                        ))
+                        .push(Self::context_menu_item(
+                            Icon::CLIPBOARD,
+                            lang.tr_en("Compress as .tar.zst", ".tar.zst Olarak Arşivle"),
+                            "",
+                            false,
+                            Message::CompressSelectedArchive("tar.zst".into()),
+                            palette,
+                        ));
                 }
 
                 tools_col

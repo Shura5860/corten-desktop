@@ -5,6 +5,8 @@ use tracing::debug;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WeatherReport {
+    #[serde(default)]
+    pub available: bool,
     pub city: String,
     pub temp_c: i32,
     pub condition: String,
@@ -25,32 +27,14 @@ pub struct DayForecast {
 impl Default for WeatherReport {
     fn default() -> Self {
         Self {
-            city: "Istanbul".to_string(),
-            temp_c: 19,
-            condition: "Partly Cloudy".to_string(),
-            icon: "⛅".to_string(),
-            humidity: 58,
-            wind_kmh: 14,
-            forecast: vec![
-                DayForecast {
-                    day_name: "Tomorrow".to_string(),
-                    temp_max: 21,
-                    temp_min: 13,
-                    icon: "☀️".to_string(),
-                },
-                DayForecast {
-                    day_name: "Fri".to_string(),
-                    temp_max: 18,
-                    temp_min: 12,
-                    icon: "⛅".to_string(),
-                },
-                DayForecast {
-                    day_name: "Sat".to_string(),
-                    temp_max: 16,
-                    temp_min: 10,
-                    icon: "🌧️".to_string(),
-                },
-            ],
+            available: false,
+            city: String::new(),
+            temp_c: 0,
+            condition: "Unavailable".to_string(),
+            icon: "--".to_string(),
+            humidity: 0,
+            wind_kmh: 0,
+            forecast: Vec::new(),
         }
     }
 }
@@ -174,11 +158,8 @@ fn parse_wttr_json(raw: &str) -> Result<WeatherReport, ()> {
         }
     }
 
-    if forecast.is_empty() {
-        forecast = WeatherReport::default().forecast;
-    }
-
     Ok(WeatherReport {
+        available: true,
         city,
         temp_c,
         condition: condition.to_string(),

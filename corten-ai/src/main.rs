@@ -27,7 +27,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 mod engine;
 
-use engine::{AiEngine, BackendType, ChatMessage, ChatMode, MessageRole, StreamChunk};
+use engine::{
+    AiEngine, BackendType, ChatMessage, ChatMode, MessageRole, PendingHitlAction, StreamChunk,
+};
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
@@ -44,6 +46,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!(
                     "  corten-ai --audit <FILE>   Inspect a file for security issues in the HUD"
                 );
+                println!(
+                    "  corten-ai --diagnose       Diagnose recent crashes, journald errors & RAM"
+                );
                 println!("  corten-ai --daemon         Start the AURA-CORE UDS background daemon");
                 return Ok(());
             }
@@ -52,36 +57,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             "--ask" | "-q" if args.len() > 2 => {
-                let query = args[2..].join(" ");
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                rt.block_on(async move {
-                    let ai_cfg = ConfigManager::<AiSettingsConfig>::load_or_default("ai")
-                        .map(|c| c.get().clone())
-                        .unwrap_or_default();
-                    let backend = AiEngine::auto_detect_with_config(Some(&ai_cfg)).await;
-                    let (tx, mut rx) = unbounded_channel();
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    let history = vec![ChatMessage {
-                        role: MessageRole::User,
-                        content: query.clone(),
-                        thought: None,
-                    }];
-                    AiEngine::stream_query(backend, ChatMode::Chat, history, query, cancel, tx)
-                        .await;
-                    while let Some(chunk) = rx.recv().await {
-                        match chunk {
-                            StreamChunk::Token(tok) => print!("{tok}"),
-                            StreamChunk::Thought(_) | StreamChunk::Metrics(_) => {}
-                            StreamChunk::Error(err) => eprintln!("\nError: {err}"),
-                            StreamChunk::Done => {
-                                println!();
-                                break;
-                            }
-                        }
-                    }
-                });
+                run_cli_query(args[2..].join(" "))?;
                 return Ok(());
             }
             "--daemon" => {
@@ -97,6 +73,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if args.len() > 1 && args[1] == "--diagnose" {
+            run_cli_query(collect_system_doctor_prompt())?;
+            return Ok(());
+        }
         eprintln!(
             "Error: Active Wayland session (WAYLAND_DISPLAY) not found.\n\
             To run a query from the terminal: corten-ai --ask \"<query>\""
@@ -108,6 +88,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let initial_query = if args.len() > 1 && args[1] == "--prompt" && args.len() > 2 {
         Some(args[2..].join(" "))
+    } else if args.len() > 1 && args[1] == "--diagnose" {
+        Some(collect_system_doctor_prompt())
     } else if args.len() > 1 && args[1] == "--audit" && args.len() > 2 {
         let file_path = args[2..].join(" ");
         let content = std::fs::read_to_string(&file_path)
@@ -179,6 +161,8 @@ pub enum Message {
     StreamChunkReceived(StreamChunk),
     ToggleThought(usize),
     ToggleActiveThought,
+    SubmitHitlDecision(bool),
+    HitlDecisionCompleted(Result<String, String>),
     ClearChat,
     CopyCode(String, usize),
     ResetCopyStatus,
@@ -222,6 +206,8 @@ pub struct CortenAiApp {
     expanded_thoughts: HashSet<usize>,
     active_thought_expanded: bool,
     layout_mode: DeckLayoutMode,
+    pending_hitl: Option<PendingHitlAction>,
+    hitl_submitting: bool,
 }
 
 impl Application for CortenAiApp {
@@ -270,6 +256,8 @@ impl Application for CortenAiApp {
             expanded_thoughts: HashSet::new(),
             active_thought_expanded: false,
             layout_mode: DeckLayoutMode::SideDeck,
+            pending_hitl: None,
+            hitl_submitting: false,
         };
 
         let init_task = Task::perform(
@@ -325,6 +313,8 @@ impl Application for CortenAiApp {
                     }
                     self.is_loading = false;
                     self.stream_rx = None;
+                    self.pending_hitl = None;
+                    self.hitl_submitting = false;
                     let thought = if self.active_stream_thought.trim().is_empty() {
                         None
                     } else {
@@ -482,6 +472,8 @@ impl Application for CortenAiApp {
                 self.live_tok_per_sec = None;
                 self.is_loading = false;
                 self.stream_rx = None;
+                self.pending_hitl = None;
+                self.hitl_submitting = false;
             }
             Message::SubmitQuery => {
                 let q = self.query_input.trim().to_string();
@@ -539,11 +531,17 @@ impl Application for CortenAiApp {
                 StreamChunk::Metrics(tps) => {
                     self.live_tok_per_sec = Some(tps);
                 }
+                StreamChunk::HitlApprovalRequired(action) => {
+                    self.pending_hitl = Some(action);
+                    self.hitl_submitting = false;
+                }
                 StreamChunk::Error(err) => {
                     self.active_stream_content
                         .push_str(&format!("\n\nHata: {err}"));
                     self.is_loading = false;
                     self.stream_rx = None;
+                    self.pending_hitl = None;
+                    self.hitl_submitting = false;
                     self.cancel_flag = None;
                     let thought = if self.active_stream_thought.trim().is_empty() {
                         None
@@ -563,6 +561,8 @@ impl Application for CortenAiApp {
                 StreamChunk::Done => {
                     self.is_loading = false;
                     self.stream_rx = None;
+                    self.pending_hitl = None;
+                    self.hitl_submitting = false;
                     self.cancel_flag = None;
                     let thought = if self.active_stream_thought.trim().is_empty() {
                         None
@@ -594,6 +594,53 @@ impl Application for CortenAiApp {
             }
             Message::ResetCopyStatus => {
                 self.copied_index = None;
+            }
+            Message::SubmitHitlDecision(approved) => {
+                if self.hitl_submitting {
+                    return Task::none();
+                }
+                if let Some(pending) = &self.pending_hitl {
+                    let transport = match &self.backend {
+                        BackendType::AuraCore { transport, .. } => Some(transport.clone()),
+                        _ => engine::parse_endpoint(&self.ai_config.backend_url),
+                    };
+                    if let Some(tp) = transport {
+                        self.hitl_submitting = true;
+                        let action_id = pending.action_id.clone();
+                        let tool_name = pending.tool_name.clone();
+                        return Task::perform(
+                            AiEngine::submit_hitl_decision(tp, action_id, tool_name, approved),
+                            Message::HitlDecisionCompleted,
+                        );
+                    } else {
+                        self.status_notice = Some(
+                            self.language
+                                .tr_en(
+                                    "AURA-CORE endpoint unreachable for HITL decision.",
+                                    "HITL kararı için AURA-CORE ucuna ulaşılamadı.",
+                                )
+                                .into(),
+                        );
+                        self.pending_hitl = None;
+                    }
+                }
+            }
+            Message::HitlDecisionCompleted(res) => {
+                self.hitl_submitting = false;
+                match res {
+                    Ok(id) => {
+                        self.pending_hitl = None;
+                        self.status_notice = Some(if matches!(self.language, Language::Tr) {
+                            format!("HITL kararı iletildi ({id}).")
+                        } else {
+                            format!("HITL decision sent ({id}).")
+                        });
+                    }
+                    Err(err) => {
+                        // Preserve pending_hitl on error so the user can retry approving/rejecting.
+                        self.status_notice = Some(err);
+                    }
+                }
             }
             Message::CursorTick => {
                 self.cursor_blink = !self.cursor_blink;
@@ -893,6 +940,81 @@ impl Application for CortenAiApp {
 
         // 3. Conversation Feed
         let mut chat_column = column![].spacing(Spacing::SM).padding(Spacing::SM);
+
+        if let Some(hitl) = &self.pending_hitl {
+            let approve_label = if self.hitl_submitting {
+                self.language.tr_en("Sending...", "İletiliyor...")
+            } else {
+                self.language.tr_en("Approve", "Onayla")
+            };
+            let reject_label = self.language.tr_en("Reject", "Reddet");
+            let hitl_card = container(
+                column![
+                    row![
+                        text(Icon::SHIELD)
+                            .font(LUCIDE_FONT)
+                            .size(16.0)
+                            .color(palette.warning.to_iced()),
+                        text(self.language.tr_en(
+                            "Human Approval Required (HITL)",
+                            "İnsan Onayı Gerekli (HITL)",
+                        ))
+                        .font(NOTO_SANS_SEMIBOLD)
+                        .size(Typography::BODY)
+                        .color(palette.warning.to_iced()),
+                    ]
+                    .spacing(Spacing::XS)
+                    .align_y(Alignment::Center),
+                    text(format!("{}: {}", hitl.tool_name, hitl.summary))
+                        .size(Typography::CAPTION)
+                        .color(palette.text_primary.to_iced()),
+                    text(&hitl.reason)
+                        .size(11.5)
+                        .color(palette.text_muted.to_iced()),
+                    row![
+                        horizontal_space(),
+                        button(text(reject_label).size(Typography::CAPTION))
+                            .padding([6, 12])
+                            .style(move |_, status| {
+                                corten_theme::iced_styles::secondary_button_style(palette, status)
+                            })
+                            .on_press_maybe(
+                                (!self.hitl_submitting)
+                                    .then_some(Message::SubmitHitlDecision(false)),
+                            ),
+                        button(text(approve_label).size(Typography::CAPTION))
+                            .padding([6, 14])
+                            .style(move |_, status| {
+                                corten_theme::iced_styles::primary_button_style(palette, status)
+                            })
+                            .on_press_maybe(
+                                (!self.hitl_submitting)
+                                    .then_some(Message::SubmitHitlDecision(true)),
+                            ),
+                    ]
+                    .spacing(Spacing::XS)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(Spacing::XS),
+            )
+            .padding(Spacing::SM)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    palette.warning.r,
+                    palette.warning.g,
+                    palette.warning.b,
+                    0.12,
+                ))),
+                border: iced::Border {
+                    color: palette.warning.to_iced(),
+                    width: 1.5,
+                    radius: iced::border::Radius::from(Radius::MD),
+                },
+                ..Default::default()
+            });
+            chat_column = chat_column.push(hitl_card);
+        }
 
         if let Some(notice) = &self.status_notice {
             chat_column = chat_column.push(
@@ -1789,5 +1911,156 @@ impl CortenAiApp {
         }
 
         msg_items.into()
+    }
+}
+
+pub fn build_system_doctor_prompt(
+    crash_log: Option<&str>,
+    journal_tail: Option<&str>,
+    mem_used_pct: Option<u8>,
+) -> String {
+    let mem_line = mem_used_pct
+        .map(|p| format!("{p}%"))
+        .unwrap_or_else(|| "unknown".to_string());
+    let crash_sec = crash_log
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace("```", "'''"))
+        .unwrap_or_else(|| "No recent Corten crash dumps found.".to_string());
+    let journal_sec = journal_tail
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.replace("```", "'''")
+                .chars()
+                .take(4000)
+                .collect::<String>()
+        })
+        .unwrap_or_else(|| "No recent user journald error entries.".to_string());
+
+    format!(
+        "Act as Corten System Doctor. Analyze the diagnostics below, identify the likely root cause, and provide concise step-by-step terminal commands or configuration fixes:\n\n- Memory Usage: {mem_line}\n\n[Latest Crash Report]\n```\n{crash_sec}\n```\n\n[User Journal Errors (journalctl)]\n```\n{journal_sec}\n```"
+    )
+}
+
+fn read_tail_capped(path: &std::path::Path, max_bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > max_bytes {
+        let _ = file.seek(SeekFrom::Start(len - max_bytes));
+    }
+    let mut buf = Vec::with_capacity((len.min(max_bytes)) as usize);
+    file.take(max_bytes).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn run_cli_query(query: String) -> Result<(), Box<dyn std::error::Error>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let ai_cfg = ConfigManager::<AiSettingsConfig>::load_or_default("ai")
+            .map(|c| c.get().clone())
+            .unwrap_or_default();
+        let backend = AiEngine::auto_detect_with_config(Some(&ai_cfg)).await;
+        let (tx, mut rx) = unbounded_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let history = vec![ChatMessage {
+            role: MessageRole::User,
+            content: query.clone(),
+            thought: None,
+        }];
+        AiEngine::stream_query(backend, ChatMode::Chat, history, query, cancel, tx).await;
+        while let Some(chunk) = rx.recv().await {
+            match chunk {
+                StreamChunk::Token(tok) => {
+                    print!("{tok}");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }
+                StreamChunk::Thought(_) | StreamChunk::Metrics(_) => {}
+                StreamChunk::HitlApprovalRequired(h) => {
+                    println!("\n[HITL: {}] {}", h.tool_name, h.summary);
+                }
+                StreamChunk::Error(err) => eprintln!("\nError: {err}"),
+                StreamChunk::Done => {
+                    println!();
+                    break;
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+fn collect_system_doctor_prompt() -> String {
+    let crash_text = std::env::var("XDG_RUNTIME_DIR")
+        .ok()
+        .map(|d| std::path::PathBuf::from(d).join("corten-crash.log"))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            directories::BaseDirs::new()
+                .map(|b| b.data_dir().join("corten/crashes/latest-crash.log"))
+                .filter(|p| p.is_file())
+        })
+        .and_then(|p| read_tail_capped(&p, 16 * 1024))
+        .map(|s| {
+            s.lines()
+                .rev()
+                .take(35)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+
+    let journal_text = std::process::Command::new("journalctl")
+        .args(["--user", "-p", "err..emerg", "-n", "20", "--no-pager"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .chars()
+                .take(4000)
+                .collect::<String>()
+        });
+
+    let mem_pct = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|txt| {
+            let mut total_kb = 0u64;
+            let mut avail_kb = 0u64;
+            for line in txt.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    total_kb = rest.split_whitespace().next()?.parse().ok()?;
+                } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                    avail_kb = rest.split_whitespace().next()?.parse().ok()?;
+                }
+            }
+            (total_kb > 0).then(|| (((total_kb.saturating_sub(avail_kb)) * 100) / total_kb) as u8)
+        });
+
+    build_system_doctor_prompt(crash_text.as_deref(), journal_text.as_deref(), mem_pct)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_system_doctor_prompt_formats_sections() {
+        let out = build_system_doctor_prompt(
+            Some("Compositor exit status: 139"),
+            Some("err: drm pageflip timeout"),
+            Some(87),
+        );
+        assert!(out.contains("87%"));
+        assert!(out.contains("Compositor exit status: 139"));
+        assert!(out.contains("drm pageflip timeout"));
+
+        let empty = build_system_doctor_prompt(None, None, None);
+        assert!(empty.contains("No recent Corten crash dumps found."));
     }
 }

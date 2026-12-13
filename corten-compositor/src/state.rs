@@ -53,6 +53,7 @@ pub struct CompositorIpcState {
     pub windows: Vec<WindowSnapshot>,
     pub output_active_workspaces: HashMap<String, u32>,
     pub output_occupied_workspaces: HashMap<String, Vec<u32>>,
+    pub session_locked: bool,
 }
 
 pub struct CortenCompositor {
@@ -103,6 +104,14 @@ pub struct CortenCompositor {
     #[allow(dead_code)]
     pub content_type_state: ContentTypeState,
     pub xdg_activation_state: XdgActivationState,
+    pub security_context_state: smithay::wayland::security_context::SecurityContextState,
+    pub xdg_dialog_state: smithay::wayland::shell::xdg::dialog::XdgDialogState,
+    #[allow(dead_code)]
+    pub xdg_toplevel_icon_state: smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager,
+    #[allow(dead_code)]
+    pub fifo_state: smithay::wayland::fifo::FifoManagerState,
+    #[allow(dead_code)]
+    pub commit_timing_state: smithay::wayland::commit_timing::CommitTimingManagerState,
     #[allow(dead_code)]
     pub text_input_state: smithay::wayland::text_input::TextInputManagerState,
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Self>,
@@ -147,6 +156,9 @@ pub struct CortenCompositor {
     pub output_layouts: HashMap<String, LayoutManager>,
     pub output_workspaces: HashMap<String, usize>,
     pub layout: LayoutManager,
+    pub app_geometry_memory: HashMap<String, SavedAppGeometry>,
+    pub app_geometry_applied: std::collections::HashSet<u64>,
+    pub monitor_profiles: HashMap<String, SavedMonitorProfile>,
     pub active_workspace: usize,
     pub pre_show_desktop_workspace: Option<usize>,
     pub ipc_snapshot: Arc<RwLock<CompositorIpcState>>,
@@ -158,8 +170,10 @@ pub struct CortenCompositor {
     pub gesture_swipe_dx: f64,
     pub gesture_swipe_dy: f64,
     pub gesture_samples: Vec<(u64, f64, f64)>,
+    pub gesture_active: bool,
     pub gesture_kinetic_active: bool,
     pub gesture_kinetic_velocity: f64,
+    pub gesture_last_step: Option<Instant>,
     pub overview_mode: bool,
     #[allow(clippy::type_complexity)]
     pub dragged_window: Option<(
@@ -176,6 +190,8 @@ pub struct CortenCompositor {
     )>,
     pub split_drag: Option<(Point<f64, smithay::utils::Logical>, f32)>,
     pub snap_preview: Option<Rectangle<i32, smithay::utils::Logical>>,
+    pub snap_preview_alpha: f32,
+    pub snap_preview_last_step: Option<Instant>,
     pub snap_flyout_window: Option<u64>,
     pub drag_split_target: Option<(
         smithay::desktop::Window,
@@ -199,6 +215,10 @@ pub struct CortenCompositor {
     pub suspend_requested: bool,
     pub screen_asleep: bool,
     pub night_light_enabled: bool,
+    pub auto_night_light_enabled: bool,
+    pub night_light_start_hour: u8,
+    pub night_light_end_hour: u8,
+    pub last_night_light_check: Instant,
     pub vrr_enabled: bool,
     pub allow_tearing: bool,
     pub hdr_enabled: bool,
@@ -245,6 +265,53 @@ pub struct CortenCompositor {
     pub tablet_pressure_curve: String,
     /// Graphics tablet 180-degree left-handed orientation mode
     pub tablet_left_handed: bool,
+    /// Built-in compositor diagnostic HUD (FPS, frametime, Scanout, VRR, Focus)
+    pub diagnostic_hud_enabled: bool,
+    pub hud_frame_times_ms: std::collections::VecDeque<f32>,
+    pub hud_last_frame_instant: Option<Instant>,
+    /// Per-window last `wl_surface::frame` callback timestamp in ms for background FPS throttling
+    pub bg_frame_last_ms: HashMap<u64, u32>,
+    /// Automatic crash-recovery window session persistence & startup restore state
+    pub last_session_autosave: Option<Instant>,
+    pub restore_session_on_map: bool,
+    pub restored_session_applied: std::collections::HashSet<u64>,
+    pub pending_restored_session: Vec<SavedWindowEntry>,
+    pub restore_session_started_at: Option<Instant>,
+    /// Compositor-level Contrast Adaptive Sharpening (CAS / FSR1-style upscale sharpness)
+    pub cas_sharpening_enabled: bool,
+    pub cas_sharpness: f32,
+    /// Protocol-aligned `wp_color_management_v1` color space & HDR tone-mapping state
+    pub color_mgmt: crate::color_mgmt::ColorManagementState,
+}
+
+pub fn background_frame_interval_ms(
+    is_active: bool,
+    has_fullscreen_occluder: bool,
+    game_mode: bool,
+) -> u32 {
+    if is_active {
+        0
+    } else if has_fullscreen_occluder {
+        200 // 5 FPS when completely occluded by a fullscreen app/game
+    } else if game_mode {
+        125 // 8 FPS during Game Mode
+    } else {
+        33 // 30 FPS cap for unfocused desktop windows
+    }
+}
+
+pub fn should_send_throttled_frame(
+    interval_ms: u32,
+    last_sent_ms: Option<u32>,
+    now_ms: u32,
+) -> bool {
+    if interval_ms == 0 {
+        return true;
+    }
+    match last_sent_ms {
+        None => true,
+        Some(prev) => now_ms.wrapping_sub(prev) >= interval_ms,
+    }
 }
 
 impl CortenCompositor {
@@ -422,16 +489,74 @@ impl CortenCompositor {
     pub fn start_gesture_kinetic(&mut self, initial_velocity: f64) {
         self.gesture_kinetic_active = true;
         self.gesture_kinetic_velocity = initial_velocity;
+        self.gesture_last_step = Some(Instant::now());
+    }
+
+    /// Returns vertical 1:1 gesture progress (`-1.0..=1.0`; positive = swipe up toward Overview).
+    pub fn gesture_vertical_progress(&self) -> f32 {
+        if !self.gesture_active {
+            return 0.0;
+        }
+        (-self.gesture_swipe_dy / 140.0).clamp(-1.0, 1.0) as f32
+    }
+
+    /// Smoothly ramps `snap_preview_alpha` toward `1.0` while `snap_preview` is visible.
+    pub fn step_snap_preview_alpha(&mut self) -> f32 {
+        let now = Instant::now();
+        let dt = match self.snap_preview_last_step {
+            Some(prev) => {
+                let elapsed = prev.elapsed().as_secs_f32();
+                if elapsed < 0.002 {
+                    0.0
+                } else {
+                    self.snap_preview_last_step = Some(now);
+                    elapsed.clamp(0.004, 0.05)
+                }
+            }
+            None => {
+                self.snap_preview_last_step = Some(now);
+                1.0 / 60.0
+            }
+        };
+        let target = if self.snap_preview.is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        if dt > 0.0 {
+            let factor = 1.0 - (-20.0 * dt).exp();
+            self.snap_preview_alpha += (target - self.snap_preview_alpha) * factor;
+            if (target - self.snap_preview_alpha).abs() < 0.01 {
+                self.snap_preview_alpha = target;
+            }
+        }
+        self.snap_preview_alpha
     }
 
     /// Step kinetic decay and spring restitution for 1:1 gesture transitions.
     /// Returns true if still animating.
     pub fn step_gesture_kinetic(&mut self) -> bool {
         if !self.gesture_kinetic_active {
+            self.gesture_last_step = None;
             return false;
         }
+        let now = Instant::now();
+        let dt = match self.gesture_last_step {
+            Some(prev) => {
+                let elapsed = prev.elapsed().as_secs_f64();
+                if elapsed < 0.002 {
+                    return true;
+                }
+                self.gesture_last_step = Some(now);
+                elapsed.clamp(0.004, 0.05)
+            }
+            None => {
+                self.gesture_last_step = Some(now);
+                1.0 / 60.0
+            }
+        };
         let (offset, velocity, active) =
-            step_kinetic_physics(self.gesture_swipe_dx, self.gesture_kinetic_velocity);
+            step_kinetic_physics_dt(self.gesture_swipe_dx, self.gesture_kinetic_velocity, dt);
         self.gesture_swipe_dx = offset;
         self.gesture_kinetic_velocity = velocity;
         self.gesture_kinetic_active = active;
@@ -485,6 +610,29 @@ impl CortenCompositor {
 
     pub fn set_night_light_enabled(&mut self, enabled: bool) {
         self.night_light_enabled = enabled;
+    }
+
+    /// Periodically re-evaluates automatic night-light schedule (every 60s) when enabled.
+    pub fn maybe_update_auto_night_light(&mut self) {
+        if !self.auto_night_light_enabled
+            || self.last_night_light_check.elapsed() < Duration::from_secs(60)
+        {
+            return;
+        }
+        self.last_night_light_check = Instant::now();
+        use chrono::Timelike;
+        let hour = chrono::Local::now().hour();
+        let cfg = corten_config::DisplaySettingsConfig {
+            night_light: self.night_light_enabled,
+            auto_night_light: true,
+            night_light_start_hour: self.night_light_start_hour,
+            night_light_end_hour: self.night_light_end_hour,
+            ..Default::default()
+        };
+        let target = cfg.is_night_light_active_at_hour(hour);
+        if self.night_light_enabled != target {
+            self.night_light_enabled = target;
+        }
     }
 
     pub fn create_output(
@@ -586,6 +734,17 @@ impl CortenCompositor {
             }
         }
         self.sync_ipc_snapshot();
+    }
+
+    pub fn active_workspace_for_output(&self, output: &Output) -> usize {
+        if output.name() == self.output.name() {
+            self.active_workspace
+        } else {
+            self.output_workspaces
+                .get(&output.name())
+                .copied()
+                .unwrap_or(self.active_workspace)
+        }
     }
 
     pub fn switch_workspace_on_output(&mut self, output_name: &str, workspace: usize) {
@@ -915,6 +1074,7 @@ impl CortenCompositor {
             guard.windows = windows;
             guard.output_active_workspaces = output_active_workspaces;
             guard.output_occupied_workspaces = output_occupied_workspaces;
+            guard.session_locked = self.session_locked;
             if let Some(ref tx) = self.event_broadcaster {
                 let active_id = self
                     .layout
@@ -945,6 +1105,8 @@ impl CortenCompositor {
         for layout in self.output_layouts.values_mut() {
             layout.remove_window(window);
         }
+        self.app_geometry_applied.remove(&wid);
+        self.restored_session_applied.remove(&wid);
         if !self.layout.windows().is_empty() || !self.layout.floating_windows().is_empty() {
             let _ = self.save_window_session_to_disk();
         }
@@ -1247,6 +1409,24 @@ impl CortenCompositor {
         let alpha_modifier_state = AlphaModifierState::new::<Self>(&dh);
         let content_type_state = ContentTypeState::new::<Self>(&dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
+        let security_context_state = smithay::wayland::security_context::SecurityContextState::new::<
+            Self,
+            _,
+        >(&dh, |client| {
+            client
+                .get_data::<crate::handlers::ClientState>()
+                .is_none_or(|d| d.security_context.is_none())
+        });
+        let xdg_dialog_state =
+            smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
+        let mut xdg_toplevel_icon_state =
+            smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager::new::<Self>(&dh);
+        for icon_size in [16, 24, 32, 48, 64] {
+            xdg_toplevel_icon_state.add_icon_size(icon_size);
+        }
+        let fifo_state = smithay::wayland::fifo::FifoManagerState::new::<Self>(&dh);
+        let commit_timing_state =
+            smithay::wayland::commit_timing::CommitTimingManagerState::new::<Self>(&dh);
         let screencopy_state = ScreencopyManagerState::new::<Self>(&dh);
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&dh);
         let xwayland_keyboard_grab_state = XWaylandKeyboardGrabState::new::<Self>(&dh);
@@ -1304,6 +1484,7 @@ impl CortenCompositor {
             windows: Vec::new(),
             output_active_workspaces: HashMap::new(),
             output_occupied_workspaces: HashMap::new(),
+            session_locked: false,
         }));
 
         Self {
@@ -1338,6 +1519,11 @@ impl CortenCompositor {
             presentation_state,
             alpha_modifier_state,
             content_type_state,
+            security_context_state,
+            xdg_dialog_state,
+            xdg_toplevel_icon_state,
+            fifo_state,
+            commit_timing_state,
             xdg_activation_state,
             text_input_state,
             idle_notifier_state,
@@ -1365,6 +1551,9 @@ impl CortenCompositor {
             output_layouts: HashMap::new(),
             output_workspaces: HashMap::new(),
             layout: LayoutManager::new(),
+            app_geometry_memory: load_app_geometries_from_disk(),
+            app_geometry_applied: std::collections::HashSet::new(),
+            monitor_profiles: load_monitor_profiles_from_disk(),
             active_workspace: 1,
             pre_show_desktop_workspace: None,
             ipc_snapshot,
@@ -1376,13 +1565,17 @@ impl CortenCompositor {
             gesture_swipe_dx: 0.0,
             gesture_swipe_dy: 0.0,
             gesture_samples: Vec::new(),
+            gesture_active: false,
             gesture_kinetic_active: false,
             gesture_kinetic_velocity: 0.0,
+            gesture_last_step: None,
             overview_mode: false,
             dragged_window: None,
             resized_window: None,
             split_drag: None,
             snap_preview: None,
+            snap_preview_alpha: 0.0,
+            snap_preview_last_step: None,
             snap_flyout_window: None,
             drag_split_target: None,
             selection_box: None,
@@ -1398,6 +1591,10 @@ impl CortenCompositor {
             suspend_requested: false,
             screen_asleep: false,
             night_light_enabled: false,
+            auto_night_light_enabled: false,
+            night_light_start_hour: 19,
+            night_light_end_hour: 7,
+            last_night_light_check: Instant::now(),
             vrr_enabled: false,
             allow_tearing: false,
             hdr_enabled: false,
@@ -1442,6 +1639,30 @@ impl CortenCompositor {
                 )
                 .map(|m| m.get().tablet_left_handed)
                 .unwrap_or(false),
+            diagnostic_hud_enabled: false,
+            hud_frame_times_ms: std::collections::VecDeque::with_capacity(60),
+            hud_last_frame_instant: None,
+            bg_frame_last_ms: HashMap::new(),
+            last_session_autosave: None,
+            restore_session_on_map: std::env::var("CORTEN_RESTORE_SESSION").as_deref() == Ok("1"),
+            restored_session_applied: std::collections::HashSet::new(),
+            pending_restored_session: if std::env::var("CORTEN_RESTORE_SESSION").as_deref()
+                == Ok("1")
+            {
+                load_window_session_from_disk()
+            } else {
+                Vec::new()
+            },
+            restore_session_started_at: if std::env::var("CORTEN_RESTORE_SESSION").as_deref()
+                == Ok("1")
+            {
+                Some(Instant::now())
+            } else {
+                None
+            },
+            cas_sharpening_enabled: false,
+            cas_sharpness: 0.65,
+            color_mgmt: crate::color_mgmt::ColorManagementState::default(),
         }
     }
 
@@ -1951,6 +2172,77 @@ impl CortenCompositor {
             "resume-wake" => {
                 self.handle_prepare_for_sleep(false);
             }
+            "toggle-diagnostic-hud" => {
+                self.diagnostic_hud_enabled = !self.diagnostic_hud_enabled;
+                let lang = crate::current_language();
+                let title = lang.tr_en("Diagnostic HUD", "Canlı Teşhis HUD");
+                let msg = if self.diagnostic_hud_enabled {
+                    lang.tr_en(
+                        "HUD Overlay Enabled (Super+Shift+F12)",
+                        "HUD Katmanı Açık (Super+Shift+F12)",
+                    )
+                } else {
+                    lang.tr_en("HUD Overlay Hidden", "HUD Katmanı Gizlendi")
+                };
+                crate::send_osd_notification("display", title, msg, 100);
+            }
+            "ask-selection" => {
+                std::thread::spawn(|| {
+                    let read_sel = |primary: bool| -> Option<String> {
+                        let mut cmd = std::process::Command::new("wl-paste");
+                        if primary {
+                            cmd.arg("--primary");
+                        }
+                        cmd.arg("--no-newline");
+                        let out = cmd.output().ok()?;
+                        if out.status.success() {
+                            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+                        } else {
+                            None
+                        }
+                    };
+                    let selected = read_sel(true)
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| read_sel(false));
+                    if let Some(prompt) = selected.as_deref().and_then(build_selection_ai_prompt) {
+                        let bin = resolve_corten_bin("corten-ai");
+                        let _ = std::process::Command::new(bin)
+                            .args(["--prompt", &prompt])
+                            .spawn();
+                    } else {
+                        let lang = crate::current_language();
+                        crate::send_osd_notification(
+                            "info",
+                            lang.tr_en("Select & Ask AI", "Seç ve AI'a Sor"),
+                            lang.tr_en(
+                                "Copy or select text first, then press Super+Shift+A",
+                                "Önce metin seçin veya kopyalayın, ardından Super+Shift+A basın",
+                            ),
+                            100,
+                        );
+                    }
+                });
+            }
+            "toggle-cas-sharpening" => {
+                self.cas_sharpening_enabled = !self.cas_sharpening_enabled;
+                let lang = crate::current_language();
+                crate::send_osd_notification(
+                    "display",
+                    lang.tr_en("CAS Upscale Sharpening", "CAS Keskinleştirme"),
+                    if self.cas_sharpening_enabled {
+                        lang.tr_en(
+                            "Contrast Adaptive Sharpening Enabled",
+                            "Kontrast Uyumlu Keskinleştirme Açık",
+                        )
+                    } else {
+                        lang.tr_en(
+                            "Contrast Adaptive Sharpening Off",
+                            "Kontrast Uyumlu Keskinleştirme Kapalı",
+                        )
+                    },
+                    100,
+                );
+            }
             _ => {
                 tracing::debug!("Compositor: unhandled custom action '{}'", action);
             }
@@ -2060,6 +2352,455 @@ impl CortenCompositor {
             }
         }
         restored
+    }
+
+    /// Saves a floating window's latest position and dimensions by `app_id` so the app
+    /// reopens in the same spot and size next time.
+    pub fn remember_window_geometry_for_window(&mut self, window: &Window) {
+        let wid = crate::layout::window_stable_id(window);
+        self.app_geometry_applied.remove(&wid);
+        let geo = self.layout.floating_geometry(window).or_else(|| {
+            self.output_layouts
+                .values()
+                .find_map(|l| l.floating_geometry(window))
+        });
+        let Some(rect) = geo else {
+            return;
+        };
+        if rect.size.w < 160 || rect.size.h < 120 {
+            return;
+        }
+        let (app_id, _) = crate::layout::window_metadata(window);
+        let key = app_id.trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        self.app_geometry_memory.insert(
+            key,
+            SavedAppGeometry {
+                x: rect.loc.x,
+                y: rect.loc.y,
+                width: rect.size.w,
+                height: rect.size.h,
+            },
+        );
+        let _ = save_app_geometries_to_disk(&self.app_geometry_memory);
+    }
+
+    /// Returns any remembered floating geometry for `window`, clamped inside `usable_area`.
+    /// Marks `wid` in `app_geometry_applied` so user moves/resizes are never overwritten later.
+    pub fn recall_app_geometry_for_window(
+        &mut self,
+        window: &Window,
+        usable_area: Rectangle<i32, smithay::utils::Logical>,
+    ) -> Option<Rectangle<i32, smithay::utils::Logical>> {
+        let wid = crate::layout::window_stable_id(window);
+        if self.app_geometry_applied.contains(&wid) {
+            return None;
+        }
+        let (app_id, _) = crate::layout::window_metadata(window);
+        let key = app_id.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let saved = self.app_geometry_memory.get(key)?.clone();
+        self.app_geometry_applied.insert(wid);
+        Some(clamp_recalled_geometry(&saved, usable_area))
+    }
+
+    /// Saves `~/.config/corten/window_session.tsv` with a 2-second throttle so
+    /// workspace/geometry state stays fresh after unexpected crashes without disk churn.
+    pub fn maybe_autosave_window_session(&mut self) {
+        // Do not overwrite the crash-recovery session file with a single initial window
+        // while remaining restored apps are still mapping during the grace period.
+        if self.restore_session_on_map
+            && !self.pending_restored_session.is_empty()
+            && self
+                .restore_session_started_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+        {
+            return;
+        }
+        let now = Instant::now();
+        if should_autosave_session(self.last_session_autosave, now) {
+            self.last_session_autosave = Some(now);
+            let _ = self.save_window_session_to_disk();
+        }
+    }
+
+    /// When running after a crash recovery (`CORTEN_RESTORE_SESSION=1`), restores
+    /// workspace and floating geometry once per newly mapped window.
+    pub fn apply_restored_session_for_window(&mut self, window: &Window) -> bool {
+        if !self.restore_session_on_map {
+            return false;
+        }
+        let wid = crate::layout::window_stable_id(window);
+        if self.restored_session_applied.contains(&wid) {
+            return false;
+        }
+        let (app_id, _) = crate::layout::window_metadata(window);
+        let key = app_id.trim();
+        if key.is_empty() {
+            return false;
+        }
+        self.restored_session_applied.insert(wid);
+        let Some(pos) = self
+            .pending_restored_session
+            .iter()
+            .position(|e| e.app_id == key)
+        else {
+            return false;
+        };
+        let entry = self.pending_restored_session.remove(pos);
+        if entry.is_floating {
+            let usable = self.usable_area_for_window(window);
+            let rect = clamp_recalled_geometry(
+                &SavedAppGeometry {
+                    x: entry.x,
+                    y: entry.y,
+                    width: entry.width,
+                    height: entry.height,
+                },
+                usable,
+            );
+            self.layout.set_floating_geometry(window, rect);
+            crate::layout::configure_window_geometry(window, rect);
+        }
+        if (1..=9).contains(&entry.workspace) {
+            let prev = self.layout.active_window().cloned();
+            self.layout.set_active_window(window);
+            let _ = self.layout.move_active_to_workspace(entry.workspace);
+            if let Some(p) = prev {
+                self.layout.set_active_window(&p);
+            }
+        }
+        true
+    }
+}
+
+pub fn should_autosave_session(last_saved: Option<Instant>, now: Instant) -> bool {
+    last_saved.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(2))
+}
+
+pub fn build_selection_ai_prompt(selected: &str) -> Option<String> {
+    let trimmed = selected.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let snippet: String = trimmed.chars().take(2000).collect();
+    Some(format!(
+        "Analyze the user's selected text/error/code below. Explain what it means, translate if needed, and suggest concrete solutions if it is an error or code:\n\n```\n{snippet}\n```"
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedAppGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+pub fn app_geometry_file_path() -> std::path::PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|_| std::path::PathBuf::from("/tmp"));
+    base.join("corten").join("app_geometry.tsv")
+}
+
+pub fn clamp_recalled_geometry(
+    saved: &SavedAppGeometry,
+    usable_area: Rectangle<i32, smithay::utils::Logical>,
+) -> Rectangle<i32, smithay::utils::Logical> {
+    let max_w = usable_area.size.w.max(200);
+    let max_h = usable_area.size.h.max(160);
+    let w = saved.width.clamp(160, max_w);
+    let h = saved.height.clamp(120, max_h);
+    let max_x = (usable_area.loc.x + usable_area.size.w - w).max(usable_area.loc.x);
+    let max_y = (usable_area.loc.y + usable_area.size.h - h).max(usable_area.loc.y);
+    let x = saved.x.clamp(usable_area.loc.x, max_x);
+    let y = saved.y.clamp(usable_area.loc.y, max_y);
+    Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+}
+
+pub fn serialize_app_geometries(map: &HashMap<String, SavedAppGeometry>) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    let mut out = String::new();
+    for app_id in keys {
+        if let Some(g) = map.get(app_id) {
+            let safe_app = app_id.replace(['\t', '\n'], " ");
+            out.push_str(&format!(
+                "{safe_app}\t{}\t{}\t{}\t{}\n",
+                g.x, g.y, g.width, g.height
+            ));
+        }
+    }
+    out
+}
+
+pub fn parse_app_geometries(content: &str) -> HashMap<String, SavedAppGeometry> {
+    let mut map = HashMap::new();
+    for line in content.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() == 5
+            && let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
+                parts[1].parse::<i32>(),
+                parts[2].parse::<i32>(),
+                parts[3].parse::<i32>(),
+                parts[4].parse::<i32>(),
+            )
+            && !parts[0].trim().is_empty()
+        {
+            map.insert(
+                parts[0].trim().to_string(),
+                SavedAppGeometry {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            );
+        }
+    }
+    map
+}
+
+pub fn load_app_geometries_from_disk() -> HashMap<String, SavedAppGeometry> {
+    let path = app_geometry_file_path();
+    std::fs::read_to_string(path)
+        .map(|s| parse_app_geometries(&s))
+        .unwrap_or_default()
+}
+
+pub fn save_app_geometries_to_disk(map: &HashMap<String, SavedAppGeometry>) -> std::io::Result<()> {
+    let path = app_geometry_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, serialize_app_geometries(map))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedMonitorProfile {
+    pub topology_key: String,
+    pub primary_scale_pct: u32,
+    pub secondary_scale_pct: u32,
+    pub arrangement: String,
+    pub offset_y: i32,
+}
+
+pub fn monitor_topology_key(output_names: &[String]) -> String {
+    let mut names: Vec<String> = output_names
+        .iter()
+        .map(|s| s.trim().replace(['\t', '\n', '\r'], ""))
+        .filter(|s| !s.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names.join("+")
+}
+
+fn monitor_profiles_file_path() -> std::path::PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|_| std::path::PathBuf::from("/tmp"));
+    base.join("corten").join("monitor_profiles.tsv")
+}
+
+pub fn serialize_monitor_profiles_tsv(map: &HashMap<String, SavedMonitorProfile>) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    let mut out = String::new();
+    for key in keys {
+        if let Some(p) = map.get(key) {
+            let safe_key = p.topology_key.replace(['\t', '\n', '\r'], "");
+            let safe_arr = p.arrangement.replace(['\t', '\n', '\r'], "");
+            if !safe_key.is_empty() {
+                out.push_str(&format!(
+                    "{safe_key}\t{}\t{}\t{safe_arr}\t{}\n",
+                    p.primary_scale_pct.clamp(50, 400),
+                    p.secondary_scale_pct.clamp(50, 400),
+                    p.offset_y
+                ));
+            }
+        }
+    }
+    out
+}
+
+pub fn parse_monitor_profiles_tsv(content: &str) -> HashMap<String, SavedMonitorProfile> {
+    let mut map = HashMap::new();
+    for line in content.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() == 5
+            && !parts[0].trim().is_empty()
+            && let (Ok(p_scale), Ok(s_scale), Ok(offset_y)) = (
+                parts[1].parse::<u32>(),
+                parts[2].parse::<u32>(),
+                parts[4].parse::<i32>(),
+            )
+        {
+            let topology_key = parts[0].trim().to_string();
+            let arrangement = if parts[3].trim().is_empty() {
+                "extend-right".to_string()
+            } else {
+                parts[3].trim().to_string()
+            };
+            map.insert(
+                topology_key.clone(),
+                SavedMonitorProfile {
+                    topology_key,
+                    primary_scale_pct: p_scale.clamp(50, 400),
+                    secondary_scale_pct: s_scale.clamp(50, 400),
+                    arrangement,
+                    offset_y,
+                },
+            );
+        }
+    }
+    map
+}
+
+pub fn load_monitor_profiles_from_disk() -> HashMap<String, SavedMonitorProfile> {
+    let path = monitor_profiles_file_path();
+    std::fs::read_to_string(path)
+        .map(|s| parse_monitor_profiles_tsv(&s))
+        .unwrap_or_default()
+}
+
+pub fn save_monitor_profiles_to_disk(
+    map: &HashMap<String, SavedMonitorProfile>,
+) -> std::io::Result<()> {
+    let path = monitor_profiles_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, serialize_monitor_profiles_tsv(map))
+}
+
+impl CortenCompositor {
+    pub fn current_topology_key(&self) -> String {
+        let mut names = Vec::with_capacity(self.additional_outputs.len() + 1);
+        names.push(self.output.name());
+        for out in &self.additional_outputs {
+            names.push(out.name());
+        }
+        monitor_topology_key(&names)
+    }
+
+    pub fn save_current_monitor_profile(&mut self, cfg: &corten_config::DisplaySettingsConfig) {
+        let key = self.current_topology_key();
+        if key.is_empty() {
+            return;
+        }
+        let profile = SavedMonitorProfile {
+            topology_key: key.clone(),
+            primary_scale_pct: cfg.scale_pct.clamp(50, 400),
+            secondary_scale_pct: cfg.secondary_scale_pct.clamp(50, 400),
+            arrangement: cfg.arrangement.clone(),
+            offset_y: cfg.offset_y,
+        };
+        if self.monitor_profiles.get(&key) == Some(&profile) {
+            return;
+        }
+        self.monitor_profiles.insert(key, profile);
+        let _ = save_monitor_profiles_to_disk(&self.monitor_profiles);
+    }
+
+    pub fn recall_monitor_profile_for_current_topology(&self) -> Option<SavedMonitorProfile> {
+        let key = self.current_topology_key();
+        self.monitor_profiles.get(&key).cloned()
+    }
+
+    pub fn record_frame_time(&mut self) {
+        let now = Instant::now();
+        if let Some(prev) = self.hud_last_frame_instant {
+            let ms = (now.duration_since(prev).as_secs_f32() * 1000.0).clamp(0.1, 250.0);
+            if self.hud_frame_times_ms.len() >= 60 {
+                self.hud_frame_times_ms.pop_front();
+            }
+            self.hud_frame_times_ms.push_back(ms);
+        }
+        self.hud_last_frame_instant = Some(now);
+    }
+
+    pub fn diagnostic_hud_fps_and_frametime(&self) -> (f32, f32) {
+        if self.hud_frame_times_ms.is_empty() {
+            return (0.0, 0.0);
+        }
+        let sum: f32 = self.hud_frame_times_ms.iter().copied().sum();
+        let avg_ms = sum / self.hud_frame_times_ms.len() as f32;
+        let fps = if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 };
+        (fps, avg_ms)
+    }
+
+    pub fn format_diagnostic_hud_lines(&self) -> Vec<String> {
+        let (fps, avg_ms) = self.diagnostic_hud_fps_and_frametime();
+        let scanout = if self.last_frame_direct_scanout {
+            "ZERO-COPY"
+        } else {
+            "COMPOSITED"
+        };
+        let hz = self
+            .output
+            .current_mode()
+            .map(|m| (m.refresh as f32) / 1000.0)
+            .unwrap_or(60.0);
+        let vrr = if self.vrr_enabled { "ON" } else { "OFF" };
+
+        let (focus_label, focus_proto) = if let Some(win) = self.layout.active_window() {
+            let (app_id, title) = crate::layout::window_metadata(win);
+            let raw = if !app_id.trim().is_empty() {
+                app_id.trim().to_string()
+            } else if !title.trim().is_empty() {
+                title.trim().to_string()
+            } else {
+                "Window".to_string()
+            };
+            let trimmed: String = raw.chars().take(22).collect();
+            let proto = if win.x11_surface().is_some() {
+                "XWayland"
+            } else {
+                "Wayland"
+            };
+            (trimmed, proto)
+        } else {
+            ("Desktop".to_string(), "Wayland")
+        };
+
+        let gm = if self.game_mode { "ON" } else { "OFF" };
+        let tearing = if self.allow_tearing { "ON" } else { "OFF" };
+
+        vec![
+            format!("CORTEN HUD  •  {fps:.0} FPS ({avg_ms:.1} ms)"),
+            format!("SCANOUT: {scanout}  •  VRR: {vrr} ({hz:.0}Hz)"),
+            format!("FOCUS: {focus_label} [{focus_proto}]"),
+            format!("GAME MODE: {gm}  •  TEARING: {tearing}"),
+        ]
+    }
+
+    pub fn should_send_window_frame(
+        &mut self,
+        win_id: u64,
+        is_active: bool,
+        has_fullscreen_occluder: bool,
+        now_ms: u32,
+    ) -> bool {
+        let interval =
+            background_frame_interval_ms(is_active, has_fullscreen_occluder, self.game_mode);
+        let prev = self.bg_frame_last_ms.get(&win_id).copied();
+        if should_send_throttled_frame(interval, prev, now_ms) {
+            if self.bg_frame_last_ms.len() > 256 {
+                self.bg_frame_last_ms.clear();
+            }
+            self.bg_frame_last_ms.insert(win_id, now_ms);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -2350,18 +3091,33 @@ pub fn calculate_gesture_velocity(samples: &[(u64, f64, f64)]) -> (f64, f64) {
     (sum_dx / dt_sec, sum_dy / dt_sec)
 }
 
-/// Steps kinetic offset and velocity with spring dampening and friction.
+/// Steps kinetic offset and velocity with dt-driven 2nd-order spring restitution.
 /// Returns (new_offset, new_velocity, is_still_active).
-pub fn step_kinetic_physics(mut offset: f64, mut velocity: f64) -> (f64, f64, bool) {
-    offset += velocity * 0.016;
-    velocity *= 0.82;
-    offset *= 0.76;
+pub fn step_kinetic_physics_dt(offset: f64, velocity: f64, dt_secs: f64) -> (f64, f64, bool) {
+    let dt = dt_secs.clamp(0.0, 0.05);
+    let stiffness = 380.0_f64;
+    let damping = 38.0_f64;
+    let substeps = if dt > 0.012 { 2 } else { 1 };
+    let sub_dt = dt / substeps as f64;
+    let mut off = offset;
+    let mut vel = velocity;
+    for _ in 0..substeps {
+        let accel = -off * stiffness - vel * damping;
+        vel += accel * sub_dt;
+        off += vel * sub_dt;
+    }
 
-    if offset.abs() < 0.5 && velocity.abs() < 8.0 {
+    if off.abs() < 0.5 && vel.abs() < 8.0 {
         (0.0, 0.0, false)
     } else {
-        (offset, velocity, true)
+        (off, vel, true)
     }
+}
+
+/// Fixed 60Hz wrapper kept for unit test parity.
+#[allow(dead_code)]
+pub fn step_kinetic_physics(offset: f64, velocity: f64) -> (f64, f64, bool) {
+    step_kinetic_physics_dt(offset, velocity, 1.0 / 60.0)
 }
 
 #[cfg(test)]
@@ -2578,5 +3334,190 @@ mod tests {
         assert!(!CortenCompositor::is_known_game_app_id("corten-files"));
         assert!(!CortenCompositor::is_known_game_app_id("firefox"));
         assert!(!CortenCompositor::is_known_game_app_id(""));
+    }
+
+    #[test]
+    fn test_app_geometry_memory_roundtrip_and_clamping() {
+        let mut map = HashMap::new();
+        map.insert(
+            "firefox".to_string(),
+            super::SavedAppGeometry {
+                x: 2400,
+                y: 120,
+                width: 1100,
+                height: 760,
+            },
+        );
+        let encoded = super::serialize_app_geometries(&map);
+        let decoded = super::parse_app_geometries(&encoded);
+        let saved = decoded.get("firefox").expect("firefox geometry decoded");
+        assert_eq!(saved.width, 1100);
+
+        // When external monitor disconnects and only a 1280x720 laptop screen remains,
+        // recalled geometry must stay strictly inside usable bounds.
+        let usable = Rectangle::new(Point::from((0, 0)), Size::from((1280, 720)));
+        let clamped = super::clamp_recalled_geometry(saved, usable);
+        assert_eq!(clamped.size.w, 1100);
+        assert_eq!(clamped.size.h, 720);
+        assert!(clamped.loc.x + clamped.size.w <= 1280);
+        assert!(clamped.loc.y + clamped.size.h <= 720);
+    }
+
+    #[test]
+    fn test_monitor_topology_key_order_independent_and_dedup() {
+        let docked_a = vec!["HDMI-A-1".to_string(), "eDP-1".to_string()];
+        let docked_b = vec![
+            "eDP-1".to_string(),
+            "HDMI-A-1".to_string(),
+            "eDP-1".to_string(),
+        ];
+        assert_eq!(
+            super::monitor_topology_key(&docked_a),
+            super::monitor_topology_key(&docked_b)
+        );
+        assert_eq!(super::monitor_topology_key(&docked_a), "HDMI-A-1+eDP-1");
+        assert_eq!(super::monitor_topology_key(&["eDP-1".into()]), "eDP-1");
+    }
+
+    #[test]
+    fn test_monitor_profiles_tsv_roundtrip_and_clamping() {
+        let mut map = HashMap::new();
+        map.insert(
+            "DP-1+eDP-1".to_string(),
+            super::SavedMonitorProfile {
+                topology_key: "DP-1+eDP-1".to_string(),
+                primary_scale_pct: 125,
+                secondary_scale_pct: 100,
+                arrangement: "extend-left".to_string(),
+                offset_y: -120,
+            },
+        );
+        map.insert(
+            "eDP-1".to_string(),
+            super::SavedMonitorProfile {
+                topology_key: "eDP-1".to_string(),
+                primary_scale_pct: 150,
+                secondary_scale_pct: 100,
+                arrangement: "extend-right".to_string(),
+                offset_y: 0,
+            },
+        );
+
+        let serialized = super::serialize_monitor_profiles_tsv(&map);
+        let parsed = super::parse_monitor_profiles_tsv(&serialized);
+        let docked = parsed.get("DP-1+eDP-1").expect("docked profile parsed");
+        assert_eq!(docked.primary_scale_pct, 125);
+        assert_eq!(docked.arrangement, "extend-left");
+        assert_eq!(docked.offset_y, -120);
+
+        let undocked = parsed.get("eDP-1").expect("undocked profile parsed");
+        assert_eq!(undocked.primary_scale_pct, 150);
+
+        // Out-of-bounds scale values are clamped safely
+        let bad = super::parse_monitor_profiles_tsv("eDP-1\t999\t10\t\t40\n");
+        let fixed = bad.get("eDP-1").expect("clamped entry");
+        assert_eq!(fixed.primary_scale_pct, 400);
+        assert_eq!(fixed.secondary_scale_pct, 50);
+        assert_eq!(fixed.arrangement, "extend-right");
+        assert_eq!(fixed.offset_y, 40);
+    }
+
+    #[test]
+    fn test_diagnostic_hud_toggle_and_lines() {
+        let mut display = Display::<CortenCompositor>::new().unwrap();
+        let mut state = CortenCompositor::new(&mut display, Size::from((1920, 1080)));
+        state.output.change_current_state(
+            Some(smithay::output::Mode {
+                size: Size::from((1920, 1080)),
+                refresh: 120_000,
+            }),
+            None,
+            None,
+            None,
+        );
+        assert!(!state.diagnostic_hud_enabled);
+
+        state.handle_custom_action("toggle-diagnostic-hud");
+        assert!(state.diagnostic_hud_enabled);
+
+        state.hud_frame_times_ms.push_back(10.0);
+        state.hud_frame_times_ms.push_back(10.0);
+        let (fps, ms) = state.diagnostic_hud_fps_and_frametime();
+        assert!((fps - 100.0).abs() < 0.1);
+        assert!((ms - 10.0).abs() < 0.01);
+
+        let lines = state.format_diagnostic_hud_lines();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].contains("100 FPS"));
+        assert!(lines[1].contains("120Hz"));
+        assert!(lines[2].contains("FOCUS:"));
+        assert!(lines[3].contains("GAME MODE:"));
+    }
+
+    #[test]
+    fn test_background_frame_throttling_tiers_and_gating() {
+        assert_eq!(super::background_frame_interval_ms(true, true, true), 0);
+        assert_eq!(super::background_frame_interval_ms(false, true, false), 200);
+        assert_eq!(super::background_frame_interval_ms(false, false, true), 125);
+        assert_eq!(super::background_frame_interval_ms(false, false, false), 33);
+
+        // Active window never throttles
+        assert!(super::should_send_throttled_frame(0, Some(1000), 1001));
+        // Background occluded window throttled until 200ms elapses
+        assert!(super::should_send_throttled_frame(200, None, 1000));
+        assert!(!super::should_send_throttled_frame(200, Some(1000), 1150));
+        assert!(super::should_send_throttled_frame(200, Some(1000), 1200));
+    }
+
+    #[test]
+    fn test_should_autosave_session_respects_two_second_throttle() {
+        let t0 = Instant::now();
+        assert!(super::should_autosave_session(None, t0));
+        assert!(!super::should_autosave_session(
+            Some(t0),
+            t0 + Duration::from_millis(1200)
+        ));
+        assert!(super::should_autosave_session(
+            Some(t0),
+            t0 + Duration::from_secs(2)
+        ));
+    }
+
+    #[test]
+    fn test_build_selection_ai_prompt() {
+        assert_eq!(super::build_selection_ai_prompt("   \n\t "), None);
+        let prompt = super::build_selection_ai_prompt("  error[E0599]: missing method  ")
+            .expect("non-empty prompt");
+        assert!(prompt.contains("error[E0599]: missing method"));
+    }
+
+    #[test]
+    fn test_headless_compositor_startup_and_client_connection() {
+        let mut display: Display<CortenCompositor> =
+            Display::new().expect("create headless Wayland display");
+        let mut state = CortenCompositor::new(&mut display, Size::from((1920, 1080)));
+        assert_eq!(state.active_workspace, 1);
+        assert!(!state.session_locked);
+
+        let (server_sock, _client_sock) =
+            std::os::unix::net::UnixStream::pair().expect("unix stream pair");
+        let _client = display
+            .handle()
+            .insert_client(
+                server_sock,
+                Arc::new(crate::handlers::ClientState::default()),
+            )
+            .expect("insert Wayland client");
+
+        display.dispatch_clients(&mut state).unwrap();
+        display.flush_clients().unwrap();
+
+        state.switch_workspace(3);
+        state.session_locked = true;
+        state.sync_ipc_snapshot();
+
+        let snap = state.ipc_snapshot.read().unwrap();
+        assert_eq!(snap.active_workspace, 3);
+        assert!(snap.session_locked);
     }
 }

@@ -24,8 +24,6 @@ pub struct InnerState {
     pub metadata_store: HashMap<usize, HashMap<String, String>>,
     pub inverted_index: HashMap<String, HashMap<String, HashSet<usize>>>,
     pub tombstone_ids: HashSet<usize>,
-    /// Multi-neighbor small-world adjacency list (node index -> neighbor indices)
-    pub hnsw_neighbors: Vec<Vec<usize>>,
 }
 
 impl InnerState {
@@ -155,39 +153,6 @@ impl VectorIndex {
         }
     }
 
-    /// Builds the Small-World Navigable Graph (`M = 16` nearest neighbors per node) using Rayon
-    pub fn build_hnsw_index(&self) -> Result<(), String> {
-        let mut state = self.state.write().map_err(|_| "Lock poisoned")?;
-
-        if state.raw_vectors.is_empty() {
-            return Err("No data to index.".into());
-        }
-
-        let n = state.raw_vectors.len();
-        let m_neighbors = 16.min(n.saturating_sub(1));
-        let vectors = &state.raw_vectors;
-
-        let neighbors: Vec<Vec<usize>> = (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let pt = &vectors[i];
-                let mut dists: Vec<(usize, f32)> = (0..n)
-                    .filter(|&j| j != i)
-                    .map(|j| (j, pt.distance(&vectors[j])))
-                    .collect();
-                dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                dists
-                    .into_iter()
-                    .take(m_neighbors)
-                    .map(|(j, _)| j)
-                    .collect()
-            })
-            .collect();
-
-        state.hnsw_neighbors = neighbors;
-        Ok(())
-    }
-
     pub fn vacuum(&self) -> usize {
         let Ok(mut state) = self.state.write() else {
             return 0;
@@ -215,7 +180,6 @@ impl VectorIndex {
         state.tombstone_ids.clear();
         drop(state);
 
-        let _ = self.build_hnsw_index();
         purged_count
     }
 
@@ -243,7 +207,6 @@ impl VectorIndex {
     ) -> Result<bool, String> {
         self.delete_id(id);
         self.add_vector(id, new_vector, new_metadata);
-        let _ = self.build_hnsw_index();
         Ok(true)
     }
 
@@ -416,20 +379,7 @@ impl VectorIndex {
                             vector,
                             metadata,
                         } => {
-                            state.raw_vectors.push(VectorPoint(vector));
-                            state.ids.push(id);
-                            state.metadata_store.insert(id, metadata.clone());
-
-                            for (k, v) in &metadata {
-                                state
-                                    .inverted_index
-                                    .entry(k.clone())
-                                    .or_default()
-                                    .entry(v.clone())
-                                    .or_default()
-                                    .insert(id);
-                            }
-                            state.tombstone_ids.remove(&id);
+                            state.upsert_vector(id, vector, metadata);
                         }
                         WalEntry::Delete { id } => {
                             if let Some(meta) = state.metadata_store.remove(&id) {

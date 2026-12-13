@@ -6,11 +6,20 @@
 
 set -euo pipefail
 
-echo "==> Building Corten Desktop Environment (Release Profile)..."
-if [[ "${CORTEN_ENABLE_CAPTURE:-0}" == "1" ]]; then
-    cargo build --release --features corten-capture-session/ffmpeg
+if [[ "${CORTEN_FORCE_BUILD:-0}" == "1" || ! -x "target/release/corten-compositor" ]]; then
+    if [[ "${EUID}" -eq 0 ]]; then
+        echo "Error: release binaries not found in target/release/." >&2
+        echo "Please run 'cargo build --release --workspace' as your normal user before running 'sudo ./install.sh'." >&2
+        exit 1
+    fi
+    echo "==> Building Corten Desktop Environment (Release Profile)..."
+    if [[ "${CORTEN_ENABLE_CAPTURE:-0}" == "1" ]]; then
+        cargo build --release --workspace --features corten-capture-session/ffmpeg
+    else
+        cargo build --release --workspace
+    fi
 else
-    cargo build --release
+    echo "==> Using existing release binaries from target/release/..."
 fi
 
 PREFIX="${PREFIX:-/usr/local}"
@@ -47,28 +56,7 @@ if [[ "${CORTEN_ENABLE_CAPTURE:-0}" == "1" ]]; then
 fi
 
 echo "==> Installing corten-terminal wrapper to ${BIN_DIR}/corten-terminal..."
-sudo tee "${BIN_DIR}/corten-terminal" > /dev/null << 'EOF'
-#!/usr/bin/env sh
-# Corten Desktop unified terminal launcher
-if command -v foot >/dev/null 2>&1; then
-    exec foot --app-id=corten-terminal "$@"
-elif command -v alacritty >/dev/null 2>&1; then
-    exec alacritty --class corten-terminal,corten-terminal "$@"
-elif command -v kitty >/dev/null 2>&1; then
-    exec kitty --class corten-terminal "$@"
-elif command -v wezterm >/dev/null 2>&1; then
-    exec wezterm start --class corten-terminal "$@"
-elif command -v ghostty >/dev/null 2>&1; then
-    exec ghostty --class=corten-terminal "$@"
-elif command -v konsole >/dev/null 2>&1; then
-    exec konsole "$@"
-elif command -v gnome-terminal >/dev/null 2>&1; then
-    exec gnome-terminal "$@"
-else
-    exec xterm "$@"
-fi
-EOF
-sudo chmod 755 "${BIN_DIR}/corten-terminal"
+sudo install -m 755 scripts/corten-terminal "${BIN_DIR}/corten-terminal"
 if [[ -f scripts/corten-enable-greeter ]]; then
     sudo install -m 755 scripts/corten-enable-greeter "${BIN_DIR}/corten-enable-greeter"
 fi
@@ -98,7 +86,7 @@ sudo install -d /usr/share/xdg-desktop-portal/portals
 sudo tee /usr/share/xdg-desktop-portal/portals/corten.portal > /dev/null << 'EOF'
 [portal]
 DBusName=org.freedesktop.impl.portal.desktop.corten
-Interfaces=org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.Settings;org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.RemoteDesktop;org.freedesktop.impl.portal.InputCapture;
+Interfaces=org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.Settings;
 UseIn=Corten;corten;
 EOF
 sudo install -d /usr/share/dbus-1/services
@@ -120,10 +108,12 @@ account include login
 EOF
 fi
 
-echo "==> Installing optional systemd user service..."
+echo "==> Installing optional systemd user services..."
 sudo install -d "${SYSTEMD_USER_DIR}"
 sudo install -m 644 systemd/corten-session.service "${SYSTEMD_USER_DIR}/corten-session.service"
 sudo install -m 644 systemd/corten-aura.service "${SYSTEMD_USER_DIR}/corten-aura.service"
+sudo install -m 644 systemd/corten-update.service "${SYSTEMD_USER_DIR}/corten-update.service"
+sudo install -m 644 systemd/corten-update.timer "${SYSTEMD_USER_DIR}/corten-update.timer"
 if [[ "${CORTEN_ENABLE_CAPTURE:-0}" == "1" ]]; then
     sudo install -m 644 systemd/corten-capture.service "${SYSTEMD_USER_DIR}/corten-capture.service"
     sudo sed -i '/Environment=XDG_SESSION_TYPE=wayland/a Environment=CORTEN_ENABLE_CAPTURE=1' \
@@ -134,6 +124,8 @@ if [[ "${PREFIX}" != "/usr/local" ]]; then
         "${SYSTEMD_USER_DIR}/corten-session.service"
     sudo sed -i "s#^ExecStart=.*#ExecStart=${BIN_DIR}/corten-ai --daemon#" \
         "${SYSTEMD_USER_DIR}/corten-aura.service"
+    sudo sed -i "s#^ExecStart=.*#ExecStart=${BIN_DIR}/corten-update check#" \
+        "${SYSTEMD_USER_DIR}/corten-update.service"
 fi
 
 echo "==> Installing Wayland session entry..."
@@ -154,53 +146,15 @@ fi
 
 echo "==> Installing desktop files for applications..."
 sudo install -d "${APPLICATIONS_DIR}"
-sudo tee "${APPLICATIONS_DIR}/corten-settings.desktop" > /dev/null << 'EOF'
-[Desktop Entry]
-Name=Corten Settings
-Comment=System and Desktop configuration for Corten
-Exec=corten-settings
-Icon=preferences-system
-Terminal=false
-Type=Application
-Categories=Settings;DesktopSettings;
-EOF
-
-sudo tee "${APPLICATIONS_DIR}/corten-files.desktop" > /dev/null << 'EOF'
-[Desktop Entry]
-Name=Corten Files
-Comment=Modern Pure Rust File Manager
-Exec=corten-files
-Icon=system-file-manager
-Terminal=false
-Type=Application
-Categories=System;FileManager;Utility;
-EOF
-
-sudo tee "${APPLICATIONS_DIR}/corten-monitor.desktop" > /dev/null << 'EOF'
-[Desktop Entry]
-Name=Corten Monitor
-Comment=Hardware, Network and Process Monitor
-Exec=corten-monitor
-Icon=utilities-system-monitor
-Terminal=false
-Type=Application
-Categories=System;Monitor;
-EOF
-
-sudo tee "${APPLICATIONS_DIR}/corten-ai.desktop" > /dev/null << 'EOF'
-[Desktop Entry]
-Name=Corten AI
-Comment=Local AI Assistant HUD
-Exec=corten-ai
-Icon=help-browser
-Terminal=false
-Type=Application
-Categories=Utility;
-EOF
+for desk in assets/applications/*.desktop; do
+    if [[ -f "${desk}" ]]; then
+        sudo install -m 644 "${desk}" "${APPLICATIONS_DIR}/$(basename "${desk}")"
+    fi
+done
 
 echo "==> Corten Desktop Environment installed successfully!"
 if [[ -t 0 && -x "${BIN_DIR}/corten-enable-greeter" ]]; then
-    read -r -p "Corten Greeter (greetd) giriş ekranı otomatik kurulup etkinleştirilsin mi? [E/h]: " enable_greeter
+    read -r -p "Enable Corten Greeter (greetd) login screen automatically? [Y/n]: " enable_greeter
     if [[ -z "${enable_greeter}" || "${enable_greeter}" =~ ^[EeYy]$ ]]; then
         sudo "${BIN_DIR}/corten-enable-greeter"
     fi

@@ -247,19 +247,7 @@ pub fn format_unix_mode(mode: u32, is_dir: bool, is_symlink: bool) -> String {
 }
 
 pub fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if (bytes as f64) < MB {
-        format!("{:.1} KB", bytes as f64 / KB)
-    } else if (bytes as f64) < GB {
-        format!("{:.1} MB", bytes as f64 / MB)
-    } else {
-        format!("{:.2} GB", bytes as f64 / GB)
-    }
+    corten_config::format_bytes(bytes)
 }
 
 pub fn format_relative_time(modified_secs: u64, lang: Language) -> String {
@@ -471,6 +459,176 @@ pub fn sibling_directories(dir: &Path, show_hidden: bool) -> Vec<(String, PathBu
     dirs.sort_by_key(|a| a.0.to_lowercase());
     dirs.truncate(18);
     dirs
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitFileStatus {
+    Modified,
+    Added,
+    Untracked,
+    Deleted,
+    Renamed,
+    Conflict,
+}
+
+impl GitFileStatus {
+    pub fn badge_letter(self) -> &'static str {
+        match self {
+            Self::Modified => "M",
+            Self::Added => "A",
+            Self::Untracked => "?",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Conflict => "!",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitDirStatus {
+    pub branch: Option<String>,
+    pub files: std::collections::HashMap<String, GitFileStatus>,
+}
+
+impl GitFileStatus {
+    pub fn severity(self) -> u8 {
+        match self {
+            GitFileStatus::Conflict => 6,
+            GitFileStatus::Deleted => 5,
+            GitFileStatus::Modified => 4,
+            GitFileStatus::Added => 3,
+            GitFileStatus::Renamed => 2,
+            GitFileStatus::Untracked => 1,
+        }
+    }
+}
+
+fn map_porcelain_code(x: char, y: char) -> Option<GitFileStatus> {
+    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+        return Some(GitFileStatus::Conflict);
+    }
+    if x == '?' && y == '?' {
+        return Some(GitFileStatus::Untracked);
+    }
+    if x == 'R' || y == 'R' {
+        return Some(GitFileStatus::Renamed);
+    }
+    if x == 'A' || y == 'A' || x == 'C' || y == 'C' {
+        return Some(GitFileStatus::Added);
+    }
+    if x == 'D' || y == 'D' {
+        return Some(GitFileStatus::Deleted);
+    }
+    if x == 'M' || y == 'M' || x == 'T' || y == 'T' {
+        return Some(GitFileStatus::Modified);
+    }
+    None
+}
+
+fn unquote_porcelain_path(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches(['\r', '\n']);
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        inner.replace("\\\"", "\"").replace("\\\\", "\\")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn parse_git_status_porcelain(output: &str, rel_dir: &str) -> GitDirStatus {
+    let mut result = GitDirStatus::default();
+    let prefix = rel_dir.trim_matches('/');
+
+    for line in output.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            let clean = rest
+                .split("...")
+                .next()
+                .unwrap_or(rest)
+                .trim_start_matches("No commits yet on ")
+                .trim();
+            if !clean.is_empty() && clean != "HEAD (no branch)" {
+                result.branch = Some(clean.to_string());
+            } else if clean == "HEAD (no branch)" {
+                result.branch = Some("HEAD".to_string());
+            }
+            continue;
+        }
+        if line.len() < 4 {
+            continue;
+        }
+        let mut chars = line.chars();
+        let x = chars.next().unwrap_or(' ');
+        let y = chars.next().unwrap_or(' ');
+        let Some(status) = map_porcelain_code(x, y) else {
+            continue;
+        };
+        let raw_path = line.get(3..).unwrap_or("").trim_end_matches(['\r', '\n']);
+        let is_rename_or_copy = x == 'R' || y == 'R' || x == 'C' || y == 'C';
+        let selected_raw = if is_rename_or_copy {
+            raw_path.rsplit(" -> ").next().unwrap_or(raw_path)
+        } else {
+            raw_path
+        };
+        let unquoted = unquote_porcelain_path(selected_raw);
+        let target = unquoted.trim_start_matches("./");
+        let relative = if prefix.is_empty() {
+            target
+        } else if let Some(stripped) = target.strip_prefix(&format!("{prefix}/")) {
+            stripped
+        } else {
+            continue;
+        };
+        if let Some(entry_name) = relative.split('/').next()
+            && !entry_name.is_empty()
+        {
+            result
+                .files
+                .entry(entry_name.to_string())
+                .and_modify(|prev| {
+                    if status.severity() > prev.severity() {
+                        *prev = status;
+                    }
+                })
+                .or_insert(status);
+        }
+    }
+
+    result
+}
+
+pub fn query_git_dir_status(dir: &Path) -> GitDirStatus {
+    let prefix_out = Command::new("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-prefix"])
+        .output();
+    let Ok(prefix_res) = prefix_out else {
+        return GitDirStatus::default();
+    };
+    if !prefix_res.status.success() {
+        return GitDirStatus::default();
+    }
+    let rel_dir = String::from_utf8_lossy(&prefix_res.stdout)
+        .trim()
+        .to_string();
+
+    let status_out = Command::new("git")
+        .arg("--no-optional-locks")
+        .args(["-c", "core.quotepath=false"])
+        .arg("-C")
+        .arg(dir)
+        .args(["status", "--porcelain=v1", "-b", "--untracked-files=normal"])
+        .output();
+    let Ok(status_res) = status_out else {
+        return GitDirStatus::default();
+    };
+    if !status_res.status.success() {
+        return GitDirStatus::default();
+    }
+    let text = String::from_utf8_lossy(&status_res.stdout);
+    parse_git_status_porcelain(&text, &rel_dir)
 }
 
 pub fn query_disk_usage(path: &Path) -> Option<(u64, u64, f32)> {
@@ -984,25 +1142,34 @@ pub fn create_archive(source_path: &Path, format: &str) -> Result<PathBuf, Strin
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "archive".into());
-    let is_zip = format == "zip";
-    let ext = if is_zip { "zip" } else { "tar.gz" };
+    let ext = match format {
+        "zip" => "zip",
+        "tar.zst" => "tar.zst",
+        _ => "tar.gz",
+    };
     let dest_name = format!("{}.{}", stem, ext);
     let dest_path = unique_destination(parent, &dest_name);
+    let entry_name = source_path.file_name().unwrap_or_default();
 
-    let status = if is_zip {
-        Command::new("zip")
+    let status = match format {
+        "zip" => Command::new("zip")
             .arg("-r")
             .arg(&dest_path)
-            .arg(source_path.file_name().unwrap_or_default())
+            .arg(entry_name)
             .current_dir(parent)
-            .status()
-    } else {
-        Command::new("tar")
+            .status(),
+        "tar.zst" => Command::new("tar")
+            .args(["--zstd", "-cf"])
+            .arg(&dest_path)
+            .arg(entry_name)
+            .current_dir(parent)
+            .status(),
+        _ => Command::new("tar")
             .arg("-czf")
             .arg(&dest_path)
-            .arg(source_path.file_name().unwrap_or_default())
+            .arg(entry_name)
             .current_dir(parent)
-            .status()
+            .status(),
     };
 
     match status {
@@ -1115,6 +1282,62 @@ mod tests {
 
         let info_tr = inspect_entry(&entry, Language::Tr);
         assert_eq!(info_tr.human_permissions, "Okuma & Yazma");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_parse_git_status_porcelain_branch_and_files() {
+        let porcelain = "\
+## main...origin/main
+ M Cargo.toml
+A  src/new_file.rs
+?? notes.txt
+R  old.rs -> src/renamed.rs
+";
+        let root = parse_git_status_porcelain(porcelain, "");
+        assert_eq!(root.branch.as_deref(), Some("main"));
+        assert_eq!(root.files.get("Cargo.toml"), Some(&GitFileStatus::Modified));
+        assert_eq!(root.files.get("src"), Some(&GitFileStatus::Added));
+        assert_eq!(root.files.get("notes.txt"), Some(&GitFileStatus::Untracked));
+
+        let sub = parse_git_status_porcelain(porcelain, "src/");
+        assert_eq!(sub.files.get("new_file.rs"), Some(&GitFileStatus::Added));
+        assert_eq!(sub.files.get("renamed.rs"), Some(&GitFileStatus::Renamed));
+        assert!(!sub.files.contains_key("Cargo.toml"));
+
+        // Higher-severity status in a directory beats earlier lower-severity files, and " -> " in a non-rename name is preserved.
+        let edge_porcelain = "\
+## feature/tr-üğş
+?? dir/draft.txt
+ M dir/lib.rs
+?? not -> renamed.txt
+ C dir/güzel dosya.rs
+";
+        let edge = parse_git_status_porcelain(edge_porcelain, "");
+        assert_eq!(edge.files.get("dir"), Some(&GitFileStatus::Modified));
+        assert_eq!(
+            edge.files.get("not -> renamed.txt"),
+            Some(&GitFileStatus::Untracked)
+        );
+    }
+
+    #[test]
+    fn test_create_and_extract_tar_gz_archive_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("corten_archive_rt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("bundle")).unwrap();
+        fs::write(tmp.join("bundle/hello.txt"), "corten archive ok\n").unwrap();
+
+        let archive = create_archive(&tmp.join("bundle"), "tar.gz").expect("create tar.gz");
+        assert!(archive.exists());
+        assert!(archive.to_string_lossy().ends_with(".tar.gz"));
+
+        let out_root = tmp.join("out");
+        fs::create_dir_all(&out_root).unwrap();
+        let extracted = extract_archive(&archive, &out_root).expect("extract tar.gz");
+        let content = fs::read_to_string(extracted.join("bundle/hello.txt")).unwrap();
+        assert_eq!(content, "corten archive ok\n");
 
         let _ = fs::remove_dir_all(&tmp);
     }

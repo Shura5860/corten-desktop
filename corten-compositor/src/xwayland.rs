@@ -110,21 +110,27 @@ impl XwmHandler for CortenCompositor {
             .evaluate_window_on_commit(&smithay_window, &self.window_rules);
         if should_float {
             let usable = self.usable_area();
-            let geo = window.geometry();
-            let titlebar_h = crate::layout::window_titlebar_height(&smithay_window, false);
-            let max_w = (usable.size.w - 32).max(200);
-            let max_h = (usable.size.h - 32).max(160);
-            let w = geo.size.w.clamp(160, max_w);
-            let h = (geo.size.h + titlebar_h).clamp(100 + titlebar_h, max_h);
-            let x = geo.loc.x.clamp(
-                usable.loc.x + 16,
-                (usable.loc.x + usable.size.w - w).max(usable.loc.x),
-            );
-            let y = geo.loc.y.clamp(
-                usable.loc.y + 16,
-                (usable.loc.y + usable.size.h - h).max(usable.loc.y),
-            );
-            let rect = Rectangle::new((x, y).into(), (w, h).into());
+            let rect = if let Some(recalled) =
+                self.recall_app_geometry_for_window(&smithay_window, usable)
+            {
+                recalled
+            } else {
+                let geo = window.geometry();
+                let titlebar_h = crate::layout::window_titlebar_height(&smithay_window, false);
+                let max_w = (usable.size.w - 32).max(200);
+                let max_h = (usable.size.h - 32).max(160);
+                let w = geo.size.w.clamp(160, max_w);
+                let h = (geo.size.h + titlebar_h).clamp(100 + titlebar_h, max_h);
+                let x = geo.loc.x.clamp(
+                    usable.loc.x + 16,
+                    (usable.loc.x + usable.size.w - w).max(usable.loc.x),
+                );
+                let y = geo.loc.y.clamp(
+                    usable.loc.y + 16,
+                    (usable.loc.y + usable.size.h - h).max(usable.loc.y),
+                );
+                Rectangle::new((x, y).into(), (w, h).into())
+            };
             self.layout.set_floating_geometry(&smithay_window, rect);
             configure_window_geometry(&smithay_window, rect);
         } else {
@@ -519,6 +525,20 @@ impl XwmHandler for CortenCompositor {
 impl CortenCompositor {
     pub fn remove_x11_window(&mut self, x11: &X11Surface) {
         let wid = (1u64 << 32) | u64::from(x11.window_id());
+        let closing_win = self
+            .layout
+            .floating_windows()
+            .iter()
+            .chain(
+                self.output_layouts
+                    .values()
+                    .flat_map(|l| l.floating_windows()),
+            )
+            .find(|w| window_stable_id(w) == wid)
+            .cloned();
+        if let Some(win) = closing_win {
+            self.remember_window_geometry_for_window(&win);
+        }
         if self
             .dragged_window
             .as_ref()

@@ -12,7 +12,6 @@ corten-config = { path = "../crates/config" }
 corten-i18n = { path = "../crates/i18n" }
 corten-ipc = { path = "../crates/ipc" }
 corten-vector = { path = "../crates/vector" }
-corten-llm = { path = "../crates/llm" }
 
 # GUI & Layer-shell
 iced = { workspace = true, features = ["tiny-skia", "tokio"] }

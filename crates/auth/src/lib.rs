@@ -7,9 +7,9 @@
 use std::ops::Deref;
 use std::sync::atomic::{Ordering, compiler_fence};
 
-/// Overwrites all bytes of `buf` (including spare capacity up to `len`) with zeros
-/// using volatile writes and a compiler fence so the optimizer cannot elide erasure.
-fn zeroize_string(buf: &mut String) {
+/// Overwrites all bytes of `buf` with zeros using volatile writes and a
+/// compiler fence so the optimizer cannot elide erasure.
+pub fn zeroize_string(buf: &mut String) {
     // SAFETY: We overwrite initialized bytes with 0 (valid UTF-8 NUL) and immediately clear.
     unsafe {
         let bytes = buf.as_bytes_mut();

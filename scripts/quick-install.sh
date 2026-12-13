@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Corten Desktop Environment - Zero-Friction Automated Installer
-# Pure Rust Wayland Desktop Environment with Native Local AI
+# Corten Desktop Environment - Quick Installer
 # Usage: curl -fsSL https://raw.githubusercontent.com/Shura5860/corten-desktop/main/scripts/quick-install.sh | bash
 # ==============================================================================
 
@@ -19,14 +18,7 @@ AMBER='\033[38;2;225;110;45m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-echo -e "${AMBER}${BOLD}"
-cat << "EOF"
-╔═══════════════════════════════════════════════════════════════════════╗
-║        CORTEN DESKTOP ENVIRONMENT — AUTOMATED ZERO-FRICTION INSTALLER ║
-║        Pure Rust Modular Wayland Desktop & Native Local AI            ║
-╚═══════════════════════════════════════════════════════════════════════╝
-EOF
-echo -e "${NC}"
+echo -e "${AMBER}${BOLD}==> Corten Desktop Environment — Installer${NC}"
 
 # 1. Detect Distribution
 echo -e "${BOLD}==> [1/6] Dağıtım ve Paket Yöneticisi Algılanıyor...${NC}"
@@ -46,14 +38,14 @@ install_deps_arch() {
     sudo pacman -S --needed --noconfirm \
         wayland libxkbcommon libseat pipewire wireplumber \
         networkmanager udisks2 bluez brightnessctl wl-clipboard \
-        cliphist xdg-utils mesa polkit foot alacritty
+        cliphist xdg-utils mesa polkit foot
 }
 
 install_deps_fedora() {
     sudo dnf install -y \
         wayland-devel libxkbcommon-devel libseat-devel pipewire wireplumber \
         NetworkManager udisks2 bluez brightnessctl wl-clipboard \
-        xdg-utils mesa-dri-drivers polkit foot alacritty
+        xdg-utils mesa-dri-drivers polkit foot
 }
 
 install_deps_debian() {
@@ -100,14 +92,16 @@ if command -v curl >/dev/null 2>&1; then
 fi
 
 if [[ -z "${TARBALL_URL}" ]]; then
-    echo -e "    GitHub Releases paketi bulunamadı, yerel depodan paketleniyor veya kaynak kod fallback..."
-    # Fallback: if script run inside repository, install directly
     if [[ -f "Cargo.toml" && -d "corten-compositor" ]]; then
         echo "    Yerel depo algılandı, yerel kurulum betiği çalıştırılıyor..."
-        ./install.sh
+        cargo build --release --workspace
+        sudo ./install.sh
         exit 0
     else
-        TARBALL_URL="https://github.com/${REPO}/archive/refs/heads/main.tar.gz"
+        echo -e "${RED}Hata: GitHub Releases üzerinde hazır ikili arşiv bulunamadı.${NC}" >&2
+        echo "Kaynak koddan kurmak için:" >&2
+        echo "  git clone https://github.com/${REPO}.git && cd corten-desktop && cargo build --release --workspace && sudo ./install.sh" >&2
+        exit 1
     fi
 fi
 
@@ -134,16 +128,19 @@ if [[ -n "${EXTRACTED_BIN_DIR}" ]]; then
             sudo install -m 755 "${bin}" "${BIN_DIR}/"
         fi
     done
+else
+    echo -e "${RED}Hata: İndirilen arşivde bin/ dizini bulunamadı.${NC}" >&2
+    exit 1
 fi
 
 # 5. Register Wayland Session (GDM, SDDM, LightDM, Ly)
 echo -e "${BOLD}==> [5/6] Wayland Oturum Kaydı Oluşturuluyor...${NC}"
 sudo install -d /usr/share/wayland-sessions
-sudo tee /usr/share/wayland-sessions/corten.desktop > /dev/null << 'EOF'
+sudo tee /usr/share/wayland-sessions/corten.desktop > /dev/null << EOF
 [Desktop Entry]
 Name=Corten Desktop
-Comment=Pure Rust Wayland Desktop Environment with Native Local AI
-Exec=/usr/local/bin/corten-session
+Comment=Pure Rust Wayland Desktop Environment
+Exec=${BIN_DIR}/corten-session
 Type=Application
 DesktopNames=Corten;corten;
 Keywords=wayland;desktop;compositor;rust;

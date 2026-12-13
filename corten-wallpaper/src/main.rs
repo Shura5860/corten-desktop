@@ -65,8 +65,22 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             (vec![path], false)
         }
     } else {
+        let configured_dir = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+            .map(|m| {
+                let c = m.get();
+                let raw = if target_output.as_deref().is_some_and(|o| !o.ends_with("-1"))
+                    && !c.secondary_wallpaper_path.trim().is_empty()
+                {
+                    c.secondary_wallpaper_path.trim()
+                } else {
+                    c.wallpaper_path.trim()
+                };
+                !raw.is_empty() && Path::new(raw).is_dir()
+            })
+            .unwrap_or(false);
         let resolved = resolve_wallpapers_for_output(target_output.as_deref());
-        (resolved, false)
+        let auto_slide = configured_dir && should_enable_folder_slideshow(&resolved);
+        (resolved, auto_slide)
     };
 
     info!(
@@ -105,6 +119,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+pub fn should_enable_folder_slideshow(paths: &[PathBuf]) -> bool {
+    paths.len() > 1
+}
+
 pub fn collect_wallpapers(path: &Path) -> Vec<PathBuf> {
     if !path.exists() {
         return Vec::new();
@@ -117,6 +135,9 @@ pub fn collect_wallpapers(path: &Path) -> Vec<PathBuf> {
     if let Ok(entries) = std::fs::read_dir(path) {
         for entry in entries.flatten() {
             let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
             if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
                 let ext_lower = ext.to_lowercase();
                 if matches!(ext_lower.as_str(), "png" | "jpg" | "jpeg" | "webp") {
@@ -142,8 +163,15 @@ pub fn resolve_wallpapers_for_output(output_name: Option<&str>) -> Vec<PathBuf> 
             && !cfg.secondary_wallpaper_path.trim().is_empty()
         {
             let sec_p = PathBuf::from(cfg.secondary_wallpaper_path.trim());
-            if sec_p.exists() && sec_p.is_file() {
-                return vec![sec_p];
+            if sec_p.exists() {
+                if sec_p.is_dir() {
+                    let list = collect_wallpapers(&sec_p);
+                    if !list.is_empty() {
+                        return list;
+                    }
+                } else if sec_p.is_file() {
+                    return vec![sec_p];
+                }
             }
         }
         let path_str = cfg.wallpaper_path.trim();
@@ -422,9 +450,28 @@ impl Application for CortenWallpaperApp {
                     };
                     if !path_str.is_empty() {
                         let new_path = PathBuf::from(path_str);
-                        if new_path.exists() && new_path.is_file() {
-                            let is_different =
-                                self.wallpapers.get(self.current_index) != Some(&new_path);
+                        if new_path.is_dir() {
+                            let list = collect_wallpapers(&new_path);
+                            if !list.is_empty() && list != self.wallpapers {
+                                info!(
+                                    "corten-wallpaper: Switching to folder slideshow ({} images)",
+                                    list.len()
+                                );
+                                self.previous_handle = self.current_handle.take();
+                                self.fade_progress = 0.0;
+                                self.current_handle =
+                                    list.first().map(iced_image::Handle::from_path);
+                                if let Some(first) = list.first() {
+                                    sync_ambiance_to_config(first);
+                                }
+                                self.wallpapers = list;
+                                self.current_index = 0;
+                                self.slideshow_enabled = self.wallpapers.len() > 1;
+                            }
+                        } else if new_path.exists() && new_path.is_file() {
+                            let is_different = self.wallpapers.len() != 1
+                                || self.wallpapers.first() != Some(&new_path)
+                                || self.slideshow_enabled;
                             if is_different {
                                 info!(
                                     "corten-wallpaper: Crossfading wallpaper to {}",
@@ -436,6 +483,7 @@ impl Application for CortenWallpaperApp {
                                     Some(iced_image::Handle::from_path(&new_path));
                                 self.wallpapers = vec![new_path.clone()];
                                 self.current_index = 0;
+                                self.slideshow_enabled = false;
                                 sync_ambiance_to_config(&new_path);
                             }
                         }
@@ -688,23 +736,12 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_wallpapers_does_not_panic() {
-        let list = resolve_wallpapers();
-        // Should safely run and return a vec (empty or resolved)
-        assert!(list.is_empty() || !list.is_empty());
-    }
-
-    #[test]
-    fn test_wallpaper_flags_creation() {
-        let flags = WallpaperFlags {
-            wallpapers: vec![PathBuf::from("/tmp/test.png")],
-            interval_secs: 60,
-            slideshow_enabled: true,
-            output_name: Some("DP-2".into()),
-        };
-        assert_eq!(flags.wallpapers.len(), 1);
-        assert_eq!(flags.interval_secs, 60);
-        assert!(flags.slideshow_enabled);
-        assert_eq!(flags.output_name.as_deref(), Some("DP-2"));
+    fn test_should_enable_folder_slideshow() {
+        assert!(!should_enable_folder_slideshow(&[]));
+        assert!(!should_enable_folder_slideshow(&[PathBuf::from("a.png")]));
+        assert!(should_enable_folder_slideshow(&[
+            PathBuf::from("a.png"),
+            PathBuf::from("b.png")
+        ]));
     }
 }

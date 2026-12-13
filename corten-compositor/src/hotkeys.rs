@@ -63,6 +63,16 @@ pub fn dispatch_shared_compositor_hotkey(
             state.handle_custom_action("toggle-game-mode");
             true
         }
+        // Super + Shift + F12: Toggle Built-in Live Diagnostic HUD Overlay
+        keysyms::KEY_F12 if shift && !ctrl => {
+            state.handle_custom_action("toggle-diagnostic-hud");
+            true
+        }
+        // Super + Shift + A: Select-Anywhere & Ask AURA AI
+        keysyms::KEY_a | keysyms::KEY_A if shift && !ctrl => {
+            state.handle_custom_action("ask-selection");
+            true
+        }
         // Super + Equal / Plus / KP_Add: GPU Compositor Zoom In
         keysyms::KEY_equal | keysyms::KEY_plus | keysyms::KEY_KP_Add => {
             state.handle_custom_action("zoom-in");

@@ -40,8 +40,60 @@ pub fn save_session_state(state: &SessionState) -> Result<()> {
     Ok(())
 }
 
-fn restore_session_apps(socket_name: &str) {
-    if let Some(state) = load_session_state() {
+/// Wayland-first toolkit defaults with automatic XWayland fallback.
+/// Note: `SDL_VIDEODRIVER` is intentionally NOT forced to `wayland` globally
+/// so Steam and legacy SDL games keep their safe default/XWayland behavior.
+pub const WAYLAND_FIRST_ENV: &[(&str, &str)] = &[
+    ("GDK_BACKEND", "wayland,x11,*"),
+    ("QT_QPA_PLATFORM", "wayland;xcb"),
+    ("WINIT_UNIX_BACKEND", "wayland"),
+    ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
+    ("MOZ_ENABLE_WAYLAND", "1"),
+];
+
+pub fn parse_window_session_app_ids(content: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut apps = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Support 8-column TSV written by `corten-compositor` (`window_session.tsv`)
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() == 8 {
+            let app_id = cols[0].trim();
+            if !app_id.is_empty() && seen.insert(app_id.to_string()) {
+                apps.push(app_id.to_string());
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("app_id = ") {
+            let unquoted = rest.trim().trim_matches('"');
+            if !unquoted.is_empty() && seen.insert(unquoted.to_string()) {
+                apps.push(unquoted.to_string());
+            }
+        }
+    }
+    apps
+}
+
+fn window_session_file_path() -> Option<PathBuf> {
+    let base = env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .ok()
+        .or_else(|| directories::BaseDirs::new().map(|d| d.config_dir().to_path_buf()))?;
+    let tsv = base.join("corten").join("window_session.tsv");
+    if tsv.is_file() {
+        return Some(tsv);
+    }
+    Some(base.join("corten").join("window_session.toml"))
+}
+
+fn restore_session_apps(socket_name: &str, is_crash_recovery: bool) {
+    if let Some(state) = load_session_state()
+        && !state.apps.is_empty()
+    {
         info!("Restoring {} session applications...", state.apps.len());
         for app in state.apps {
             info!(
@@ -58,6 +110,24 @@ fn restore_session_apps(socket_name: &str) {
                 Err(e) => warn!("Failed to restore app {}: {}", app.command, e),
             }
         }
+        return;
+    }
+
+    if !is_crash_recovery {
+        return;
+    }
+
+    if let Some(path) = window_session_file_path()
+        && let Ok(content) = std::fs::read_to_string(path)
+    {
+        for app_id in parse_window_session_app_ids(&content) {
+            let mut cmd = Command::new(&app_id);
+            cmd.env("WAYLAND_DISPLAY", socket_name)
+                .stderr(std::process::Stdio::null());
+            if cmd.spawn().is_ok() {
+                info!("Relaunched crashed session window app: {}", app_id);
+            }
+        }
     }
 }
 use nix::sys::signal::{Signal, kill};
@@ -68,8 +138,111 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryAction {
+    NormalRestart,
+    RollbackBinary(PathBuf),
+    SafeModeRestart,
+    AbortSession,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompositorWatchdog {
+    crash_times: Vec<Instant>,
+    window: Duration,
+    pub rollback_used: bool,
+    pub safe_mode_active: bool,
+}
+
+impl Default for CompositorWatchdog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CompositorWatchdog {
+    pub fn new() -> Self {
+        Self {
+            crash_times: Vec::new(),
+            window: Duration::from_secs(60),
+            rollback_used: false,
+            safe_mode_active: false,
+        }
+    }
+
+    pub fn decide_recovery(&mut self, now: Instant, backup_bin: Option<&Path>) -> RecoveryAction {
+        let win = self.window;
+        self.crash_times
+            .retain(|t| now.saturating_duration_since(*t) <= win);
+        self.crash_times.push(now);
+
+        match self.crash_times.len() {
+            1 => RecoveryAction::NormalRestart,
+            2 => {
+                if !self.rollback_used
+                    && let Some(bak) = backup_bin
+                    && bak.exists()
+                {
+                    self.rollback_used = true;
+                    return RecoveryAction::RollbackBinary(bak.to_path_buf());
+                }
+                self.safe_mode_active = true;
+                RecoveryAction::SafeModeRestart
+            }
+            3 => {
+                self.safe_mode_active = true;
+                RecoveryAction::SafeModeRestart
+            }
+            _ => RecoveryAction::AbortSession,
+        }
+    }
+}
+
+pub fn last_good_compositor_path() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|dirs| {
+        dirs.data_local_dir()
+            .join("corten")
+            .join("corten-compositor.last-good")
+    })
+}
+
+fn find_rollback_binary(primary_bin: &Path) -> Option<PathBuf> {
+    let sibling_bak = PathBuf::from(format!("{}.bak", primary_bin.display()));
+    if sibling_bak.is_file() {
+        return Some(sibling_bak);
+    }
+    last_good_compositor_path().filter(|p| p.is_file())
+}
+
+fn snapshot_last_good_compositor(primary_bin: &Path) {
+    if !primary_bin.is_file() {
+        return;
+    }
+    let Some(dst) = last_good_compositor_path() else {
+        return;
+    };
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = dst.with_extension("last-good.tmp");
+    match std::fs::copy(primary_bin, &tmp) {
+        Ok(_) => {
+            if let Err(err) = std::fs::rename(&tmp, &dst) {
+                let _ = std::fs::remove_file(&tmp);
+                warn!("Could not finalize last-good compositor binary: {}", err);
+            } else {
+                info!("Snapshotted stable compositor binary to {}", dst.display());
+            }
+        }
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp);
+            warn!("Could not snapshot last-good compositor binary: {}", err);
+        }
+    }
+}
 
 /// Managed child process within the Corten session.
 struct SessionProcess {
@@ -216,7 +389,17 @@ fn find_binary(bin_name: &str) -> PathBuf {
         }
     }
 
-    // 3. Fallback to binary name (found via PATH)
+    // 3. Resolve full path in $PATH so `.is_file()` / `.exists()` checks work on system installs
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    // 4. Fallback to bare binary name
     PathBuf::from(bin_name)
 }
 
@@ -412,6 +595,11 @@ fn record_crash_report(status: std::process::ExitStatus) {
     );
 }
 
+fn set_env_single_threaded(key: &str, val: &str) {
+    // SAFETY: Called in corten-session::main() during initial setup before any background threads are spawned.
+    unsafe { env::set_var(key, val) };
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -429,12 +617,9 @@ fn main() -> Result<()> {
     info!("==========================================");
 
     // Set standard XDG desktop environment variables
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("XDG_CURRENT_DESKTOP", "Corten") };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("XDG_SESSION_DESKTOP", "corten") };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("XDG_SESSION_TYPE", "wayland") };
+    set_env_single_threaded("XDG_CURRENT_DESKTOP", "Corten");
+    set_env_single_threaded("XDG_SESSION_DESKTOP", "corten");
+    set_env_single_threaded("XDG_SESSION_TYPE", "wayland");
 
     // Prepend the release/debug directory to PATH so direct component spawns
     // and compositor shortcuts can find the freshly built binaries.
@@ -442,15 +627,26 @@ fn main() -> Result<()> {
         && let Some(parent) = current_exe.parent()
         && let Ok(old_path) = env::var("PATH")
     {
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { env::set_var("PATH", format!("{}:{}", parent.display(), old_path)) };
+        set_env_single_threaded("PATH", &format!("{}:{}", parent.display(), old_path));
     }
 
-    // 1. Start the Compositor
+    // 1. Start the Compositor (log stdout/stderr to /tmp/corten-compositor.log for TTY diagnostics)
     let compositor_bin = find_binary("corten-compositor");
     info!("Launching Compositor: {:?}", compositor_bin);
 
     let mut compositor_cmd = Command::new(&compositor_bin);
+    if env::var_os("RUST_LOG").is_none() {
+        compositor_cmd.env(
+            "RUST_LOG",
+            "corten_compositor=info,smithay::backend::drm=warn,error",
+        );
+    }
+    if let Ok(log_file) = std::fs::File::create("/tmp/corten-compositor.log") {
+        if let Ok(err_file) = log_file.try_clone() {
+            compositor_cmd.stderr(std::process::Stdio::from(err_file));
+        }
+        compositor_cmd.stdout(std::process::Stdio::from(log_file));
+    }
     let mut compositor_child = compositor_cmd
         .spawn()
         .with_context(|| format!("Failed to spawn compositor at {:?}", compositor_bin))?;
@@ -486,17 +682,11 @@ fn main() -> Result<()> {
     }
     let socket_name: &str = &socket_name;
 
-    // Export WAYLAND_DISPLAY and toolkit backends with XWayland fallback so legacy apps never crash
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("WAYLAND_DISPLAY", socket_name) };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("GDK_BACKEND", "wayland,x11,*") };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("QT_QPA_PLATFORM", "wayland;xcb") };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("WINIT_UNIX_BACKEND", "wayland") };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("ELECTRON_OZONE_PLATFORM_HINT", "auto") };
+    // Export WAYLAND_DISPLAY and Wayland-first toolkit backends (with XWayland fallback so legacy apps never crash)
+    set_env_single_threaded("WAYLAND_DISPLAY", socket_name);
+    for &(key, val) in WAYLAND_FIRST_ENV {
+        set_env_single_threaded(key, val);
+    }
     // Ensure Flatpak exported .desktop entries and icons are discoverable via XDG_DATA_DIRS
     {
         let home = env::var("HOME").unwrap_or_default();
@@ -512,62 +702,75 @@ fn main() -> Result<()> {
             parts.push(sys_fp.to_string());
         }
         parts.push(cur);
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { env::set_var("XDG_DATA_DIRS", parts.join(":")) };
+        set_env_single_threaded("XDG_DATA_DIRS", &parts.join(":"));
     }
-    let cursor_theme = if std::path::Path::new("/usr/share/icons/breeze_cursors").exists() {
+    // Respect user's appearance.toml preference and sync GTK3 / GTK4 / Qt5 / Qt6 toolkits
+    let appearance_cfg =
+        corten_config::ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
+            "appearance",
+        )
+        .map(|c| c.get().clone())
+        .unwrap_or_default();
+    let auto_cursor_theme = if std::path::Path::new("/usr/share/icons/breeze_cursors").exists() {
         "breeze_cursors"
     } else if std::path::Path::new("/usr/share/icons/Adwaita").exists() {
         "Adwaita"
     } else {
         "default"
     };
-
-    // Respect user's appearance.toml preference instead of forcing Adwaita:dark on Light mode users
-    let is_light =
-        corten_config::ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
-            "appearance",
-        )
-        .map(|c| matches!(c.get().theme_mode, corten_config::ThemeModeChoice::Light))
-        .unwrap_or(false);
-    let (gtk_theme, color_scheme) = if is_light {
-        ("Adwaita", "prefer-light")
-    } else {
-        ("Adwaita:dark", "prefer-dark")
+    let cursor_theme =
+        if appearance_cfg.cursor_theme.trim().is_empty() || appearance_cfg.cursor_theme == "auto" {
+            auto_cursor_theme
+        } else {
+            appearance_cfg.cursor_theme.trim()
+        };
+    let cursor_size_str = appearance_cfg.cursor_size.clamp(16, 64).to_string();
+    let theme_mode = match appearance_cfg.theme_mode {
+        corten_config::ThemeModeChoice::Light => corten_theme::ThemeMode::Light,
+        corten_config::ThemeModeChoice::Dark => corten_theme::ThemeMode::Dark,
     };
+    let is_light = theme_mode == corten_theme::ThemeMode::Light;
+    let gtk_theme = if is_light { "Adwaita" } else { "Adwaita-dark" };
+    let active_palette = corten_theme::Palette::for_mode(theme_mode)
+        .with_patina(corten_theme::PatinaVariant::from_code(
+            &appearance_cfg.patina,
+        ))
+        .with_custom_accent(&appearance_cfg.accent_color);
+    let _ = corten_theme::sync_external_toolkits_with_options(
+        &active_palette,
+        theme_mode,
+        &corten_theme::ToolkitVisualOptions {
+            icon_theme: Some(&appearance_cfg.icon_theme),
+            cursor_theme: Some(cursor_theme),
+            cursor_size: Some(appearance_cfg.cursor_size.clamp(16, 64)),
+            font_family: Some(&appearance_cfg.font_family),
+            font_size: Some(appearance_cfg.font_size),
+        },
+    );
 
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("GTK_THEME", gtk_theme) };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("XCURSOR_THEME", cursor_theme) };
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("XCURSOR_SIZE", "24") };
+    if env::var_os("QT_QPA_PLATFORMTHEME").is_none() {
+        let qt_platform_theme = if Path::new("/usr/bin/qt6ct").exists()
+            || Path::new("/usr/lib/qt6/plugins/platformthemes/libqt6ct.so").exists()
+        {
+            Some("qt6ct")
+        } else if Path::new("/usr/bin/qt5ct").exists()
+            || Path::new("/usr/lib/qt5/plugins/platformthemes/libqt5ct.so").exists()
+        {
+            Some("qt5ct")
+        } else {
+            None
+        };
+        if let Some(pt) = qt_platform_theme {
+            set_env_single_threaded("QT_QPA_PLATFORMTHEME", pt);
+        }
+    }
 
-    // Sync GTK / GNOME settings with user's configured theme
-    let _ = Command::new("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.interface",
-            "color-scheme",
-            color_scheme,
-        ])
-        .status();
-    let _ = Command::new("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.interface",
-            "gtk-theme",
-            if is_light { "Adwaita" } else { "Adwaita-dark" },
-        ])
-        .status();
-    let _ = Command::new("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.interface",
-            "cursor-theme",
-            cursor_theme,
-        ])
-        .status();
+    set_env_single_threaded("GTK_THEME", gtk_theme);
+    set_env_single_threaded("XCURSOR_THEME", cursor_theme);
+    set_env_single_threaded("XCURSOR_SIZE", &cursor_size_str);
+    if env::var_os("ICED_BACKEND").is_none() {
+        set_env_single_threaded("ICED_BACKEND", "tiny-skia");
+    }
 
     // Synchronize WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP with systemd/D-Bus user environment
     // so xdg-desktop-portal and xdg-desktop-portal-wlr can attach to the active Wayland session.
@@ -578,15 +781,18 @@ fn main() -> Result<()> {
             "XDG_CURRENT_DESKTOP",
             "XDG_SESSION_DESKTOP",
             "XDG_SESSION_TYPE",
+            "GDK_BACKEND",
+            "QT_QPA_PLATFORM",
+            "QT_QPA_PLATFORMTHEME",
+            "ELECTRON_OZONE_PLATFORM_HINT",
+            "MOZ_ENABLE_WAYLAND",
             "GTK_THEME",
             "XCURSOR_THEME",
             "XCURSOR_SIZE",
+            "ICED_BACKEND",
             "XDG_DATA_DIRS",
         ])
         .status();
-
-    // Allow wgpu to auto-select the best backend (Vulkan -> OpenGL -> Software)
-    // so VMs and older GPUs without Vulkan do not crash.
 
     // Setup POSIX signals (SIGINT, SIGTERM, SIGHUP) handler and optional interactive TTY stdin
     let running = Arc::new(AtomicBool::new(true));
@@ -722,7 +928,7 @@ fn main() -> Result<()> {
         session_processes.push(proc);
     }
 
-    // B. corten-panel (Centered Dock)
+    // B. corten-panel (Centered Dock + optional complementary dual panel)
     let panel_bin = find_binary("corten-panel");
     let panel_socket = socket_name.to_string();
     let panel_factory_bin = panel_bin.clone();
@@ -731,6 +937,34 @@ fn main() -> Result<()> {
     let panel_cmd = panel_factory();
     if let Some(proc) = SessionProcess::spawn("corten-panel", panel_cmd, panel_factory) {
         session_processes.push(proc);
+    }
+
+    let panel_cfg =
+        corten_config::ConfigManager::<corten_config::PanelConfig>::load_or_default("panel")
+            .map(|c| c.get().clone())
+            .unwrap_or_default();
+    if panel_cfg.dual_panel {
+        let sec_pos = if panel_cfg.position == corten_config::PanelPosition::Top {
+            "bottom"
+        } else {
+            "top"
+        };
+        let sec_style = if panel_cfg.position == corten_config::PanelPosition::Top {
+            "islands"
+        } else {
+            "flush"
+        };
+        let sec_socket = socket_name.to_string();
+        let sec_bin = panel_bin;
+        let sec_factory = Box::new(move || {
+            let mut cmd = component_command(sec_bin.clone(), sec_socket.clone());
+            cmd.args(["--secondary", "--position", sec_pos, "--style", sec_style]);
+            cmd
+        });
+        let sec_cmd = sec_factory();
+        if let Some(proc) = SessionProcess::spawn("corten-panel-secondary", sec_cmd, sec_factory) {
+            session_processes.push(proc);
+        }
     }
 
     // Optional capture service. Its PipeWire/FFmpeg dependencies are kept out
@@ -859,7 +1093,7 @@ fn main() -> Result<()> {
     spawn_xdg_autostart(socket_name);
 
     // H. Restore Saved Session Applications (State & Workspace mapping)
-    restore_session_apps(socket_name);
+    restore_session_apps(socket_name, false);
 
     info!("All session components initialized successfully.");
     info!("Desktop shortcuts:");
@@ -870,9 +1104,10 @@ fn main() -> Result<()> {
     info!("  - Super+Q                : Close Active Window");
     info!("  - Super+J / Super+K      : Focus Next / Previous Window");
 
-    // 5. Main Session Supervision Loop with Compositor Crash Resilience
-    let mut compositor_restart_count: u8 = 0;
-    const MAX_COMPOSITOR_RESTARTS: u8 = 3;
+    // 5. Main Session Supervision Loop with Compositor Watchdog (Auto-Rollback & Safe Mode)
+    let mut watchdog = CompositorWatchdog::new();
+    let mut compositor_started_at = Instant::now();
+    let mut last_good_saved = false;
 
     while running.load(Ordering::SeqCst) && RUNNING_FLAG.load(Ordering::SeqCst) {
         // Compositor supervision FIRST: if compositor exited cleanly, break immediately
@@ -881,24 +1116,67 @@ fn main() -> Result<()> {
             Ok(Some(status)) => {
                 let session_active =
                     running.load(Ordering::SeqCst) && RUNNING_FLAG.load(Ordering::SeqCst);
-                if session_active
-                    && !status.success()
-                    && compositor_restart_count < MAX_COMPOSITOR_RESTARTS
-                {
-                    compositor_restart_count += 1;
-                    warn!(
-                        "⚠️ CRITICAL: Corten Compositor crashed with status: {}! Initiating auto-recovery ({}/{})...",
-                        status, compositor_restart_count, MAX_COMPOSITOR_RESTARTS
-                    );
+                if session_active && !status.success() {
+                    let backup = find_rollback_binary(&compositor_bin);
+                    let action = watchdog.decide_recovery(Instant::now(), backup.as_deref());
+                    match action {
+                        RecoveryAction::NormalRestart => {
+                            warn!(
+                                "⚠️ CRITICAL: Corten Compositor crashed with status: {}! Initiating normal restart...",
+                                status
+                            );
+                        }
+                        RecoveryAction::RollbackBinary(ref bak) => {
+                            warn!(
+                                "⚠️ CRITICAL: Repeated compositor crash! Rolling back to previous known-good binary: {}",
+                                bak.display()
+                            );
+                        }
+                        RecoveryAction::SafeModeRestart => {
+                            warn!(
+                                "🛡️ SAFE MODE: Respawning Corten Compositor with blur, VRR, and tearing disabled..."
+                            );
+                        }
+                        RecoveryAction::AbortSession => {
+                            record_crash_report(status);
+                            error!("Compositor exceeded watchdog crash budget; ending session.");
+                            break;
+                        }
+                    }
+
+                    let pending_notice: Option<(&str, &str)> = match &action {
+                        RecoveryAction::RollbackBinary(_) => Some((
+                            "Corten Watchdog",
+                            "Compositor rolled back to last good binary. Run 'corten-ai --diagnose' to inspect cause.",
+                        )),
+                        RecoveryAction::SafeModeRestart => Some((
+                            "Corten Safe Mode",
+                            "Compositor restarted in Safe Mode. Run 'corten-ai --diagnose' to analyze crashes.",
+                        )),
+                        _ => None,
+                    };
 
                     // Wait 500ms before respawning to allow DRM/KMS clean drop
                     thread::sleep(Duration::from_millis(500));
 
-                    let mut new_cmd = Command::new(&compositor_bin);
+                    let mut new_cmd = match &action {
+                        RecoveryAction::RollbackBinary(bak) => Command::new(bak),
+                        _ => Command::new(&compositor_bin),
+                    };
+                    new_cmd.env("CORTEN_RESTORE_SESSION", "1");
+                    if matches!(action, RecoveryAction::SafeModeRestart) {
+                        new_cmd
+                            .env("CORTEN_SAFE_MODE", "1")
+                            .env("CORTEN_DISABLE_BLUR", "1")
+                            .env("CORTEN_DISABLE_VRR", "1")
+                            .env("CORTEN_DISABLE_TEARING", "1");
+                    }
+
                     match new_cmd.spawn() {
                         Ok(new_child) => {
                             compositor_child = new_child;
                             compositor_pid = compositor_child.id() as i32;
+                            compositor_started_at = Instant::now();
                             info!(
                                 "Successfully revived Corten Compositor (New PID: {})",
                                 compositor_pid
@@ -909,9 +1187,23 @@ fn main() -> Result<()> {
                                     "Restored Wayland socket. Re-supervising session components..."
                                 );
                                 for proc in &mut session_processes {
+                                    proc.restart_count = 0;
                                     proc.supervise();
                                 }
-                                restore_session_apps(socket_name);
+                                restore_session_apps(socket_name, true);
+                                if let Some((title, body)) = pending_notice {
+                                    let title = title.to_string();
+                                    let body = body.to_string();
+                                    let sock = socket_name.to_string();
+                                    std::thread::spawn(move || {
+                                        // Allow corten-notify time to reconnect to Wayland and claim D-Bus.
+                                        thread::sleep(Duration::from_millis(1500));
+                                        let _ = Command::new("notify-send")
+                                            .env("WAYLAND_DISPLAY", sock)
+                                            .args([title.as_str(), body.as_str()])
+                                            .status();
+                                    });
+                                }
                                 continue;
                             }
                         }
@@ -931,7 +1223,16 @@ fn main() -> Result<()> {
                     break;
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if !last_good_saved
+                    && !watchdog.safe_mode_active
+                    && !watchdog.rollback_used
+                    && compositor_started_at.elapsed() >= Duration::from_secs(30)
+                {
+                    snapshot_last_good_compositor(&compositor_bin);
+                    last_good_saved = true;
+                }
+            }
             Err(e) => {
                 error!("Error waiting on compositor: {}", e);
                 break;
@@ -1042,5 +1343,92 @@ OnlyShowIn=GNOME;Unity;
     fn test_find_binary_fallback_to_path() {
         let bin = find_binary("bash");
         assert!(bin.to_string_lossy().contains("bash"));
+    }
+
+    #[test]
+    fn test_wayland_first_env_vars_and_no_global_sdl_override() {
+        let get = |k: &str| {
+            WAYLAND_FIRST_ENV
+                .iter()
+                .find(|(key, _)| *key == k)
+                .map(|(_, v)| *v)
+        };
+        assert_eq!(get("GDK_BACKEND"), Some("wayland,x11,*"));
+        assert_eq!(get("QT_QPA_PLATFORM"), Some("wayland;xcb"));
+        assert_eq!(get("WINIT_UNIX_BACKEND"), Some("wayland"));
+        assert_eq!(get("ELECTRON_OZONE_PLATFORM_HINT"), Some("auto"));
+        assert_eq!(get("MOZ_ENABLE_WAYLAND"), Some("1"));
+        assert_eq!(get("SDL_VIDEODRIVER"), None);
+    }
+
+    #[test]
+    fn test_watchdog_escalates_normal_rollback_safemode_abort() {
+        let mut wd = CompositorWatchdog::new();
+        let t0 = Instant::now();
+
+        let fake_bak = std::env::temp_dir().join(format!("corten-bak-{}.bin", std::process::id()));
+        std::fs::write(&fake_bak, b"ok").unwrap();
+
+        assert_eq!(
+            wd.decide_recovery(t0 + Duration::from_secs(1), Some(&fake_bak)),
+            RecoveryAction::NormalRestart
+        );
+        assert_eq!(
+            wd.decide_recovery(t0 + Duration::from_secs(5), Some(&fake_bak)),
+            RecoveryAction::RollbackBinary(fake_bak.clone())
+        );
+        assert_eq!(
+            wd.decide_recovery(t0 + Duration::from_secs(10), Some(&fake_bak)),
+            RecoveryAction::SafeModeRestart
+        );
+        assert!(wd.safe_mode_active);
+        assert_eq!(
+            wd.decide_recovery(t0 + Duration::from_secs(15), Some(&fake_bak)),
+            RecoveryAction::AbortSession
+        );
+
+        let _ = std::fs::remove_file(&fake_bak);
+    }
+
+    #[test]
+    fn test_watchdog_resets_after_stable_window() {
+        let mut wd = CompositorWatchdog::new();
+        let t0 = Instant::now();
+        assert_eq!(wd.decide_recovery(t0, None), RecoveryAction::NormalRestart);
+        assert_eq!(
+            wd.decide_recovery(t0 + Duration::from_secs(120), None),
+            RecoveryAction::NormalRestart
+        );
+    }
+
+    #[test]
+    fn test_parse_window_session_app_ids_extracts_unique_apps() {
+        let content = r#"
+[[windows]]
+app_id = "corten-terminal"
+workspace = 1
+
+[[windows]]
+app_id = "firefox"
+workspace = 2
+
+[[windows]]
+app_id = "corten-terminal"
+workspace = 3
+"#;
+        assert_eq!(
+            parse_window_session_app_ids(content),
+            vec!["corten-terminal".to_string(), "firefox".to_string()]
+        );
+
+        let tsv = "\
+corten-files\tFiles\t2\t1\t100\t120\t900\t600
+corten-terminal\tTerminal\t1\t0\t0\t0\t800\t500
+corten-files\tDownloads\t2\t1\t200\t150\t900\t600
+";
+        assert_eq!(
+            parse_window_session_app_ids(tsv),
+            vec!["corten-files".to_string(), "corten-terminal".to_string()]
+        );
     }
 }

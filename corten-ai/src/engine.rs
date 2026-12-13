@@ -305,13 +305,81 @@ pub struct ChatMessage {
     pub thought: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingHitlAction {
+    pub action_id: String,
+    pub tool_name: String,
+    pub summary: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum StreamChunk {
     Token(String),
     Thought(String),
     Metrics(f32),
+    HitlApprovalRequired(PendingHitlAction),
     Done,
     Error(String),
+}
+
+pub fn parse_hitl_sse_event(val: &serde_json::Value) -> Option<PendingHitlAction> {
+    let is_hitl = val.get("type").and_then(|v| v.as_str()) == Some("hitl_approval")
+        || val.get("requires_approval").and_then(|v| v.as_bool()) == Some(true);
+    let action_id_owned = val
+        .get("action_id")
+        .or_else(|| val.get("id"))
+        .and_then(|v| {
+            if let Some(s) = v.as_str() {
+                let trimmed = s.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            } else if let Some(n) = v.as_u64() {
+                Some(n.to_string())
+            } else {
+                v.as_i64().map(|n| n.to_string())
+            }
+        })?;
+    let action_id = action_id_owned.as_str();
+    if !is_hitl {
+        return None;
+    }
+    let tool_name = val
+        .get("tool_name")
+        .or_else(|| val.get("tool"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("system_action")
+        .to_string();
+    let summary = val
+        .get("summary")
+        .or_else(|| val.get("args"))
+        .or_else(|| val.get("command"))
+        .and_then(|v| {
+            if let Some(s) = v.as_str() {
+                Some(s.to_string())
+            } else {
+                serde_json::to_string(v).ok()
+            }
+        })
+        .unwrap_or_default();
+    let reason = val
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("High-risk operation requires manual user confirmation.")
+        .to_string();
+    Some(PendingHitlAction {
+        action_id: action_id.to_string(),
+        tool_name,
+        summary,
+        reason,
+    })
+}
+
+pub fn build_hitl_decision_body(action_id: &str, approved: bool) -> String {
+    serde_json::json!({
+        "action_id": action_id,
+        "approved": approved,
+    })
+    .to_string()
 }
 
 /// Isolates `<think>...</think>` reasoning blocks from visible assistant text.
@@ -584,6 +652,49 @@ impl AiEngine {
             active_model,
             models,
         })
+    }
+
+    pub async fn submit_hitl_decision(
+        transport: HttpTransport,
+        action_id: String,
+        tool_name: String,
+        approved: bool,
+    ) -> Result<String, String> {
+        let mut stream = connect_transport(&transport, Duration::from_secs(3))
+            .await
+            .ok_or_else(|| "Unable to reach AURA-CORE daemon".to_string())?;
+        let host_hdr = transport.host_header();
+        let body = build_hitl_decision_body(&action_id, approved);
+        let req = format!(
+            "POST /agent/action/decision HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: CortenAI/0.8\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|e| format!("Failed sending HITL decision: {e}"))?;
+        let mut resp = Vec::new();
+        timeout(Duration::from_secs(5), stream.read_to_end(&mut resp))
+            .await
+            .map_err(|_| "Timed out waiting for HITL decision response".to_string())?
+            .map_err(|e| format!("Failed reading HITL decision response: {e}"))?;
+        let text = String::from_utf8_lossy(&resp);
+        let status_line = text.lines().next().unwrap_or("");
+        let status_code = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok());
+        tracing::info!(
+            tool = %tool_name,
+            action_id = %action_id,
+            approved,
+            "AURA-CORE HITL decision submitted"
+        );
+        if status_code.is_some_and(|code| (200..300).contains(&code)) {
+            Ok(action_id)
+        } else {
+            Err(format!("Decision endpoint returned: {status_line}"))
+        }
     }
 
     pub async fn auto_detect_with_config(
@@ -881,7 +992,10 @@ impl AiEngine {
 
             let json_payload = trimmed.strip_prefix("data: ").unwrap_or(trimmed);
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_payload) {
-                if let Some(tok) = val
+                if let Some(hitl) = parse_hitl_sse_event(&val) {
+                    got_any = true;
+                    let _ = tx.send(StreamChunk::HitlApprovalRequired(hitl));
+                } else if let Some(tok) = val
                     .get("token")
                     .or_else(|| val.get("content"))
                     .or_else(|| val.get("delta"))
@@ -1112,5 +1226,22 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[1].id, "qwen2.5-32b-q4");
         assert_eq!(models[1].size_label, "19.8 GB");
+    }
+
+    #[test]
+    fn test_parse_hitl_sse_event_and_decision_body() {
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"type":"hitl_approval","action_id":"act_42","tool_name":"shell_exec","summary":"rm -rf /tmp/old","reason":"Destructive file delete"}"#,
+        )
+        .unwrap();
+        let hitl = super::parse_hitl_sse_event(&json).expect("hitl should parse");
+        assert_eq!(hitl.action_id, "act_42");
+        assert_eq!(hitl.tool_name, "shell_exec");
+        assert_eq!(hitl.summary, "rm -rf /tmp/old");
+
+        let body: serde_json::Value =
+            serde_json::from_str(&super::build_hitl_decision_body("act_42", true)).unwrap();
+        assert_eq!(body["action_id"], "act_42");
+        assert_eq!(body["approved"], true);
     }
 }

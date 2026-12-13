@@ -84,6 +84,37 @@ impl SystemInfo {
             .map_err(|error| error.to_string())
     }
 
+    /// Detects active screen recording/sharing via either `org.corten.Capture`
+    /// or PipeWire / `xdg-desktop-portal` screencast nodes.
+    pub async fn is_screen_sharing_active() -> bool {
+        if Self::recording_active().await.unwrap_or(false) {
+            return true;
+        }
+        tokio::task::spawn_blocking(Self::detect_pipewire_screencast)
+            .await
+            .unwrap_or(false)
+    }
+
+    fn detect_pipewire_screencast() -> bool {
+        if let Ok(output) = Command::new("pw-cli").args(["ls", "Node"]).output()
+            && output.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for block in stdout.split("\n\tid ") {
+                let lower = block.to_ascii_lowercase();
+                let is_portal = lower.contains("xdg-desktop-portal")
+                    || lower.contains("screencast")
+                    || lower.contains("pipewire-screen");
+                let is_video_source = lower.contains("video/source");
+                let is_idle_or_audio = lower.contains("audio/") || lower.contains("suspended");
+                if is_portal && is_video_source && !is_idle_or_audio {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Formats current time and date
     pub fn get_datetime(time_fmt: &str, date_fmt: &str) -> (String, String) {
         let now = Local::now();

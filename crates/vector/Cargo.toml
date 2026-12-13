@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Pure Rust Vector Database, HNSW-style Graph, WAL & Semantic Desktop Indexing Engine for Corten"
+description = "Pure Rust Vector Database, Rayon Cosine/L2 Search, WAL & Semantic Desktop Indexing Engine for Corten"
 
 [dependencies]
 rayon = "1.10"

@@ -100,6 +100,110 @@ void main() {
 }
 "#;
 
+/// Color-vision deficiency post-process GLES fragment shader (`u_filter_mode`:
+/// 1 = Protanopia, 2 = Deuteranopia, 3 = Tritanopia, 4 = Monochrome).
+pub const COLOR_FILTER_SHADER_SRC: &str = r#"
+precision mediump float;
+varying vec2 v_coords;
+uniform sampler2D tex;
+uniform float alpha;
+uniform float u_filter_mode;
+
+void main() {
+    vec4 col = texture2D(tex, v_coords);
+    vec3 rgb = col.rgb;
+    vec3 out_rgb = rgb;
+    if (u_filter_mode > 3.5) {
+        float g = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        out_rgb = vec3(g);
+    } else if (u_filter_mode > 2.5) {
+        // Tritanopia (blue-yellow deficiency)
+        out_rgb = vec3(
+            0.950 * rgb.r + 0.050 * rgb.g,
+            0.433 * rgb.g + 0.567 * rgb.b,
+            0.475 * rgb.g + 0.525 * rgb.b
+        );
+    } else if (u_filter_mode > 1.5) {
+        // Deuteranopia (green deficiency)
+        out_rgb = vec3(
+            0.625 * rgb.r + 0.375 * rgb.g,
+            0.700 * rgb.r + 0.300 * rgb.g,
+            0.300 * rgb.g + 0.700 * rgb.b
+        );
+    } else if (u_filter_mode > 0.5) {
+        // Protanopia (red deficiency)
+        out_rgb = vec3(
+            0.567 * rgb.r + 0.433 * rgb.g,
+            0.558 * rgb.r + 0.442 * rgb.g,
+            0.242 * rgb.g + 0.758 * rgb.b
+        );
+    }
+    gl_FragColor = vec4(clamp(out_rgb, 0.0, 1.0), col.a) * alpha;
+}
+"#;
+
+pub fn color_filter_shader_mode(filter: corten_config::ColorFilterChoice) -> u32 {
+    match filter {
+        corten_config::ColorFilterChoice::None => 0,
+        corten_config::ColorFilterChoice::Protanopia => 1,
+        corten_config::ColorFilterChoice::Deuteranopia => 2,
+        corten_config::ColorFilterChoice::Tritanopia => 3,
+        corten_config::ColorFilterChoice::Monochrome => 4,
+    }
+}
+
+/// AMD FidelityFX CAS-inspired 5-tap Contrast Adaptive Sharpening GLES fragment shader
+/// for upscaled fullscreen games and low-res windows.
+pub const CAS_SHARPEN_SHADER_SRC: &str = r#"
+precision mediump float;
+varying vec2 v_coords;
+uniform sampler2D tex;
+uniform float alpha;
+uniform vec2 u_texel;
+uniform float u_sharpness;
+
+void main() {
+    vec3 c = texture2D(tex, v_coords).rgb;
+    vec3 n = texture2D(tex, v_coords + vec2(0.0, -u_texel.y)).rgb;
+    vec3 s = texture2D(tex, v_coords + vec2(0.0,  u_texel.y)).rgb;
+    vec3 w = texture2D(tex, v_coords + vec2(-u_texel.x, 0.0)).rgb;
+    vec3 e = texture2D(tex, v_coords + vec2( u_texel.x, 0.0)).rgb;
+
+    vec3 mn = min(min(c, min(n, s)), min(w, e));
+    vec3 mx = max(max(c, max(n, s)), max(w, e));
+
+    // Contrast-adaptive weight avoids ringing on high-contrast edges
+    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
+    amp = sqrt(amp);
+    float peak = -1.0 / mix(8.0, 5.0, clamp(u_sharpness, 0.0, 1.0));
+    vec3 weight = amp * peak;
+
+    vec3 out_rgb = clamp((c + (n + s + w + e) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0);
+    gl_FragColor = vec4(out_rgb, 1.0) * alpha;
+}
+"#;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CasUpscaleConfig {
+    pub enabled: bool,
+    pub sharpness: f32,
+}
+
+pub fn should_apply_cas_upscale(
+    client_w: i32,
+    client_h: i32,
+    output_w: i32,
+    output_h: i32,
+    cfg: CasUpscaleConfig,
+) -> bool {
+    cfg.enabled
+        && client_w > 0
+        && client_h > 0
+        && output_w > 0
+        && output_h > 0
+        && (client_w < output_w || client_h < output_h)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassRegion {
     pub rect: Rectangle<i32, Logical>,
@@ -151,7 +255,10 @@ pub struct DualKawaseBlurPipeline {
     down_program: GlesTexProgram,
     up_program: GlesTexProgram,
     night_light_program: GlesTexProgram,
+    color_filter_program: Option<GlesTexProgram>,
+    cas_program: Option<GlesTexProgram>,
     scene_tex: Option<(Size<i32, BufferCoord>, GlesTexture)>,
+    cas_tex: Option<(Size<i32, BufferCoord>, GlesTexture)>,
     half_tex: Option<(Size<i32, BufferCoord>, GlesTexture)>,
     quarter_tex: Option<(Size<i32, BufferCoord>, GlesTexture)>,
     commit: CommitCounter,
@@ -168,17 +275,31 @@ impl DualKawaseBlurPipeline {
             UniformName::new("u_radius", UniformType::_1f),
         ];
         let nl_uniforms = [UniformName::new("u_warmth", UniformType::_1f)];
+        let cf_uniforms = [UniformName::new("u_filter_mode", UniformType::_1f)];
+        let cas_uniforms = [
+            UniformName::new("u_texel", UniformType::_2f),
+            UniformName::new("u_sharpness", UniformType::_1f),
+        ];
         let down_program =
             renderer.compile_custom_texture_shader(DUAL_KAWASE_DOWN_SRC, &down_uniforms)?;
         let up_program =
             renderer.compile_custom_texture_shader(DUAL_KAWASE_UP_SRC, &up_uniforms)?;
         let night_light_program =
             renderer.compile_custom_texture_shader(NIGHT_LIGHT_SRC, &nl_uniforms)?;
+        let color_filter_program = renderer
+            .compile_custom_texture_shader(COLOR_FILTER_SHADER_SRC, &cf_uniforms)
+            .ok();
+        let cas_program = renderer
+            .compile_custom_texture_shader(CAS_SHARPEN_SHADER_SRC, &cas_uniforms)
+            .ok();
         Ok(Self {
             down_program,
             up_program,
             night_light_program,
+            color_filter_program,
+            cas_program,
             scene_tex: None,
+            cas_tex: None,
             half_tex: None,
             quarter_tex: None,
             commit: CommitCounter::default(),
@@ -199,6 +320,11 @@ impl DualKawaseBlurPipeline {
             let tex =
                 Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Abgr8888, full_size)?;
             self.scene_tex = Some((full_size, tex));
+        }
+        if self.cas_tex.as_ref().map(|(s, _)| *s) != Some(full_size) {
+            let tex =
+                Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Abgr8888, full_size)?;
+            self.cas_tex = Some((full_size, tex));
         }
         if self.half_tex.as_ref().map(|(s, _)| *s) != Some(half_size) {
             let tex =
@@ -436,10 +562,8 @@ impl DualKawaseBlurPipeline {
         backdrops
     }
 
-    /// Renders `scene_elements` into the offscreen `scene_tex` and returns a full-screen
-    /// `TextureShaderElement` that applies luma-preserving Kelvin color temperature grading
-    /// (preserving deep dark blacks while attenuating blue light on midtones/highlights).
-    pub fn generate_night_light_element<E>(
+    #[allow(clippy::too_many_arguments)]
+    fn render_fullscreen_postprocess_element<E>(
         &mut self,
         renderer: &mut GlowRenderer,
         scene_elements: &[E],
@@ -447,6 +571,8 @@ impl DualKawaseBlurPipeline {
         output_phys_size: Size<i32, Physical>,
         scale: f64,
         bg_color: Color32F,
+        program: GlesTexProgram,
+        uniforms: Vec<Uniform<'static>>,
     ) -> Option<TextureShaderElement>
     where
         E: RenderElement<GlowRenderer>,
@@ -458,9 +584,9 @@ impl DualKawaseBlurPipeline {
         }
         self.commit.increment();
 
-        let (_, mut scene_tex) = self.scene_tex.take()?;
+        let (_, mut cas_tex) = self.cas_tex.take()?;
         let pass_ok: Result<(), GlesError> = (|| {
-            let mut target = Bind::<GlesTexture>::bind(renderer, &mut scene_tex)?;
+            let mut target = Bind::<GlesTexture>::bind(renderer, &mut cas_tex)?;
             let full_dmg = [Rectangle::from_size(output_phys_size)];
             let mut frame =
                 renderer.render(&mut target, output_phys_size, Transform::Flipped180)?;
@@ -493,7 +619,7 @@ impl DualKawaseBlurPipeline {
                     smithay::backend::renderer::element::Id::new(),
                     renderer.context_id(),
                     (0.0, 0.0),
-                    scene_tex.clone(),
+                    cas_tex.clone(),
                     1,
                     Transform::Normal,
                     Some(1.0),
@@ -502,17 +628,167 @@ impl DualKawaseBlurPipeline {
                     None,
                     Kind::Unspecified,
                 ),
-                self.night_light_program.clone(),
-                vec![Uniform::new(
-                    Cow::Borrowed("u_warmth"),
-                    UniformValue::_1f(0.85),
-                )],
+                program,
+                uniforms,
             ))
         } else {
             None
         };
 
-        self.scene_tex = Some(((out_w, out_h).into(), scene_tex));
+        self.cas_tex = Some(((out_w, out_h).into(), cas_tex));
+        result
+    }
+
+    /// Renders `scene_elements` into the offscreen `scene_tex` and returns a full-screen
+    /// `TextureShaderElement` that applies luma-preserving Kelvin color temperature grading
+    /// (preserving deep dark blacks while attenuating blue light on midtones/highlights).
+    pub fn generate_night_light_element<E>(
+        &mut self,
+        renderer: &mut GlowRenderer,
+        scene_elements: &[E],
+        front_to_back: bool,
+        output_phys_size: Size<i32, Physical>,
+        scale: f64,
+        bg_color: Color32F,
+    ) -> Option<TextureShaderElement>
+    where
+        E: RenderElement<GlowRenderer>,
+    {
+        let program = self.night_light_program.clone();
+        self.render_fullscreen_postprocess_element(
+            renderer,
+            scene_elements,
+            front_to_back,
+            output_phys_size,
+            scale,
+            bg_color,
+            program,
+            vec![Uniform::new(
+                Cow::Borrowed("u_warmth"),
+                UniformValue::_1f(0.85),
+            )],
+        )
+    }
+
+    /// Applies an accessibility color-vision deficiency correction shader across the frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_color_filter_element<E>(
+        &mut self,
+        renderer: &mut GlowRenderer,
+        scene_elements: &[E],
+        front_to_back: bool,
+        output_phys_size: Size<i32, Physical>,
+        scale: f64,
+        bg_color: Color32F,
+        filter_mode: u32,
+    ) -> Option<TextureShaderElement>
+    where
+        E: RenderElement<GlowRenderer>,
+    {
+        if filter_mode == 0 {
+            return None;
+        }
+        let program = self.color_filter_program.as_ref()?.clone();
+        self.render_fullscreen_postprocess_element(
+            renderer,
+            scene_elements,
+            front_to_back,
+            output_phys_size,
+            scale,
+            bg_color,
+            program,
+            vec![Uniform::new(
+                Cow::Borrowed("u_filter_mode"),
+                UniformValue::_1f(filter_mode as f32),
+            )],
+        )
+    }
+
+    /// Generates a full-frame Contrast Adaptive Sharpening (`CAS_SHARPEN_SHADER_SRC`) element
+    /// when upscaling lower-resolution fullscreen games/windows to native output resolution.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_cas_sharpen_element<E>(
+        &mut self,
+        renderer: &mut GlowRenderer,
+        scene_elements: &[E],
+        front_to_back: bool,
+        output_phys_size: Size<i32, Physical>,
+        scale: f64,
+        bg_color: Color32F,
+        sharpness: f32,
+    ) -> Option<TextureShaderElement>
+    where
+        E: RenderElement<GlowRenderer>,
+    {
+        let cas_program = self.cas_program.clone()?;
+        let out_w = output_phys_size.w.max(4);
+        let out_h = output_phys_size.h.max(4);
+        if self.ensure_textures(renderer, out_w, out_h).is_err() {
+            return None;
+        }
+        self.commit.increment();
+
+        let (_, mut cas_tex) = self.cas_tex.take()?;
+        let pass_ok: Result<(), GlesError> = (|| {
+            let mut target = Bind::<GlesTexture>::bind(renderer, &mut cas_tex)?;
+            let full_dmg = [Rectangle::from_size(output_phys_size)];
+            let mut frame =
+                renderer.render(&mut target, output_phys_size, Transform::Flipped180)?;
+            frame.clear(bg_color, &full_dmg)?;
+            if front_to_back {
+                for elem in scene_elements.iter().rev() {
+                    let src = elem.src();
+                    let dst = elem.geometry(scale.into());
+                    let dmg = [Rectangle::from_size(dst.size)];
+                    elem.draw(&mut frame, src, dst, &dmg, &[])?;
+                }
+            } else {
+                for elem in scene_elements.iter() {
+                    let src = elem.src();
+                    let dst = elem.geometry(scale.into());
+                    let dmg = [Rectangle::from_size(dst.size)];
+                    elem.draw(&mut frame, src, dst, &dmg, &[])?;
+                }
+            }
+            let _ = frame.finish()?;
+            Ok(())
+        })();
+
+        let log_out_w = ((out_w as f64) / scale).round().max(1.0) as i32;
+        let log_out_h = ((out_h as f64) / scale).round().max(1.0) as i32;
+
+        let result = if pass_ok.is_ok() {
+            Some(TextureShaderElement::new(
+                smithay::backend::renderer::element::texture::TextureRenderElement::from_static_texture(
+                    smithay::backend::renderer::element::Id::new(),
+                    renderer.context_id(),
+                    (0.0, 0.0),
+                    cas_tex.clone(),
+                    1,
+                    Transform::Normal,
+                    Some(1.0),
+                    None,
+                    Some(Size::from((log_out_w, log_out_h))),
+                    None,
+                    Kind::Unspecified,
+                ),
+                cas_program,
+                vec![
+                    Uniform::new(
+                        Cow::Borrowed("u_texel"),
+                        UniformValue::_2f(1.0 / out_w as f32, 1.0 / out_h as f32),
+                    ),
+                    Uniform::new(
+                        Cow::Borrowed("u_sharpness"),
+                        UniformValue::_1f(sharpness.clamp(0.0, 1.0)),
+                    ),
+                ],
+            ))
+        } else {
+            None
+        };
+
+        self.cas_tex = Some(((out_w, out_h).into(), cas_tex));
         result
     }
 }
@@ -894,5 +1170,28 @@ mod tests {
 
         let from_rect: GlassRegion = rect.into();
         assert_eq!(from_rect, win_glass);
+    }
+
+    #[test]
+    fn test_cas_upscale_trigger_and_shader_uniforms() {
+        assert!(CAS_SHARPEN_SHADER_SRC.contains("u_texel"));
+        assert!(CAS_SHARPEN_SHADER_SRC.contains("u_sharpness"));
+
+        let cfg = CasUpscaleConfig {
+            enabled: true,
+            sharpness: 0.65,
+        };
+        assert!(should_apply_cas_upscale(1280, 720, 2560, 1440, cfg));
+        assert!(!should_apply_cas_upscale(2560, 1440, 2560, 1440, cfg));
+        assert!(!should_apply_cas_upscale(
+            1280,
+            720,
+            2560,
+            1440,
+            CasUpscaleConfig {
+                enabled: false,
+                sharpness: 0.65,
+            }
+        ));
     }
 }

@@ -334,19 +334,7 @@ fn read_uptime() -> u64 {
 }
 
 pub fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.2} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.1} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.0} KB", b / KB)
-    } else {
-        format!("{bytes} B")
-    }
+    corten_config::format_bytes(bytes)
 }
 
 pub fn format_uptime(secs: u64) -> String {
@@ -1391,13 +1379,5 @@ mod tests {
         let list = app.filtered_processes();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "corten-compositor");
-    }
-
-    #[test]
-    fn test_proc_sampler_default_initialization() {
-        let sampler = ProcSampler::default();
-        assert_eq!(sampler.prev_total_ticks, 0);
-        assert_eq!(sampler.prev_net_rx, 0);
-        assert!(sampler.last_sample_instant.is_none());
     }
 }

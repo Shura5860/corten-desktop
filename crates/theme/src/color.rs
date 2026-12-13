@@ -86,6 +86,31 @@ impl Color {
     }
 }
 
+/// Parses a `#RGB`, `#RRGGBB`, `RRGGBB`, or `#RRGGBBAA` hex color string into `(r, g, b)`.
+pub fn parse_hex_rgb(raw: &str) -> Option<(u8, u8, u8)> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        3 => {
+            let mut bytes = [0u8; 3];
+            for (i, ch) in hex.chars().enumerate() {
+                let d = u8::from_str_radix(&ch.to_string(), 16).ok()?;
+                bytes[i] = d * 17;
+            }
+            Some((bytes[0], bytes[1], bytes[2]))
+        }
+        6 | 8 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some((r, g, b))
+        }
+        _ => None,
+    }
+}
+
 /// Color filter modes for accessibility and visual impairment assistance
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -623,5 +648,15 @@ mod tests {
 
         let too_dark = dark.with_custom_accent("#43342F");
         assert_eq!(too_dark.primary, dark.primary);
+    }
+
+    #[test]
+    fn test_parse_hex_rgb_variants() {
+        assert_eq!(parse_hex_rgb("#CD7F32"), Some((205, 127, 50)));
+        assert_eq!(parse_hex_rgb("CD7F32"), Some((205, 127, 50)));
+        assert_eq!(parse_hex_rgb("#f0a"), Some((255, 0, 170)));
+        assert_eq!(parse_hex_rgb("#11223344"), Some((0x11, 0x22, 0x33)));
+        assert_eq!(parse_hex_rgb("#12345"), None);
+        assert_eq!(parse_hex_rgb("invalid"), None);
     }
 }

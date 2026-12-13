@@ -1,12 +1,14 @@
 [Desktop Entry]
 Name=Corten AI
-GenericName=Yapay Zeka Asistanı
-Comment=Corten Wayland yerel AI masaüstü asistanı
+GenericName=AI Assistant
+GenericName[tr]=Yapay Zeka Asistanı
+Comment=Local AI assistant HUD for Corten Desktop
+Comment[tr]=Corten Wayland yerel AI masaüstü asistanı
 Exec=corten-ai
 Icon=corten-ai
 Terminal=false
 Type=Application
 Categories=System;Utility;AI;
-Keywords=ai;assistant;intelligence;gemini;corten;
+Keywords=ai;assistant;intelligence;corten;
 StartupNotify=true
 

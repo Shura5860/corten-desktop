@@ -1,11 +1,11 @@
 # Maintainer: Corten Desktop Contributors <https://github.com/Shura5860/corten-desktop>
 pkgname=corten-desktop-git
-pkgver=0.7.4.r0.g0000000
+pkgver=0.7.5.r0.g0000000
 pkgrel=1
 pkgdesc="Wayland compositor and desktop environment written in Rust (Smithay + Iced)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Shura5860/corten-desktop"
-license=('GPL-3.0-or-later' 'MIT')
+license=('GPL-3.0-only')
 depends=(
     'wayland'
     'libxkbcommon'
@@ -51,7 +51,7 @@ sha256sums=('SKIP')
 
 pkgver() {
     cd "${srcdir}/corten-desktop"
-    printf "0.7.4.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    printf "0.7.5.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
@@ -117,7 +117,7 @@ package() {
     install -Dm755 "scripts/corten-terminal" "${pkgdir}/usr/bin/corten-terminal"
     install -Dm755 "scripts/corten-enable-greeter" "${pkgdir}/usr/bin/corten-enable-greeter"
 
-    install -Dm644 "corten-session/corten.desktop" \
+    install -Dm644 "assets/corten.desktop" \
         "${pkgdir}/usr/share/wayland-sessions/corten.desktop"
     install -Dm644 "corten-portal/corten.portal" \
         "${pkgdir}/usr/share/xdg-desktop-portal/portals/corten.portal"

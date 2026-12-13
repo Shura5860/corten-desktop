@@ -1,3 +1,4 @@
+pub mod color_mgmt;
 pub mod cursor;
 mod glow_shader;
 mod handlers;
@@ -126,16 +127,26 @@ pub(crate) fn clip_to_body(
 }
 
 // Compositor configuration struct
-#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+#[serde(default)]
 pub(crate) struct CompositorConfig {
     pub gap: i32,
     pub master_ratio: f32,
-    #[serde(default)]
     pub layout_mode: LayoutMode,
-    #[serde(default)]
     pub window_rules: Vec<WindowRuleConfig>,
-    #[serde(default)]
     pub keybindings: KeybindingsConfig,
+}
+
+impl Default for CompositorConfig {
+    fn default() -> Self {
+        Self {
+            gap: 12,
+            master_ratio: 0.55,
+            layout_mode: LayoutMode::default(),
+            window_rules: Vec::new(),
+            keybindings: KeybindingsConfig::default(),
+        }
+    }
 }
 
 pub(crate) fn apply_power_settings(state: &mut CortenCompositor) {
@@ -171,9 +182,10 @@ pub(crate) fn request_system_suspend() {
 }
 
 pub(crate) fn current_language() -> Language {
-    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-        .map(|mgr| Language::from_code(&mgr.get().language))
-        .unwrap_or_else(|_| Language::detect_system())
+    corten_config::load_appearance_language_code()
+        .as_deref()
+        .map(Language::from_code)
+        .unwrap_or_else(Language::detect_system)
 }
 
 pub(crate) fn send_overview_osd() {
@@ -378,6 +390,45 @@ pub(crate) fn handle_media_keys(sym: u32) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TitlebarButton {
+    Close,
+    Maximize,
+    Minimize,
+}
+
+pub(crate) fn hit_test_titlebar_button(
+    rel_x: f64,
+    width: f64,
+    layout: &str,
+) -> Option<TitlebarButton> {
+    match layout {
+        "hidden" | "none" => None,
+        "left" => {
+            if (6.0..34.0).contains(&rel_x) {
+                Some(TitlebarButton::Close)
+            } else if (34.0..60.0).contains(&rel_x) {
+                Some(TitlebarButton::Minimize)
+            } else if (60.0..88.0).contains(&rel_x) {
+                Some(TitlebarButton::Maximize)
+            } else {
+                None
+            }
+        }
+        _ => {
+            if rel_x >= (width - 32.0) && rel_x <= width {
+                Some(TitlebarButton::Close)
+            } else if rel_x >= (width - 58.0) && rel_x < (width - 32.0) {
+                Some(TitlebarButton::Maximize)
+            } else if rel_x >= (width - 88.0) && rel_x < (width - 58.0) {
+                Some(TitlebarButton::Minimize)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 pub(crate) fn compositor_key_name(sym: u32) -> Option<&'static str> {
     match sym {
         keysyms::KEY_Return => Some("return"),
@@ -390,7 +441,11 @@ pub(crate) fn compositor_key_name(sym: u32) -> Option<&'static str> {
         keysyms::KEY_f | keysyms::KEY_F => Some("f"),
         keysyms::KEY_g | keysyms::KEY_G => Some("g"),
         keysyms::KEY_h | keysyms::KEY_H => Some("h"),
-        keysyms::KEY_i | keysyms::KEY_I | keysyms::KEY_comma => Some("i"),
+        keysyms::KEY_i | keysyms::KEY_I => Some("i"),
+        keysyms::KEY_comma | keysyms::KEY_less => Some("comma"),
+        keysyms::KEY_period | keysyms::KEY_greater => Some("period"),
+        keysyms::KEY_minus | keysyms::KEY_underscore => Some("minus"),
+        keysyms::KEY_equal | keysyms::KEY_plus => Some("equal"),
         keysyms::KEY_j | keysyms::KEY_J => Some("j"),
         keysyms::KEY_k | keysyms::KEY_K => Some("k"),
         keysyms::KEY_l | keysyms::KEY_L => Some("l"),
@@ -408,6 +463,7 @@ pub(crate) fn compositor_key_name(sym: u32) -> Option<&'static str> {
         keysyms::KEY_x | keysyms::KEY_X => Some("x"),
         keysyms::KEY_y | keysyms::KEY_Y => Some("y"),
         keysyms::KEY_z | keysyms::KEY_Z => Some("z"),
+        keysyms::KEY_0 => Some("0"),
         keysyms::KEY_1 => Some("1"),
         keysyms::KEY_2 => Some("2"),
         keysyms::KEY_3 => Some("3"),
@@ -418,14 +474,60 @@ pub(crate) fn compositor_key_name(sym: u32) -> Option<&'static str> {
         keysyms::KEY_8 => Some("8"),
         keysyms::KEY_9 => Some("9"),
         keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab => Some("tab"),
+        keysyms::KEY_BackSpace => Some("backspace"),
+        keysyms::KEY_Delete => Some("delete"),
+        keysyms::KEY_Escape => Some("escape"),
+        keysyms::KEY_Print => Some("print"),
+        keysyms::KEY_Home => Some("home"),
+        keysyms::KEY_End => Some("end"),
+        keysyms::KEY_Page_Up => Some("page_up"),
+        keysyms::KEY_Page_Down => Some("page_down"),
         keysyms::KEY_Right => Some("right"),
         keysyms::KEY_Left => Some("left"),
         keysyms::KEY_Up => Some("up"),
         keysyms::KEY_Down => Some("down"),
         keysyms::KEY_slash | keysyms::KEY_question => Some("slash"),
+        keysyms::KEY_XF86AudioRaiseVolume => Some("xf86audioraisevolume"),
+        keysyms::KEY_XF86AudioLowerVolume => Some("xf86audiolowervolume"),
+        keysyms::KEY_XF86AudioMute => Some("xf86audiomute"),
+        keysyms::KEY_XF86MonBrightnessUp => Some("xf86monbrightnessup"),
+        keysyms::KEY_XF86MonBrightnessDown => Some("xf86monbrightnessdown"),
         keysyms::KEY_F1 => Some("f1"),
+        keysyms::KEY_F2 => Some("f2"),
+        keysyms::KEY_F3 => Some("f3"),
+        keysyms::KEY_F4 => Some("f4"),
+        keysyms::KEY_F5 => Some("f5"),
+        keysyms::KEY_F6 => Some("f6"),
+        keysyms::KEY_F7 => Some("f7"),
+        keysyms::KEY_F8 => Some("f8"),
+        keysyms::KEY_F9 => Some("f9"),
+        keysyms::KEY_F10 => Some("f10"),
+        keysyms::KEY_F11 => Some("f11"),
+        keysyms::KEY_F12 => Some("f12"),
         _ => None,
     }
+}
+
+pub(crate) fn match_custom_binding(
+    bindings: &KeybindingsConfig,
+    sym: u32,
+    logo: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<&str> {
+    compositor_key_name(sym)
+        .and_then(|key| bindings.match_custom_command(key, logo, ctrl, alt, shift))
+}
+
+pub(crate) fn spawn_custom_binding_command(cmd: &str) {
+    info!("Compositor Custom Keybinding: Spawning '{}'", cmd);
+    let _ = std::process::Command::new("sh")
+        .args(["-c", cmd])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 pub(crate) fn binding_matches(
@@ -441,6 +543,48 @@ pub(crate) fn binding_matches(
         .is_some_and(|key| bindings.matches(action, key, logo, ctrl, alt, shift))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn secondary_output_location_with_geometry(
+    arrangement: &str,
+    primary_size: (i32, i32),
+    output_size: (i32, i32),
+    next_left_x: &mut i32,
+    next_right_x: &mut i32,
+    next_top_y: &mut i32,
+    next_bottom_y: &mut i32,
+    offset_x: i32,
+    offset_y: i32,
+) -> (i32, i32) {
+    match arrangement {
+        "extend-left" => {
+            *next_left_x -= output_size.0;
+            (*next_left_x, offset_y)
+        }
+        "extend-above" => {
+            *next_top_y -= output_size.1;
+            (offset_x, *next_top_y)
+        }
+        "extend-below" => {
+            let location = (offset_x, *next_bottom_y);
+            *next_bottom_y += output_size.1;
+            if *next_bottom_y < primary_size.1 {
+                *next_bottom_y = primary_size.1;
+            }
+            location
+        }
+        "mirror" => (0, 0),
+        _ => {
+            let location = (*next_right_x, offset_y);
+            *next_right_x += output_size.0;
+            if *next_right_x < primary_size.0 {
+                *next_right_x = primary_size.0;
+            }
+            location
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn secondary_output_location(
     arrangement: &str,
     primary_width: i32,
@@ -449,42 +593,58 @@ pub(crate) fn secondary_output_location(
     output_width: i32,
     offset_y: i32,
 ) -> (i32, i32) {
-    match arrangement {
-        "extend-left" => {
-            *next_left_x -= output_width;
-            (*next_left_x, offset_y)
-        }
-        "mirror" => (0, 0),
-        _ => {
-            let location = (*next_right_x, offset_y);
-            *next_right_x += output_width;
-            if *next_right_x < primary_width {
-                *next_right_x = primary_width;
-            }
-            location
-        }
-    }
+    let mut top = 0;
+    let mut bottom = 1080;
+    secondary_output_location_with_geometry(
+        arrangement,
+        (primary_width, 1080),
+        (output_width, 1080),
+        next_left_x,
+        next_right_x,
+        &mut top,
+        &mut bottom,
+        0,
+        offset_y,
+    )
 }
 
 pub(crate) fn apply_display_settings(state: &mut CortenCompositor) {
+    apply_display_settings_with_save(state, true);
+}
+
+pub(crate) fn apply_display_settings_with_save(state: &mut CortenCompositor, save_profile: bool) {
     let display_config = ConfigManager::<DisplaySettingsConfig>::load_or_default("displays")
         .map(|config| config.get().clone())
         .unwrap_or_default();
     let scale_pct = display_config.scale_pct.clamp(50, 400);
-    if display_config.auto_night_light {
+    state.auto_night_light_enabled = display_config.auto_night_light;
+    state.night_light_start_hour = display_config.night_light_start_hour;
+    state.night_light_end_hour = display_config.night_light_end_hour;
+    state.last_night_light_check = Instant::now();
+    {
         use chrono::Timelike;
         let hour = chrono::Local::now().hour();
-        state.set_night_light_enabled(!(7..19).contains(&hour));
-    } else {
-        state.set_night_light_enabled(display_config.night_light);
+        state.set_night_light_enabled(display_config.is_night_light_active_at_hour(hour));
     }
-    state.vrr_enabled = display_config.vrr;
-    state.configured_vrr = display_config.vrr;
-    state.allow_tearing = display_config.allow_tearing;
-    state.configured_allow_tearing = display_config.allow_tearing;
-    state.auto_fullscreen_game_mode = display_config.auto_fullscreen_game_mode;
-    state.hdr_enabled = display_config.hdr_enabled;
+    let safe_mode = std::env::var("CORTEN_SAFE_MODE").as_deref() == Ok("1");
+    let next_vrr = !safe_mode && display_config.vrr;
+    if state.vrr_enabled != next_vrr || state.configured_vrr != next_vrr {
+        state.vrr_dirty = true;
+    }
+    state.vrr_enabled = next_vrr;
+    state.configured_vrr = next_vrr;
+    state.allow_tearing = !safe_mode && display_config.allow_tearing;
+    state.configured_allow_tearing = state.allow_tearing;
+    state.auto_fullscreen_game_mode = !safe_mode && display_config.auto_fullscreen_game_mode;
+    state.hdr_enabled = !safe_mode && display_config.hdr_enabled;
     state.color_space = display_config.color_space.clone();
+    state.cas_sharpening_enabled = !safe_mode && display_config.cas_sharpening;
+    state.cas_sharpness = display_config.cas_sharpness.clamp(0.0, 1.0);
+    state.color_mgmt.update_output_from_config(
+        display_config.hdr_enabled,
+        &display_config.color_space,
+        display_config.max_luminance_nits,
+    );
     state.xwayland_force_zero_scaling = display_config.xwayland_force_zero_scaling;
     if state.hdr_enabled {
         info!(
@@ -509,26 +669,31 @@ pub(crate) fn apply_display_settings(state: &mut CortenCompositor) {
         None,
     );
     crate::xwayland::sync_x11_scale(scale_pct as f64 / 100.0);
-    let primary_width = state
+    let (primary_width, primary_height) = state
         .output
         .current_mode()
-        .map(|mode| mode.size.w)
-        .unwrap_or_default();
+        .map(|mode| (mode.size.w, mode.size.h))
+        .unwrap_or((1920, 1080));
     let arrangement = display_config.arrangement.as_str();
     let selected_output = display_config.secondary_output.as_str();
     let mut next_left_x = 0;
     let mut next_right_x = primary_width;
+    let mut next_top_y = 0;
+    let mut next_bottom_y = primary_height;
     for output in &state.additional_outputs {
-        let output_width = output
+        let (output_width, output_height) = output
             .current_mode()
-            .map(|mode| mode.size.w)
-            .unwrap_or_default();
-        let location = secondary_output_location(
+            .map(|mode| (mode.size.w, mode.size.h))
+            .unwrap_or((1920, 1080));
+        let location = secondary_output_location_with_geometry(
             arrangement,
-            primary_width,
+            (primary_width, primary_height),
+            (output_width, output_height),
             &mut next_left_x,
             &mut next_right_x,
-            output_width,
+            &mut next_top_y,
+            &mut next_bottom_y,
+            display_config.offset_x,
             display_config.offset_y,
         )
         .into();
@@ -553,7 +718,46 @@ pub(crate) fn apply_display_settings(state: &mut CortenCompositor) {
         "Compositor: display settings applied (primary {}%, secondary {}%, arrangement {}, offset_y {})",
         scale_pct, display_config.secondary_scale_pct, arrangement, display_config.offset_y
     );
+    if save_profile {
+        state.save_current_monitor_profile(&display_config);
+    }
     state.refresh_all_surface_scales();
+}
+
+pub(crate) fn restore_monitor_profile_if_saved(state: &mut CortenCompositor) {
+    let Some(profile) = state.recall_monitor_profile_for_current_topology() else {
+        return;
+    };
+    let Ok(mut mgr) = ConfigManager::<DisplaySettingsConfig>::load_or_default("displays") else {
+        return;
+    };
+    let mut cfg = mgr.get().clone();
+    let changed = cfg.scale_pct != profile.primary_scale_pct
+        || cfg.secondary_scale_pct != profile.secondary_scale_pct
+        || cfg.arrangement != profile.arrangement
+        || cfg.offset_y != profile.offset_y;
+    if !changed {
+        return;
+    }
+    cfg.scale_pct = profile.primary_scale_pct;
+    cfg.secondary_scale_pct = profile.secondary_scale_pct;
+    cfg.arrangement = profile.arrangement.clone();
+    cfg.offset_y = profile.offset_y;
+    if mgr.update(cfg).is_ok() {
+        apply_display_settings(state);
+        let lang = current_language();
+        let body = if lang == corten_i18n::Language::Tr {
+            format!("{} (%{})", profile.topology_key, profile.primary_scale_pct)
+        } else {
+            format!("{} ({}%)", profile.topology_key, profile.primary_scale_pct)
+        };
+        send_osd_notification(
+            "display",
+            lang.tr_en("Monitor Profile Restored", "Monitör Profili Geri Yüklendi"),
+            &body,
+            profile.primary_scale_pct.min(100) as u8,
+        );
+    }
 }
 
 pub(crate) fn secondary_display_settings() -> (u32, String, String, i32) {
@@ -603,6 +807,37 @@ mod tests {
     }
 
     #[test]
+    fn test_hit_test_titlebar_button_layouts() {
+        use super::{TitlebarButton, hit_test_titlebar_button};
+        assert_eq!(
+            hit_test_titlebar_button(785.0, 800.0, "right"),
+            Some(TitlebarButton::Close)
+        );
+        assert_eq!(
+            hit_test_titlebar_button(755.0, 800.0, "right"),
+            Some(TitlebarButton::Maximize)
+        );
+        assert_eq!(
+            hit_test_titlebar_button(725.0, 800.0, "right"),
+            Some(TitlebarButton::Minimize)
+        );
+        assert_eq!(
+            hit_test_titlebar_button(20.0, 800.0, "left"),
+            Some(TitlebarButton::Close)
+        );
+        assert_eq!(
+            hit_test_titlebar_button(46.0, 800.0, "left"),
+            Some(TitlebarButton::Minimize)
+        );
+        assert_eq!(
+            hit_test_titlebar_button(74.0, 800.0, "left"),
+            Some(TitlebarButton::Maximize)
+        );
+        assert_eq!(hit_test_titlebar_button(785.0, 800.0, "hidden"), None);
+        assert_eq!(hit_test_titlebar_button(20.0, 800.0, "hidden"), None);
+    }
+
+    #[test]
     fn secondary_outputs_support_vertical_offset() {
         let mut left = 0;
         let mut right = 1920;
@@ -613,6 +848,43 @@ mod tests {
         assert_eq!(
             secondary_output_location("extend-left", 1920, &mut left, &mut right, 1280, -150),
             (-1280, -150)
+        );
+    }
+
+    #[test]
+    fn secondary_outputs_support_vertical_arrangement() {
+        use super::secondary_output_location_with_geometry;
+        let mut left = 0;
+        let mut right = 2560;
+        let mut top = 0;
+        let mut bottom = 1440;
+        assert_eq!(
+            secondary_output_location_with_geometry(
+                "extend-above",
+                (2560, 1440),
+                (1920, 1080),
+                &mut left,
+                &mut right,
+                &mut top,
+                &mut bottom,
+                320,
+                0,
+            ),
+            (320, -1080)
+        );
+        assert_eq!(
+            secondary_output_location_with_geometry(
+                "extend-below",
+                (2560, 1440),
+                (1920, 1080),
+                &mut left,
+                &mut right,
+                &mut top,
+                &mut bottom,
+                0,
+                0,
+            ),
+            (0, 1440)
         );
     }
 
@@ -874,6 +1146,7 @@ fn main() -> anyhow::Result<()> {
         windows: Vec::new(),
         output_active_workspaces: std::collections::HashMap::new(),
         output_occupied_workspaces: std::collections::HashMap::new(),
+        session_locked: false,
     }));
     let server_snapshot = Arc::clone(&shared_ipc_snapshot);
 
@@ -1132,6 +1405,7 @@ fn main() -> anyhow::Result<()> {
             }
 
             let sleep_tx = ipc_tx.clone();
+            let sleep_snapshot = Arc::clone(&server_snapshot);
             tokio::spawn(async move {
                 if let Ok(sys_conn) = zbus::Connection::system().await
                     && let Ok(proxy) = zbus::Proxy::new(
@@ -1143,16 +1417,49 @@ fn main() -> anyhow::Result<()> {
                     .await
                     && let Ok(mut stream) = proxy.receive_signal("PrepareForSleep").await
                 {
+                    let acquire_inhibitor = || async {
+                        proxy
+                            .call::<_, _, zbus::zvariant::OwnedFd>(
+                                "Inhibit",
+                                &(
+                                    "sleep",
+                                    "corten-compositor",
+                                    "Lock screen before suspend",
+                                    "delay",
+                                ),
+                            )
+                            .await
+                            .ok()
+                    };
+                    let mut sleep_inhibitor = acquire_inhibitor().await;
                     use zbus::export::ordered_stream::OrderedStreamExt;
                     while let Some(msg) = stream.next().await {
                         let going_to_sleep = msg.body().deserialize::<bool>().unwrap_or(false);
-                        let action = if going_to_sleep {
-                            "prepare-sleep"
+                        if going_to_sleep {
+                            let _ = sleep_tx.send(CompositorIpcCommand::CustomAction(
+                                "prepare-sleep".to_string(),
+                            ));
+                            // Hold the delay inhibitor until ext-session-lock activates (max 1.5s)
+                            // so logind suspends only after corten-lock owns the screen.
+                            for _ in 0..15 {
+                                let locked = sleep_snapshot
+                                    .read()
+                                    .map(|g| g.session_locked)
+                                    .unwrap_or(false);
+                                if locked {
+                                    break;
+                                }
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            }
+                            sleep_inhibitor = None;
                         } else {
-                            "resume-wake"
-                        };
-                        let _ =
-                            sleep_tx.send(CompositorIpcCommand::CustomAction(action.to_string()));
+                            let _ = sleep_tx.send(CompositorIpcCommand::CustomAction(
+                                "resume-wake".to_string(),
+                            ));
+                            if sleep_inhibitor.is_none() {
+                                sleep_inhibitor = acquire_inhibitor().await;
+                            }
+                        }
                     }
                 }
             });
@@ -1223,6 +1530,7 @@ fn main() -> anyhow::Result<()> {
     state.a11y_bridge.tree = winit_a11y_tree;
     state.event_broadcaster = Some(main_event_tx);
     state.sync_ipc_snapshot();
+    restore_monitor_profile_if_saved(&mut state);
     apply_display_settings(&mut state);
     apply_power_settings(&mut state);
 
@@ -1293,42 +1601,52 @@ fn main() -> anyhow::Result<()> {
         "Corten Compositor listening on Wayland socket: {}",
         socket_name
     );
-    // FIXME: Audit that the environment access only happens in single-threaded code.
+    // SAFETY: Updated once during nested compositor startup right after binding
+    // the Wayland socket so spawned child commands inherit `socket_name`.
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &socket_name) };
 
     let mut clients = Vec::new();
     let start_time = Instant::now();
 
     let (mut theme_mode, mut active_patina) = (ThemeMode::Dark, PatinaVariant::Rust);
+    let mut custom_accent = String::new();
     let mut window_corner_radius: f32 = 10.0;
     let mut window_border_style: String = "subtle".to_string();
+    let mut titlebar_buttons_layout: String = "right".to_string();
+    let mut configured_cursor_size: u32 = 24;
+    let mut cursor_theme_manager = cursor::CursorThemeManager::new();
     if let Ok(app_cfg) = ConfigManager::<AppearanceConfig>::load_or_default("appearance") {
         theme_mode = match app_cfg.get().theme_mode {
             corten_config::ThemeModeChoice::Light => ThemeMode::Light,
             corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
         };
         active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+        custom_accent = app_cfg.get().accent_color.clone();
         window_corner_radius = app_cfg.get().window_corner_radius as f32;
         window_border_style = app_cfg.get().window_border_style.clone();
+        titlebar_buttons_layout = app_cfg.get().titlebar_buttons_layout.clone();
+        configured_cursor_size = app_cfg.get().cursor_size.clamp(16, 64);
+        cursor_theme_manager.set_theme(&app_cfg.get().cursor_theme);
         state.set_gap_for_all_outputs(app_cfg.get().window_gap);
     }
-    let mut cursor_theme_manager = cursor::CursorThemeManager::new();
 
     if let Ok(a11y_cfg) =
         ConfigManager::<corten_config::AccessibilityConfig>::load_or_default("accessibility")
     {
         state.accessibility = a11y_cfg.get().clone();
-        cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
-            48
-        } else {
-            24
-        });
     }
+    cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
+        configured_cursor_size.max(40)
+    } else {
+        configured_cursor_size
+    });
 
     let mut palette = if state.accessibility.high_contrast {
         Palette::high_contrast_dark()
     } else {
-        Palette::for_mode(theme_mode).with_patina(active_patina)
+        Palette::for_mode(theme_mode)
+            .with_patina(active_patina)
+            .with_custom_accent(&custom_accent)
     }
     .with_color_filter(match state.accessibility.color_filter {
         corten_config::ColorFilterChoice::None => corten_theme::ColorFilterMode::None,
@@ -1421,9 +1739,12 @@ fn main() -> anyhow::Result<()> {
                     corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                 };
                 active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+                custom_accent = app_cfg.get().accent_color.clone();
                 window_corner_radius = app_cfg.get().window_corner_radius as f32;
                 window_border_style = app_cfg.get().window_border_style.clone();
-                state.set_gap_for_all_outputs(app_cfg.get().window_gap);
+                titlebar_buttons_layout = app_cfg.get().titlebar_buttons_layout.clone();
+                configured_cursor_size = app_cfg.get().cursor_size.clamp(16, 64);
+                cursor_theme_manager.set_theme(&app_cfg.get().cursor_theme);
                 palette_dirty = true;
                 info!("Compositor: Theme and Patina updated: {:?}", active_patina);
             }
@@ -1433,18 +1754,20 @@ fn main() -> anyhow::Result<()> {
                 )
             {
                 state.accessibility = a11y_cfg.get().clone();
-                cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
-                    48
-                } else {
-                    24
-                });
                 palette_dirty = true;
             }
+            cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
+                configured_cursor_size.max(40)
+            } else {
+                configured_cursor_size
+            });
             if palette_dirty {
                 palette = if state.accessibility.high_contrast {
                     Palette::high_contrast_dark()
                 } else {
-                    Palette::for_mode(theme_mode).with_patina(active_patina)
+                    Palette::for_mode(theme_mode)
+                        .with_patina(active_patina)
+                        .with_custom_accent(&custom_accent)
                 }
                 .with_color_filter(match state.accessibility.color_filter {
                     corten_config::ColorFilterChoice::None => corten_theme::ColorFilterMode::None,
@@ -2039,7 +2362,19 @@ fn main() -> anyhow::Result<()> {
                                     ) => {
                                         return FilterResult::Intercept(());
                                     }
-                                    _ => {}
+                                    _ => {
+                                        if let Some(cmd) = crate::match_custom_binding(
+                                            &keybindings,
+                                            sym,
+                                            modifiers.logo,
+                                            modifiers.ctrl,
+                                            modifiers.alt,
+                                            modifiers.shift,
+                                        ) {
+                                            crate::spawn_custom_binding_command(cmd);
+                                            return FilterResult::Intercept(());
+                                        }
+                                    }
                                 }
                             }
                             if key_state == KeyState::Pressed {
@@ -2365,7 +2700,7 @@ fn main() -> anyhow::Result<()> {
                         };
                         let window_rects = state.layout.arrange_animated(usable_area);
                         match window_rects.into_iter().rev().find(|(_, r)| r.to_f64().contains(loc)) { Some((_, rect)) => {
-                            if let Some(zone) = crate::layout::hit_test_snap_flyout(rect, loc) {
+                            if let Some(zone) = crate::layout::hit_test_snap_flyout(rect, loc, &titlebar_buttons_layout) {
                                 state.snap_preview = Some(crate::layout::compute_snap_zone_rect(
                                     usable_area,
                                     zone,
@@ -2495,15 +2830,34 @@ fn main() -> anyhow::Result<()> {
                                 let map = layer_map_for_output(&state.output);
                                 map.non_exclusive_zone()
                             };
+                            let mut overview_switched = false;
+                            if state.overview_mode {
+                                let slots = layout::compute_overview_workspace_slots(
+                                    usable_area,
+                                    state.active_workspace,
+                                    &state.layout.workspace_window_counts(),
+                                );
+                                if let Some(target_ws) = layout::hit_test_overview_workspace_slot(
+                                    &slots,
+                                    state.cursor_location,
+                                ) {
+                                    state.switch_workspace(target_ws);
+                                    overview_switched = true;
+                                }
+                            }
                             let window_rects = if state.overview_mode {
                                 state.layout.arrange_overview(usable_area)
                             } else {
                                 state.layout.arrange_animated(usable_area)
                             };
-                            let clicked = window_rects
-                                .into_iter()
-                                .rev()
-                                .find(|(_, rect)| rect.to_f64().contains(state.cursor_location));
+                            let clicked = if overview_switched {
+                                None
+                            } else {
+                                window_rects
+                                    .into_iter()
+                                    .rev()
+                                    .find(|(_, rect)| rect.to_f64().contains(state.cursor_location))
+                            };
 
                             if let Some((window, rect)) = clicked {
                                 if state.overview_mode {
@@ -2524,7 +2878,7 @@ fn main() -> anyhow::Result<()> {
                                 let w_f64 = rect.size.w as f64;
 
                                 if button_code == 1 || button_code == 272 {
-                                    if let Some(zone) = crate::layout::hit_test_snap_flyout(rect, state.cursor_location) {
+                                    if let Some(zone) = crate::layout::hit_test_snap_flyout(rect, state.cursor_location, &titlebar_buttons_layout) {
                                         let usable_area = {
                                             let mut map = layer_map_for_output(&state.output);
                                             map.arrange();
@@ -2555,6 +2909,7 @@ fn main() -> anyhow::Result<()> {
                                             rect,
                                             tabs.len(),
                                             state.cursor_location,
+                                            &titlebar_buttons_layout,
                                         ) {
                                             let target_tab_id = tabs[tab_idx].0;
                                             if let Some((_, focused_win)) =
@@ -2566,50 +2921,56 @@ fn main() -> anyhow::Result<()> {
                                             state.sync_ipc_snapshot();
                                             return;
                                         }
-                                        if rel_win_x >= (w_f64 - 32.0) && rel_win_x <= w_f64 {
-                                            // Close button clicked
-                                            info!("Window Titlebar: Close clicked on {:?}", window);
-                                            crate::layout::close_window(&window);
-                                            return;
-                                        } else if rel_win_x >= (w_f64 - 58.0) && rel_win_x < (w_f64 - 32.0) {
-                                            // Maximize / Restore toggle clicked
-                                            let usable_area = state.usable_area_for_window(&window);
-                                            info!("Window Titlebar: Maximize toggle clicked on {:?}", window);
-                                            state.layout.toggle_maximize(&window, usable_area);
-                                            state.sync_ipc_snapshot();
-                                            return;
-                                        } else if rel_win_x >= (w_f64 - 88.0) && rel_win_x < (w_f64 - 58.0) {
-                                            // Minimize clicked
-                                            info!("Window Titlebar: Minimize clicked on {:?}", window);
-                                            state.layout.minimize_window(&window);
-                                            state.sync_ipc_snapshot();
-                                            return;
-                                        } else {
-                                            // Check double click to maximize / restore
-                                            if let Some((prev_win, prev_instant)) = state.last_titlebar_click.take()
-                                                && prev_win == window && prev_instant.elapsed().as_millis() < 320 {
-                                                    let usable_area = state.usable_area_for_window(&window);
-                                                    info!("Window Titlebar: Double-click maximize toggle on {:?}", window);
-                                                    state.layout.toggle_maximize(&window, usable_area);
-                                                    state.sync_ipc_snapshot();
-                                                    return;
-                                                }
-                                            state.last_titlebar_click = Some((window.clone(), std::time::Instant::now()));
-
-                                            // Dragging anywhere else on the titlebar moves the window
-                                            info!("Window Titlebar: Initiating drag on {:?}", window);
-                                            let mut drag_rect = rect;
-                                            if state.layout.is_maximized(&window) {
-                                                let usable_area = state.usable_area_for_window(&window);
-                                                let restored = state.layout.set_maximized(&window, usable_area, false);
-                                                let new_x = (state.cursor_location.x - (restored.size.w as f64 * 0.5)).round() as i32;
-                                                let new_y = state.cursor_location.y.round() as i32 - 12;
-                                                drag_rect = Rectangle::new(Point::from((new_x, new_y)), restored.size);
-                                                state.layout.set_floating_geometry(&window, drag_rect);
-                                                layout::configure_window_geometry(&window, drag_rect);
+                                        match hit_test_titlebar_button(
+                                            rel_win_x,
+                                            w_f64,
+                                            &titlebar_buttons_layout,
+                                        ) {
+                                            Some(TitlebarButton::Close) => {
+                                                info!("Window Titlebar: Close clicked on {:?}", window);
+                                                crate::layout::close_window(&window);
+                                                return;
                                             }
-                                            state.dragged_window = Some((window.clone(), state.cursor_location, drag_rect));
-                                            return;
+                                            Some(TitlebarButton::Maximize) => {
+                                                let usable_area = state.usable_area_for_window(&window);
+                                                info!("Window Titlebar: Maximize toggle clicked on {:?}", window);
+                                                state.layout.toggle_maximize(&window, usable_area);
+                                                state.sync_ipc_snapshot();
+                                                return;
+                                            }
+                                            Some(TitlebarButton::Minimize) => {
+                                                info!("Window Titlebar: Minimize clicked on {:?}", window);
+                                                state.layout.minimize_window(&window);
+                                                state.sync_ipc_snapshot();
+                                                return;
+                                            }
+                                            None => {
+                                                // Check double click to maximize / restore
+                                                if let Some((prev_win, prev_instant)) = state.last_titlebar_click.take()
+                                                    && prev_win == window && prev_instant.elapsed().as_millis() < 320 {
+                                                        let usable_area = state.usable_area_for_window(&window);
+                                                        info!("Window Titlebar: Double-click maximize toggle on {:?}", window);
+                                                        state.layout.toggle_maximize(&window, usable_area);
+                                                        state.sync_ipc_snapshot();
+                                                        return;
+                                                    }
+                                                state.last_titlebar_click = Some((window.clone(), std::time::Instant::now()));
+
+                                                // Dragging anywhere else on the titlebar moves the window
+                                                info!("Window Titlebar: Initiating drag on {:?}", window);
+                                                let mut drag_rect = rect;
+                                                if state.layout.is_maximized(&window) {
+                                                    let usable_area = state.usable_area_for_window(&window);
+                                                    let restored = state.layout.set_maximized(&window, usable_area, false);
+                                                    let new_x = (state.cursor_location.x - (restored.size.w as f64 * 0.5)).round() as i32;
+                                                    let new_y = state.cursor_location.y.round() as i32 - 12;
+                                                    drag_rect = Rectangle::new(Point::from((new_x, new_y)), restored.size);
+                                                    state.layout.set_floating_geometry(&window, drag_rect);
+                                                    layout::configure_window_geometry(&window, drag_rect);
+                                                }
+                                                state.dragged_window = Some((window.clone(), state.cursor_location, drag_rect));
+                                                return;
+                                            }
                                         }
                                     } else if titlebar_h > 0.0
                                         && let Some(edge) = layout::hit_test_resize_edge(rect, state.cursor_location, 8.0) {
@@ -2659,6 +3020,11 @@ fn main() -> anyhow::Result<()> {
                                 state.layout.drag_split_window(window.clone(), target_win, dir, new_on_first);
                                 state.snap_preview = None;
                             } _ => if let Some(snap_rect) = state.snap_preview.take() {
+                                if let Some((_, cur_rect)) =
+                                    window_rects.iter().find(|(w, _)| w == &window)
+                                {
+                                    state.layout.seed_window_rect(&window, *cur_rect);
+                                }
                                 state.layout.set_fullscreen(&window, false);
                                 state.layout.set_floating_geometry(&window, snap_rect);
                                 layout::configure_window_geometry(&window, snap_rect);
@@ -2888,14 +3254,18 @@ fn main() -> anyhow::Result<()> {
             } else {
                 // 3. Windows with 1:1 Touchpad Gesture tracking & Kinetic Momentum (Rendered in front-to-back Z-order)
                 state.step_gesture_kinetic();
-                let gesture_offset_x = (state.gesture_swipe_dx * 1.4).round() as i32;
                 let active_window = state.layout.active_window().cloned();
                 for (window, rect) in layouts.iter().rev() {
                     if !layout::is_window_mapped(window) {
                         continue;
                     }
-                    let mut shifted_rect = *rect;
-                    shifted_rect.loc.x += gesture_offset_x;
+                    let shifted_rect = crate::render::apply_gesture_window_transform(
+                        *rect,
+                        state.gesture_swipe_dx,
+                        state.gesture_swipe_dy,
+                        state.gesture_active,
+                    );
+                    let focus_t = state.layout.window_focus_factor(window);
                     let is_active = active_window.as_ref() == Some(window);
 
                     let phys_rect = Rectangle::new(
@@ -2924,10 +3294,10 @@ fn main() -> anyhow::Result<()> {
                         (window_corner_radius, window_corner_radius)
                     };
 
-                    if is_active {
+                    if !is_fs {
                         let is_high_vis = state.accessibility.high_vis_focus_ring
                             || state.accessibility.high_contrast;
-                        let (border_alpha, border_w, halo_radiance) = if is_high_vis {
+                        let (active_border_alpha, active_border_w, active_halo) = if is_high_vis {
                             (0.95_f32, 2.0_f32, 0.16_f32)
                         } else {
                             match window_border_style.as_str() {
@@ -2936,63 +3306,44 @@ fn main() -> anyhow::Result<()> {
                                 _ => (0.48, 1.25, 0.0),
                             }
                         };
-                        let (ring_width, ring_color) = if is_high_vis {
-                            (
-                                3,
-                                Color32F::new(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    0.95,
-                                ),
-                            )
-                        } else {
-                            (
-                                1,
-                                Color32F::new(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    border_alpha,
-                                ),
-                            )
-                        };
+                        let (glow_size, halo_color, border_color, border_w) =
+                            crate::render::compute_blended_window_rim(
+                                &palette,
+                                focus_t,
+                                active_border_alpha,
+                                active_border_w,
+                                active_halo,
+                            );
 
-                        // Render clean GLSL elevation shadow + subtle hairline glass rim
+                        // Render clean GLSL elevation shadow + smoothly blended focus rim
                         if let Some(manager) = glow_shader.as_ref() {
-                            let halo_color = [
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                halo_radiance,
-                            ];
-                            let border_color = [
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                border_alpha,
-                            ];
-                            let glow_elem = manager.create_styled_element(
-                                glow_rect,
-                                38,
-                                corner_radii,
-                                halo_color,
-                                border_color,
-                                border_w,
+                            if focus_t > 0.02 || active_border_alpha > 0.01 {
+                                let glow_elem = manager.create_styled_element(
+                                    glow_rect,
+                                    glow_size,
+                                    corner_radii,
+                                    halo_color,
+                                    border_color,
+                                    border_w,
+                                );
+                                elements.push(CustomRenderElement::from(glow_elem));
+                            } else {
+                                let shadow_elem = manager.create_inactive_shadow_element(
+                                    glow_rect,
+                                    corner_radii,
+                                    [1.0, 1.0, 1.0, 0.09],
+                                );
+                                elements.push(CustomRenderElement::from(shadow_elem));
+                            }
+                        } else if focus_t > 0.05 && active_border_alpha > 0.01 {
+                            let ring_width = if is_high_vis { 3 } else { 1 };
+                            let ring_color = Color32F::new(
+                                border_color[0],
+                                border_color[1],
+                                border_color[2],
+                                border_color[3],
                             );
-                            elements.push(CustomRenderElement::from(glow_elem));
-                        } else if border_alpha > 0.01 {
                             draw_glow_ring(&mut elements, phys_rect, 0, ring_width, ring_color, 2);
-                        }
-                    } else {
-                        // Grounded elevation shadow + subtle 1px glass rim for inactive windows
-                        if let Some(manager) = glow_shader.as_ref() {
-                            let shadow_elem = manager.create_inactive_shadow_element(
-                                glow_rect,
-                                corner_radii,
-                                [1.0, 1.0, 1.0, 0.09],
-                            );
-                            elements.push(CustomRenderElement::from(shadow_elem));
                         } else {
                             let inactive_color = Color32F::new(1.0, 1.0, 1.0, 0.12);
                             draw_glow_ring(&mut elements, phys_rect, 0, 1, inactive_color, 2);
@@ -3055,29 +3406,8 @@ fn main() -> anyhow::Result<()> {
                         let tabs = state.layout.window_tabs_metadata(win_id);
                         let (app_id, title) = layout::window_metadata(window);
                         let rounded_header = glow_shader.as_ref().map(|manager| {
-                            let (header_bg, _, _) =
-                                crate::render::compute_titlebar_colors(&palette, is_active, false);
-                            let bg_top = if is_active {
-                                [
-                                    (header_bg.r() + 0.035).min(1.0),
-                                    (header_bg.g() + 0.038).min(1.0),
-                                    (header_bg.b() + 0.048).min(1.0),
-                                    0.98,
-                                ]
-                            } else {
-                                [
-                                    (header_bg.r() + 0.018).min(1.0),
-                                    (header_bg.g() + 0.020).min(1.0),
-                                    (header_bg.b() + 0.025).min(1.0),
-                                    0.95,
-                                ]
-                            };
-                            let bg_bottom = [header_bg.r(), header_bg.g(), header_bg.b(), 0.98];
-                            let rim = if is_active {
-                                [1.0, 1.0, 1.0, 0.16]
-                            } else {
-                                [1.0, 1.0, 1.0, 0.07]
-                            };
+                            let (bg_top, bg_bottom, rim) =
+                                crate::render::titlebar_gradient_plates(&palette, focus_t);
                             let header_log = Rectangle::new(
                                 glow_rect.loc,
                                 Size::from((glow_rect.size.w, titlebar_h)),
@@ -3107,7 +3437,67 @@ fn main() -> anyhow::Result<()> {
                             &tabs,
                             rounded_header,
                             state.snap_flyout_window == Some(win_id),
+                            &titlebar_buttons_layout,
                         );
+                    }
+                }
+
+                // Render closing/minimizing ghost window cards (smooth scale-down & fade)
+                for closing in state.layout.closing_windows() {
+                    let closing_rect = closing.logical_rect();
+                    let ghost_rect = crate::state::compute_zoomed_glow_rect(
+                        closing_rect,
+                        state.zoom_level,
+                        zoom_pan,
+                        base_scale,
+                    );
+                    if let Some(manager) = glow_shader.as_ref() {
+                        let header_elem = manager.create_rounded_header_element(
+                            ghost_rect,
+                            10.0,
+                            [
+                                palette.surface.r,
+                                palette.surface.g,
+                                palette.surface.b,
+                                0.55 * closing.alpha,
+                            ],
+                            [
+                                palette.background.r,
+                                palette.background.g,
+                                palette.background.b,
+                                0.65 * closing.alpha,
+                            ],
+                            [1.0, 1.0, 1.0, 0.14 * closing.alpha],
+                        );
+                        elements.push(CustomRenderElement::from(header_elem));
+                        let shadow_elem = manager.create_styled_element(
+                            ghost_rect,
+                            22,
+                            (10.0, 10.0),
+                            [0.0; 4],
+                            [1.0, 1.0, 1.0, 0.14 * closing.alpha],
+                            1.0,
+                        );
+                        elements.push(CustomRenderElement::from(shadow_elem));
+                    } else {
+                        let phys_closing = Rectangle::new(
+                            closing_rect.loc.to_physical_precise_round(fractional_scale) + zoom_pan,
+                            closing_rect
+                                .size
+                                .to_physical_precise_round(fractional_scale),
+                        );
+                        elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                            Id::new(),
+                            phys_closing,
+                            CommitCounter::default(),
+                            Color32F::new(
+                                palette.surface.r,
+                                palette.surface.g,
+                                palette.surface.b,
+                                0.55 * closing.alpha,
+                            ),
+                            Kind::Unspecified,
+                        )));
                     }
                 }
             }
@@ -3128,6 +3518,7 @@ fn main() -> anyhow::Result<()> {
             }
 
             // Render silky translucent luminous mist preview when snapping/docking a window
+            let snap_alpha = state.step_snap_preview_alpha();
             if fullscreen_win.is_none() {
                 if let Some(snap_rect) = state.snap_preview {
                     let snap_margin = 10;
@@ -3142,7 +3533,12 @@ fn main() -> anyhow::Result<()> {
                         let mist_elem = manager.create_snap_preview_element(
                             inset_log,
                             12.0,
-                            [palette.primary.r, palette.primary.g, palette.primary.b, 1.0],
+                            [
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                snap_alpha,
+                            ],
                         );
                         elements.push(CustomRenderElement::from(mist_elem));
                     } else {
@@ -3154,7 +3550,7 @@ fn main() -> anyhow::Result<()> {
                             palette.primary.r,
                             palette.primary.g,
                             palette.primary.b,
-                            0.10,
+                            0.10 * snap_alpha,
                         );
                         elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
                             Id::new(),
@@ -3432,6 +3828,25 @@ fn main() -> anyhow::Result<()> {
                     elements.push(night_light_overlay(size));
                 }
             }
+            let cf_mode =
+                crate::glow_shader::color_filter_shader_mode(state.accessibility.color_filter);
+            if !state.screen_asleep
+                && cf_mode > 0
+                && !state.game_mode
+                && let Some(cf_elem) = blur_pipeline.as_mut().and_then(|pipeline| {
+                    pipeline.generate_color_filter_element(
+                        renderer,
+                        &elements,
+                        false,
+                        size,
+                        fractional_scale,
+                        bg_color,
+                        cf_mode,
+                    )
+                })
+            {
+                elements.push(CustomRenderElement::from(cf_elem));
+            }
 
             let mut frame = renderer
                 .render(&mut framebuffer, size, Transform::Flipped180)
@@ -3461,10 +3876,17 @@ fn main() -> anyhow::Result<()> {
                 bg_color,
             );
 
-            // Notify surfaces about frame timing
+            // Notify surfaces about frame timing (with background window throttling)
             let elapsed_ms = start_time.elapsed().as_millis() as u32;
+            let active_win = state.layout.active_window().cloned();
+            let has_fs = state.layout.active_fullscreen_window().is_some();
             for (window, _) in &layouts {
-                if let Some(surface) = layout::window_wl_surface(window) {
+                let win_id = layout::window_stable_id(window);
+                let is_active =
+                    active_win.as_ref() == Some(window) || state.layout.is_fullscreen(window);
+                if state.should_send_window_frame(win_id, is_active, has_fs, elapsed_ms)
+                    && let Some(surface) = layout::window_wl_surface(window)
+                {
                     send_frames_surface_tree(&surface, elapsed_ms);
                 }
             }
@@ -3500,6 +3922,7 @@ fn main() -> anyhow::Result<()> {
 
             display.dispatch_clients(&mut state)?;
             display.flush_clients()?;
+            state.maybe_update_auto_night_light();
         }
 
         backend
@@ -3508,7 +3931,13 @@ fn main() -> anyhow::Result<()> {
 
         // Adaptive frame rate limiter: 120Hz (8ms) while animating/dragging, 60Hz (16ms) steady, 50ms asleep
         // Tearing / VRR: If an active fullscreen window requests tearing (presentation hint Async), bypass sleep
-        let is_animating = state.layout.is_animating(usable_area) || state.dragged_window.is_some();
+        let is_animating = state.layout.is_animating(usable_area)
+            || state.dragged_window.is_some()
+            || state.gesture_kinetic_active
+            || state.gesture_active
+            || state.gesture_swipe_dx.abs() > 0.5
+            || state.gesture_swipe_dy.abs() > 0.5
+            || (state.snap_preview.is_some() && state.snap_preview_alpha < 0.99);
         let allows_tearing = state.allow_tearing
             || state
                 .layout
@@ -4366,6 +4795,7 @@ pub(crate) fn draw_window_titlebar(
     tabs: &[(u64, String, bool)],
     rounded_header: Option<PixelShaderElement>,
     show_snap_flyout: bool,
+    buttons_layout: &str,
 ) {
     let mut tb_elements: Vec<CustomRenderElement> = Vec::with_capacity(96);
 
@@ -4426,9 +4856,16 @@ pub(crate) fn draw_window_titlebar(
             Kind::Unspecified,
         )));
 
+        let is_left_buttons = buttons_layout == "left";
+        let left_btn_pad = if is_left_buttons {
+            (88.0 * scale).round() as i32
+        } else {
+            0
+        };
+
         // 4. Window Icon on the left side (Paket A Bespoke Metallic Squircle Icon)
         let icon_size = (20.0 * scale).round() as i32;
-        let icon_x = rect.loc.x + (10.0 * scale).round() as i32;
+        let icon_x = rect.loc.x + (10.0 * scale).round() as i32 + left_btn_pad;
 
         let scale_key = (scale * 100.0).round() as i32;
         let icon_key = format!(
@@ -4472,7 +4909,7 @@ pub(crate) fn draw_window_titlebar(
         // 4.5. Dynamic Context Badge & Unsaved Dirty Dot ('●')
         let mut badge_offset_x = 0;
         if let Some(badge) = crate::layout::extract_titlebar_badge(app_id, title) {
-            let pill_x = rect.loc.x + (35.0 * scale).round() as i32;
+            let pill_x = rect.loc.x + (35.0 * scale).round() as i32 + left_btn_pad;
             let pill_h = (16.0 * scale).round() as i32;
             let pill_y = rect.loc.y + (header_h - pill_h) / 2;
             let pill_w = (22.0 * scale).round() as i32;
@@ -4552,7 +4989,7 @@ pub(crate) fn draw_window_titlebar(
         };
 
         if let Some((buf, _tw, th)) = cached {
-            let text_x = rect.loc.x + (36.0 * scale).round() as i32 + badge_offset_x;
+            let text_x = rect.loc.x + (36.0 * scale).round() as i32 + badge_offset_x + left_btn_pad;
             let text_y = rect.loc.y + (header_h - th) / 2;
             let text_pos: smithay::utils::Point<f64, smithay::utils::Physical> =
                 smithay::utils::Point::from((text_x as f64, text_y as f64));
@@ -4571,8 +5008,13 @@ pub(crate) fn draw_window_titlebar(
 
         // 5.5. Tabbed Window Stacking Strip (when window is part of a Tab Group)
         if tabs.len() >= 2 && rect.size.w >= (260.0 * scale).round() as i32 {
-            let start_x = rect.loc.x + (148.0 * scale).round() as i32;
-            let max_right = rect.loc.x + rect.size.w - (96.0 * scale).round() as i32;
+            let start_x = rect.loc.x + (148.0 * scale).round() as i32 + left_btn_pad;
+            let right_reserve = if buttons_layout == "right" {
+                (96.0 * scale).round() as i32
+            } else {
+                (16.0 * scale).round() as i32
+            };
+            let max_right = rect.loc.x + rect.size.w - right_reserve;
             let avail_w = (max_right - start_x).max(60);
             let tab_count = tabs.len() as i32;
             let slot_w = (avail_w / tab_count).clamp((36.0 * scale) as i32, (96.0 * scale) as i32);
@@ -4628,8 +5070,8 @@ pub(crate) fn draw_window_titlebar(
             }
         }
 
-        // 6. Modern Circular Window Control Buttons (Min/Max in Dark Graphite Gray, Close in Corten Orange)
-        if rect.size.w > 140 {
+        // 6. Modern Circular Window Control Buttons (Configurable Right / Left / Hidden)
+        if rect.size.w > 140 && buttons_layout != "hidden" && buttons_layout != "none" {
             let log_rect = Rectangle::new(
                 Point::from((
                     (rect.loc.x as f64 / scale).round() as i32,
@@ -4645,21 +5087,34 @@ pub(crate) fn draw_window_titlebar(
             let w_log = log_rect.size.w as f64;
 
             let flyout_hovered = show_snap_flyout
-                && crate::layout::is_maximize_or_flyout_hovered(log_rect, cursor_loc);
+                && crate::layout::is_maximize_or_flyout_hovered(
+                    log_rect,
+                    cursor_loc,
+                    buttons_layout,
+                );
 
-            let hover_close =
-                (0.0..=36.0).contains(&rel_cy) && rel_cx >= (w_log - 32.0) && rel_cx <= w_log;
-            let hover_max = ((0.0..=36.0).contains(&rel_cy)
-                && rel_cx >= (w_log - 60.0)
-                && rel_cx < (w_log - 32.0))
-                || flyout_hovered;
-            let hover_min = (0.0..=36.0).contains(&rel_cy)
-                && rel_cx >= (w_log - 88.0)
-                && rel_cx < (w_log - 60.0);
+            let hovered_btn = if (0.0..=36.0).contains(&rel_cy) {
+                hit_test_titlebar_button(rel_cx, w_log, buttons_layout)
+            } else {
+                None
+            };
+            let hover_close = hovered_btn == Some(TitlebarButton::Close);
+            let hover_max = hovered_btn == Some(TitlebarButton::Maximize) || flyout_hovered;
+            let hover_min = hovered_btn == Some(TitlebarButton::Minimize);
 
-            let close_x = rect.loc.x + rect.size.w - (31.0 * scale).round() as i32;
-            let max_x = rect.loc.x + rect.size.w - (59.0 * scale).round() as i32;
-            let min_x = rect.loc.x + rect.size.w - (87.0 * scale).round() as i32;
+            let (close_x, min_x, max_x) = if is_left_buttons {
+                (
+                    rect.loc.x + (10.0 * scale).round() as i32,
+                    rect.loc.x + (38.0 * scale).round() as i32,
+                    rect.loc.x + (66.0 * scale).round() as i32,
+                )
+            } else {
+                (
+                    rect.loc.x + rect.size.w - (31.0 * scale).round() as i32,
+                    rect.loc.x + rect.size.w - (87.0 * scale).round() as i32,
+                    rect.loc.x + rect.size.w - (59.0 * scale).round() as i32,
+                )
+            };
 
             let max_kind = if is_maximized { 'R' } else { 'M' };
             let scale_key = (scale * 100.0).round() as i32;
@@ -4708,8 +5163,9 @@ pub(crate) fn draw_window_titlebar(
 
             // 7. Interactive Snap Layouts Flyout Card when hovering Maximize ('□') button
             if flyout_hovered {
-                let flyout_log = crate::layout::snap_flyout_bounds(log_rect);
-                let hovered_zone = crate::layout::hit_test_snap_flyout(log_rect, cursor_loc);
+                let flyout_log = crate::layout::snap_flyout_bounds(log_rect, buttons_layout);
+                let hovered_zone =
+                    crate::layout::hit_test_snap_flyout(log_rect, cursor_loc, buttons_layout);
                 let flyout_phys = Rectangle::new(
                     flyout_log.loc.to_physical_precise_round(scale),
                     flyout_log.size.to_physical_precise_round(scale),

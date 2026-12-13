@@ -20,7 +20,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cargo Cache
         uses: actions/cache@v4
@@ -60,8 +60,14 @@ jobs:
       - name: Verify shell & packaging scripts syntax
         run: |
           bash -n install.sh
+          bash -n scripts/quick-install.sh
+          bash -n scripts/install-release-bin.sh
+          bash -n scripts/corten-enable-greeter
           bash -n packaging/debian/build-deb.sh
           sh -n scripts/corten-terminal
+
+      - name: Check formatting
+        run: cargo fmt --all --check
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

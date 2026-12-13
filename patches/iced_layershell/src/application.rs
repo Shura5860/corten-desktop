@@ -261,6 +261,9 @@ where
                     LayershellCustomActionsWithInfo::MarginChange(margin) => {
                         ev.main_window().set_margin(margin);
                     }
+                    LayershellCustomActionsWithInfo::ExclusiveZoneChange(zone) => {
+                        ev.main_window().set_exclusive_zone(zone);
+                    }
                     LayershellCustomActionsWithInfo::SizeChange((width, height)) => {
                         ev.main_window().set_size((width, height));
                     }

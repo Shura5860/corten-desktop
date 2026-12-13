@@ -42,11 +42,13 @@ use iced_layershell::settings::{LayerShellSettings, Settings};
 use iced_runtime::Task;
 
 mod config;
+mod helpers;
 mod sni;
 mod system;
 mod weather;
 
 use config::{PanelConfig, PanelPosition};
+use helpers::*;
 use system::SystemInfo;
 use weather::WeatherReport;
 
@@ -132,49 +134,60 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting Corten macOS Dock (corten-panel)...");
 
     let config_manager = ConfigManager::<PanelConfig>::load_or_default("panel")?;
-    let initial_config = config_manager.get().clone();
+    let args: Vec<String> = std::env::args().collect();
+    let cli_overrides = parse_panel_cli_overrides(&args);
+    let mut initial_config = config_manager.get().clone();
+    if let Some(pos) = cli_overrides.position {
+        initial_config.position = pos;
+    }
+    if let Some(style) = cli_overrides.style {
+        initial_config.style = style;
+    }
 
     let (ipc_tx, ipc_rx) = tokio::sync::mpsc::unbounded_channel();
 
-    // Spawn D-Bus org.corten.Panel service for CLI / IPC toggling & reload
-    let dbus_tx = ipc_tx.clone();
-    std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            tracing::warn!("Failed to initialize tokio runtime for Panel D-Bus service");
-            return;
+    // Primary panel owns org.corten.Panel and StatusNotifierWatcher; secondary panel skips D-Bus name registration.
+    if !cli_overrides.secondary {
+        let dbus_tx = ipc_tx.clone();
+        std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                tracing::warn!("Failed to initialize tokio runtime for Panel D-Bus service");
+                return;
+            };
+
+            rt.block_on(async move {
+                let server = PanelServer {
+                    tx: dbus_tx.clone(),
+                };
+                let (watcher, _items) = sni::StatusNotifierWatcherServer::new(dbus_tx);
+                watcher.start_monitor();
+                if let Ok(b) = Builder::session()
+                    && let Ok(b) = b.name("org.corten.Panel")
+                    && let Ok(b) = b.serve_at("/org/corten/Panel", server)
+                    && let Ok(b) = b.serve_at("/StatusNotifierWatcher", watcher)
+                    && let Ok(conn) = b.build().await
+                {
+                    // Request org.kde.StatusNotifierWatcher non-fatally so panel IPC
+                    // remains active even if another system tray watcher is running.
+                    let _ = conn.request_name("org.kde.StatusNotifierWatcher").await;
+                    std::future::pending::<()>().await;
+                }
+            });
+        });
+    }
+
+    let anchor = compute_panel_layer_anchor(initial_config.position, initial_config.style);
+    let margin = compute_panel_layer_margin(initial_config.position, initial_config.style);
+    let exclusive_zone =
+        if initial_config.style == config::PanelStyle::Flush && !initial_config.autohide {
+            initial_config.height.clamp(44, 72) as i32
+        } else {
+            0
         };
 
-        rt.block_on(async move {
-            let server = PanelServer {
-                tx: dbus_tx.clone(),
-            };
-            let (watcher, _items) = sni::StatusNotifierWatcherServer::new(dbus_tx);
-            watcher.start_monitor();
-            if let Ok(b) = Builder::session()
-                && let Ok(b) = b.name("org.corten.Panel")
-                && let Ok(b) = b.serve_at("/org/corten/Panel", server)
-                && let Ok(b) = b.serve_at("/StatusNotifierWatcher", watcher)
-                && let Ok(conn) = b.build().await
-            {
-                // Request org.kde.StatusNotifierWatcher non-fatally so panel IPC
-                // remains active even if another system tray watcher is running.
-                let _ = conn.request_name("org.kde.StatusNotifierWatcher").await;
-                std::future::pending::<()>().await;
-            }
-        });
-    });
-
-    let anchor = match initial_config.position {
-        PanelPosition::Top => Anchor::Top,
-        PanelPosition::Bottom => Anchor::Bottom,
-    };
-
-    let (margin, exclusive_zone) = ((0, 0, 10, 0), 0);
-
-    let args: Vec<String> = std::env::args().collect();
     let binded_output = args
         .windows(2)
         .find(|w| w[0] == "--output" || w[0] == "-o")
@@ -184,6 +197,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("Opening Corten Panel in windowed preview mode (corten-panel --preview)...");
         let rx_cell = std::sync::Mutex::new(Some(ipc_rx));
         let out_clone = binded_output.clone();
+        let preview_pos = cli_overrides.position;
+        let preview_style = cli_overrides.style;
         iced::application(
             "Corten Panel & Control Deck — Live Preview",
             CortenPanelApp::update_preview,
@@ -206,6 +221,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config_manager: cm,
                 ipc_rx: rx,
                 output_name: out_clone.clone(),
+                position_override: preview_pos,
+                style_override: preview_style,
             });
             app.show_control_center = true;
             app.popover_transition = Transition::new(Motion::DURATION_EMPHASIZED_DECELERATE);
@@ -224,10 +241,39 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         config_manager,
         ipc_rx: Some(ipc_rx),
         output_name: binded_output.clone(),
+        position_override: cli_overrides.position,
+        style_override: cli_overrides.style,
     };
 
     let initial_item_count = 1 + initial_config.pinned_apps.len() + 2;
     let initial_width = ((initial_item_count as u32) * 58 + 48).clamp(380, 1100);
+
+    let bar_h_init = initial_config.height.clamp(44, 72);
+    let (initial_layer_w, initial_layer_h) = if initial_config.position.is_vertical() {
+        let w = if initial_config.style == config::PanelStyle::Flush {
+            bar_h_init
+        } else {
+            bar_h_init + 18
+        };
+        let h = if initial_config.style == config::PanelStyle::Flush {
+            0
+        } else {
+            initial_width.min(900)
+        };
+        (w, h)
+    } else {
+        let w = if initial_config.style == config::PanelStyle::Flush {
+            0
+        } else {
+            initial_width
+        };
+        let h = if initial_config.style == config::PanelStyle::Flush {
+            bar_h_init
+        } else {
+            bar_h_init + 26
+        };
+        (w, h)
+    };
 
     CortenPanelApp::run(Settings {
         id: Some("corten-panel".into()),
@@ -241,7 +287,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             layer: Layer::Top, // High priority desktop bar, below Overlay (lockscreen)
             margin,
             exclusive_zone,
-            size: Some((initial_width, initial_config.height.max(82))), // Center-aligned compact dock pill + subtle ^ drawer handle
+            size: Some((initial_layer_w, initial_layer_h)), // Center-aligned compact dock pill or edge-to-edge flush bar
             // Request keyboard focus on demand when a popover is open so its
             // controls remain usable without a pointer.
             keyboard_interactivity: KeyboardInteractivity::OnDemand,
@@ -318,6 +364,8 @@ pub struct PanelAppFlags {
     pub config_manager: ConfigManager<PanelConfig>,
     pub ipc_rx: Option<tokio::sync::mpsc::UnboundedReceiver<PanelIpcCommand>>,
     pub output_name: Option<String>,
+    pub position_override: Option<PanelPosition>,
+    pub style_override: Option<config::PanelStyle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -329,6 +377,21 @@ pub enum ActiveApp {
     Editor,
     Ai,
     Forge,
+}
+
+impl ActiveApp {
+    pub fn from_name(app_name: &str) -> Self {
+        match app_name {
+            "terminal" | "corten-terminal" => Self::Terminal,
+            "files" | "corten-files" => Self::Files,
+            "settings" | "corten-settings" => Self::Settings,
+            "editor" => Self::Editor,
+            "browser" => Self::Browser,
+            "corten-ai" | "ai" => Self::Ai,
+            "corten-forge" | "forge" | "store" | "software" => Self::Forge,
+            _ => Self::Terminal,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -656,6 +719,8 @@ impl TryInto<LayershellCustomActions> for Message {
 pub struct CortenPanelApp {
     config_manager: ConfigManager<PanelConfig>,
     config: PanelConfig,
+    position_override: Option<PanelPosition>,
+    style_override: Option<config::PanelStyle>,
     _config_watcher: Option<notify::RecommendedWatcher>,
     ipc_rx: Option<
         std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<PanelIpcCommand>>>,
@@ -674,6 +739,7 @@ pub struct CortenPanelApp {
     battery_status: Option<(u8, bool)>, // (percent, is_charging)
     bluetooth_status: (bool, Option<String>), // (powered, device_name)
     dnd_enabled: bool,
+    auto_dnd_before_share: Option<bool>,
     show_wifi_details: bool,
     show_control_center: bool,
     show_power_menu: bool,
@@ -739,10 +805,16 @@ pub struct CortenPanelApp {
     audio_vu_level: (f32, f32),
     last_dock_width: u32,
     last_layer_size: (u32, u32),
+    last_layer_anchor: Option<Anchor>,
+    last_layer_margin: Option<(i32, i32, i32, i32)>,
+    last_layer_exclusive_zone: Option<i32>,
+    last_on_ac: Option<bool>,
     hovered_dock_item: Option<String>,
+    dock_hover_scales: std::collections::HashMap<String, f32>,
     launch_bounce: Option<(ActiveApp, u8)>,
     eq_tick: u8,
     osd_display_level: f32,
+    osd_transition: Transition,
     last_tick_sec: u64,
 }
 
@@ -997,21 +1069,6 @@ fn save_pinned_clipboard(items: &[String]) {
     if let Ok(json) = serde_json::to_string_pretty(items) {
         let _ = std::fs::write(path, json);
     }
-}
-
-fn is_hex_color_entry(s: &str) -> bool {
-    parse_hex_swatch_color(s).is_some()
-}
-
-fn parse_hex_swatch_color(s: &str) -> Option<iced::Color> {
-    let trimmed = s.trim();
-    if trimmed.starts_with('#') && trimmed.len() == 7 {
-        let r = u8::from_str_radix(&trimmed[1..3], 16).ok()?;
-        let g = u8::from_str_radix(&trimmed[3..5], 16).ok()?;
-        let b = u8::from_str_radix(&trimmed[5..7], 16).ok()?;
-        return Some(iced::Color::from_rgb8(r, g, b));
-    }
-    None
 }
 
 fn for_clip_tab<'a>(
@@ -1602,6 +1659,46 @@ impl CortenPanelApp {
         total_content_w.clamp(min_w, 1800)
     }
 
+    fn calculate_vertical_dock_height(&self) -> u32 {
+        let mut ws_set = std::collections::BTreeSet::from([1usize, 2usize, self.active_workspace]);
+        for &occ in &self.occupied_workspaces {
+            let occ_u = occ as usize;
+            if (1..=9).contains(&occ_u) {
+                ws_set.insert(occ_u);
+            }
+        }
+        let ws_h = ws_set.len() as u32 * 23;
+        let pinned_h = self.config.pinned_apps.len() as u32 * 44;
+        let mut seen = std::collections::HashSet::new();
+        let mut dyn_unpinned = 0u32;
+        for (_, app_id, title, _, _, _) in &self.compositor_windows {
+            let eff = if !app_id.trim().is_empty() {
+                app_id.as_str()
+            } else if !title.trim().is_empty() {
+                title.as_str()
+            } else {
+                continue;
+            };
+            let is_pinned = self
+                .config
+                .pinned_apps
+                .iter()
+                .any(|pin| is_matching_pinned(eff, pin));
+            if !is_pinned && seen.insert(eff.to_string()) {
+                dyn_unpinned += 1;
+            }
+        }
+        let dyn_h = dyn_unpinned * 44;
+        let privacy_h = if self.recording_active { 28 } else { 0 };
+        let header_h = if self.config.show_launcher_button {
+            86
+        } else {
+            42
+        };
+        let footer_h = 96;
+        (header_h + ws_h + pinned_h + dyn_h + privacy_h + footer_h + 36).clamp(320, 960)
+    }
+
     fn close_all_popovers(&mut self) {
         self.show_control_center = false;
         self.show_power_menu = false;
@@ -1619,8 +1716,94 @@ impl CortenPanelApp {
         self.pending_power_action = None;
     }
 
+    fn dock_hover_target(&self, item_key: &str) -> f32 {
+        if self.hovered_dock_item.as_deref() == Some(item_key) {
+            return 1.0;
+        }
+        if let Some(hovered_idx) = self
+            .hovered_dock_item
+            .as_ref()
+            .and_then(|h| self.config.pinned_apps.iter().position(|p| p == h))
+            && let Some(idx) = self.config.pinned_apps.iter().position(|p| p == item_key)
+            && hovered_idx.abs_diff(idx) == 1
+        {
+            return 0.5;
+        }
+        0.0
+    }
+
+    fn has_pending_dock_hover_anim(&self) -> bool {
+        if self
+            .dock_hover_scales
+            .iter()
+            .any(|(k, &v)| (self.dock_hover_target(k) - v).abs() > 0.01)
+        {
+            return true;
+        }
+        if let Some(ref hovered) = self.hovered_dock_item {
+            if self.dock_hover_scales.get(hovered).copied().unwrap_or(0.0) < 0.99 {
+                return true;
+            }
+            if let Some(h_idx) = self.config.pinned_apps.iter().position(|p| p == hovered) {
+                for neighbor in [h_idx.checked_sub(1), h_idx.checked_add(1)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(pin) = self.config.pinned_apps.get(neighbor)
+                        && self.dock_hover_scales.get(pin).copied().unwrap_or(0.0) < 0.49
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn step_dock_hover_scales(&mut self) {
+        if let Some(hovered) = self.hovered_dock_item.clone() {
+            self.dock_hover_scales.entry(hovered.clone()).or_insert(0.0);
+            if let Some(h_idx) = self.config.pinned_apps.iter().position(|p| p == &hovered) {
+                for neighbor in [h_idx.checked_sub(1), h_idx.checked_add(1)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(pin) = self.config.pinned_apps.get(neighbor) {
+                        self.dock_hover_scales.entry(pin.clone()).or_insert(0.0);
+                    }
+                }
+            }
+        }
+        let keys: Vec<String> = self.dock_hover_scales.keys().cloned().collect();
+        for key in keys {
+            let target = self.dock_hover_target(&key);
+            if let Some(val) = self.dock_hover_scales.get_mut(&key) {
+                if (target - *val).abs() <= 0.01 {
+                    *val = target;
+                } else {
+                    *val = Transition::smooth_lerp(*val, target, 0.34);
+                }
+            }
+        }
+        self.dock_hover_scales.retain(|_, v| *v > 0.01);
+    }
+
+    fn target_layer_anchor(&self) -> Anchor {
+        compute_panel_layer_anchor(self.config.position, self.config.style)
+    }
+
+    fn target_layer_margin(&self) -> (i32, i32, i32, i32) {
+        compute_panel_layer_margin(self.config.position, self.config.style)
+    }
+
     fn layer_config_task(&mut self) -> Task<Message> {
-        let dynamic_width = self.calculate_dock_width();
+        let dynamic_len = if self.config.style == config::PanelStyle::Flush {
+            0
+        } else if self.config.position.is_vertical() {
+            self.calculate_vertical_dock_height()
+        } else {
+            self.calculate_dock_width()
+        };
         let popover_open = self.show_control_center
             || self.show_power_menu
             || self.show_calendar
@@ -1634,24 +1817,91 @@ impl CortenPanelApp {
             || self.show_desktop_context_hub
             || self.show_app_drawer;
 
-        let height = if !self.panel_visible {
-            1
-        } else if popover_open {
-            560
-        } else if self.osd_state.is_some() {
-            138
+        let bar_h = self.config.height.clamp(44, 72);
+        let (width, height) = if self.config.position.is_vertical() {
+            let w = if !self.panel_visible {
+                1
+            } else if popover_open {
+                if self.show_app_drawer || self.active_window_previews.is_some() {
+                    bar_h + 700
+                } else {
+                    bar_h + 420
+                }
+            } else if self.osd_state.is_some() {
+                320
+            } else if self.config.style == config::PanelStyle::Flush {
+                bar_h
+            } else {
+                bar_h + 22
+            };
+            let h = if self.config.style == config::PanelStyle::Flush {
+                0
+            } else if popover_open {
+                640
+            } else {
+                dynamic_len
+            };
+            (w, h)
         } else {
-            82
+            let h = if !self.panel_visible {
+                1
+            } else if popover_open {
+                560
+            } else if self.osd_state.is_some() {
+                138
+            } else if self.config.style == config::PanelStyle::Flush {
+                bar_h
+            } else {
+                bar_h + 26
+            };
+            (dynamic_len, h)
         };
 
-        let target = (dynamic_width, height);
-        if self.last_layer_size == target {
-            return Task::none();
+        let mut tasks = Vec::new();
+        let target_anchor = self.target_layer_anchor();
+        if self.last_layer_anchor != Some(target_anchor) {
+            self.last_layer_anchor = Some(target_anchor);
+            tasks.push(Task::done(Message::LayerAction(
+                LayershellCustomActions::AnchorChange(target_anchor),
+            )));
         }
-        self.last_layer_size = target;
-        Task::done(Message::LayerAction(LayershellCustomActions::SizeChange(
-            target,
-        )))
+
+        let target_margin = self.target_layer_margin();
+        if self.last_layer_margin != Some(target_margin) {
+            self.last_layer_margin = Some(target_margin);
+            tasks.push(Task::done(Message::LayerAction(
+                LayershellCustomActions::MarginChange(target_margin),
+            )));
+        }
+
+        let target_ez = if self.config.style == config::PanelStyle::Flush
+            && !self.config.autohide
+            && self.panel_visible
+        {
+            bar_h as i32
+        } else {
+            0
+        };
+        if self.last_layer_exclusive_zone != Some(target_ez) {
+            self.last_layer_exclusive_zone = Some(target_ez);
+            tasks.push(Task::done(Message::LayerAction(
+                LayershellCustomActions::ExclusiveZoneChange(target_ez),
+            )));
+        }
+
+        let target = (width, height);
+        if self.last_layer_size != target {
+            self.last_layer_size = target;
+            tasks.push(Task::done(Message::LayerAction(
+                LayershellCustomActions::SizeChange(target),
+            )));
+        }
+
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
     }
 }
 
@@ -1662,13 +1912,14 @@ impl Application for CortenPanelApp {
     type Executor = iced::executor::Default;
 
     fn new(mut flags: Self::Flags) -> (Self, Task<Self::Message>) {
-        let config = flags.config_manager.get().clone();
-        let watcher = flags
-            .config_manager
-            .spawn_watcher()
-            .map(|(w, _)| w)
-            .map_err(|e| warn!("Failed to spawn config watcher: {:?}", e))
-            .ok();
+        let mut config = flags.config_manager.get().clone();
+        if let Some(pos) = flags.position_override {
+            config.position = pos;
+        }
+        if let Some(style) = flags.style_override {
+            config.style = style;
+        }
+        let watcher = None;
         let ipc_rx = flags
             .ipc_rx
             .take()
@@ -1723,6 +1974,8 @@ impl Application for CortenPanelApp {
         let mut app = Self {
             config_manager: flags.config_manager,
             config,
+            position_override: flags.position_override,
+            style_override: flags.style_override,
             _config_watcher: watcher,
             ipc_rx,
             theme_mode,
@@ -1741,6 +1994,7 @@ impl Application for CortenPanelApp {
             battery_status,
             bluetooth_status,
             dnd_enabled: false,
+            auto_dnd_before_share: None,
             show_wifi_details: false,
             show_control_center: false,
             show_power_menu: false,
@@ -1815,10 +2069,16 @@ impl Application for CortenPanelApp {
             audio_vu_level: (0.0, 0.0),
             last_dock_width: 600,
             last_layer_size: (0, 0),
+            last_layer_anchor: None,
+            last_layer_margin: None,
+            last_layer_exclusive_zone: None,
+            last_on_ac: battery_status.map(|(_, charging)| charging),
             hovered_dock_item: None,
+            dock_hover_scales: std::collections::HashMap::new(),
             launch_bounce: None,
             eq_tick: 0,
             osd_display_level: 50.0,
+            osd_transition: Transition::completed(Motion::DURATION_SHORT),
             last_tick_sec: 0,
         };
         let init_dock_w = app.calculate_dock_width();
@@ -1838,9 +2098,10 @@ impl Application for CortenPanelApp {
                     },
                     Message::WifiScanned,
                 ),
-                Task::perform(SystemInfo::recording_active(), |result| {
-                    Message::RecordingStatus(result.unwrap_or(false))
-                }),
+                Task::perform(
+                    SystemInfo::is_screen_sharing_active(),
+                    Message::RecordingStatus,
+                ),
             ]),
         )
     }
@@ -1867,6 +2128,8 @@ impl Application for CortenPanelApp {
 
         let needs_fast_animation = !self.popover_transition.is_complete()
             || !self.drawer_transition.is_complete()
+            || !self.osd_transition.is_complete()
+            || self.has_pending_dock_hover_anim()
             || self.launch_bounce.is_some()
             || self
                 .osd_state
@@ -1944,6 +2207,7 @@ impl Application for CortenPanelApp {
     }
 
     fn update(&mut self, message: Self::Message) -> Task<Self::Message> {
+        let had_osd = self.osd_state.is_some();
         if matches!(
             &message,
             Message::ToggleControlCenter
@@ -1963,1321 +2227,419 @@ impl Application for CortenPanelApp {
         ) {
             self.popover_transition.restart();
         }
-        match message {
-            Message::AnimationTick => {
-                self.popover_transition.tick(16);
-                self.drawer_transition.tick(16);
-                if let Some((_, target_lvl, _)) = &self.osd_state {
-                    self.osd_display_level =
-                        Transition::smooth_lerp(self.osd_display_level, *target_lvl as f32, 0.28);
-                }
-                if let Some((b_app, ticks)) = self.launch_bounce {
-                    if ticks > 1 {
-                        self.launch_bounce = Some((b_app, ticks - 1));
-                    } else {
-                        self.launch_bounce = None;
+        let task = (|| -> Task<Self::Message> {
+            match message {
+                Message::AnimationTick => {
+                    self.popover_transition.tick(16);
+                    self.drawer_transition.tick(16);
+                    self.osd_transition.tick(16);
+                    self.step_dock_hover_scales();
+                    if let Some((_, target_lvl, _)) = &self.osd_state {
+                        self.osd_display_level = Transition::smooth_lerp(
+                            self.osd_display_level,
+                            *target_lvl as f32,
+                            0.28,
+                        );
                     }
-                }
-                let is_audio_playing =
-                    self.media_players.iter().any(|p| {
+                    if let Some((b_app, ticks)) = self.launch_bounce {
+                        if ticks > 1 {
+                            self.launch_bounce = Some((b_app, ticks - 1));
+                        } else {
+                            self.launch_bounce = None;
+                        }
+                    }
+                    let is_audio_playing = self.media_players.iter().any(|p| {
                         p.playback_status == corten_services::mpris::PlaybackStatus::Playing
                     }) || !self.app_streams.is_empty();
-                if is_audio_playing {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis();
-                    self.eq_tick = ((now / 180) % 4) as u8;
-                    let phase = (now as f32 / 110.0).sin();
-                    let phase2 = (now as f32 / 75.0).cos();
-                    let target_l = (0.50 + 0.35 * phase + 0.12 * phase2).clamp(0.12, 0.96);
-                    let target_r = (0.50 + 0.30 * phase2 + 0.18 * phase).clamp(0.12, 0.96);
-                    self.audio_vu_level.0 = self.audio_vu_level.0 * 0.70 + target_l * 0.30;
-                    self.audio_vu_level.1 = self.audio_vu_level.1 * 0.70 + target_r * 0.30;
-                } else {
-                    self.audio_vu_level.0 *= 0.85;
-                    self.audio_vu_level.1 *= 0.85;
-                }
-            }
-            Message::IpcCommand(cmd) => match cmd {
-                PanelIpcCommand::Toggle => {
-                    self.panel_visible = !self.panel_visible;
-                    info!("IPC panel visibility changed: {}", self.panel_visible);
-                    return self.layer_config_task();
-                }
-                PanelIpcCommand::ReloadConfig => {
-                    info!("IPC ReloadConfig received in CortenPanelApp - reloading from disk");
-                    if let Ok(app_cfg) = corten_config::ConfigManager::<
-                        corten_config::AppearanceConfig,
-                    >::load_or_default("appearance")
-                    {
-                        self.language = Language::from_code(&app_cfg.get().language);
-                        self.active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
-                        self.custom_accent = app_cfg.get().accent_color.clone();
-                        self.theme_mode = match app_cfg.get().theme_mode {
-                            corten_config::ThemeModeChoice::Light => ThemeMode::Light,
-                            corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
-                        };
+                    if is_audio_playing {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis();
+                        self.eq_tick = ((now / 180) % 4) as u8;
+                        let phase = (now as f32 / 110.0).sin();
+                        let phase2 = (now as f32 / 75.0).cos();
+                        let target_l = (0.50 + 0.35 * phase + 0.12 * phase2).clamp(0.12, 0.96);
+                        let target_r = (0.50 + 0.30 * phase2 + 0.18 * phase).clamp(0.12, 0.96);
+                        self.audio_vu_level.0 = self.audio_vu_level.0 * 0.70 + target_l * 0.30;
+                        self.audio_vu_level.1 = self.audio_vu_level.1 * 0.70 + target_r * 0.30;
+                    } else {
+                        self.audio_vu_level.0 *= 0.85;
+                        self.audio_vu_level.1 *= 0.85;
                     }
-                    if let Ok(new_cfg_mgr) = ConfigManager::<PanelConfig>::load_or_default("panel")
-                    {
-                        self.config = new_cfg_mgr.get().clone();
-                        self.config_manager = new_cfg_mgr;
-                        info!("Panel config reloaded successfully: {:?}", self.config);
+                }
+                Message::IpcCommand(cmd) => match cmd {
+                    PanelIpcCommand::Toggle => {
+                        self.panel_visible = !self.panel_visible;
+                        info!("IPC panel visibility changed: {}", self.panel_visible);
                         return self.layer_config_task();
                     }
-                }
-                PanelIpcCommand::TriggerModule(module) => {
-                    match module.as_str() {
-                        "calendar" => {
-                            self.show_calendar = !self.show_calendar;
-                            self.show_control_center = false;
-                            self.show_power_menu = false;
-                            self.show_clipboard_modal = false;
-                            self.show_notification_center = false;
+                    PanelIpcCommand::ReloadConfig => {
+                        info!("IPC ReloadConfig received in CortenPanelApp - reloading from disk");
+                        if let Ok(app_cfg) = corten_config::ConfigManager::<
+                            corten_config::AppearanceConfig,
+                        >::load_or_default("appearance")
+                        {
+                            self.language = Language::from_code(&app_cfg.get().language);
+                            self.active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+                            self.custom_accent = app_cfg.get().accent_color.clone();
+                            self.theme_mode = match app_cfg.get().theme_mode {
+                                corten_config::ThemeModeChoice::Light => ThemeMode::Light,
+                                corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
+                            };
                         }
-                        "control-center" => {
-                            self.show_control_center = !self.show_control_center;
-                            self.show_calendar = false;
-                            self.show_power_menu = false;
-                            self.show_clipboard_modal = false;
-                            self.show_notification_center = false;
-                        }
-                        "clipboard" => {
-                            self.show_clipboard_modal = !self.show_clipboard_modal;
-                            self.show_calendar = false;
-                            self.show_control_center = false;
-                            self.show_power_menu = false;
-                            self.show_notification_center = false;
-                            if self.show_clipboard_modal
-                                && let Some(txt) = SystemInfo::read_clipboard_text()
-                                && self.clipboard_history.first() != Some(&txt)
-                            {
-                                self.clipboard_history.retain(|item| item != &txt);
-                                self.clipboard_history.insert(0, txt);
-                                if self.clipboard_history.len() > 30 {
-                                    self.clipboard_history.truncate(30);
-                                }
+                        if let Ok(new_cfg_mgr) =
+                            ConfigManager::<PanelConfig>::load_or_default("panel")
+                        {
+                            let mut next_cfg = new_cfg_mgr.get().clone();
+                            if let Some(pos) = self.position_override {
+                                next_cfg.position = pos;
                             }
-                        }
-                        "notifications" => {
-                            self.show_notification_center = !self.show_notification_center;
-                            self.show_calendar = false;
-                            self.show_control_center = false;
-                            self.show_power_menu = false;
-                            self.show_clipboard_modal = false;
-                            self.show_desktop_context_hub = false;
-                        }
-                        "desktop_hub" | "desktop-hub" | "canvas" => {
-                            self.show_desktop_context_hub = !self.show_desktop_context_hub;
-                            self.show_calendar = false;
-                            self.show_control_center = false;
-                            self.show_power_menu = false;
-                            self.show_clipboard_modal = false;
-                            self.show_notification_center = false;
-                            self.popover_transition.restart();
+                            if let Some(style) = self.style_override {
+                                next_cfg.style = style;
+                            }
+                            self.config = next_cfg;
+                            self.config_manager = new_cfg_mgr;
+                            info!("Panel config reloaded successfully: {:?}", self.config);
                             return self.layer_config_task();
                         }
-                        cmd if cmd.starts_with("osd:mic") => {
-                            self.mic_active = SystemInfo::is_mic_active();
-                            self.osd_state = Some((OsdKind::MicMute(!self.mic_active), 0, 3));
-                        }
-                        cmd if cmd.starts_with("osd:battery") => {
-                            let pct = self.battery_status.map(|b| b.0).unwrap_or(20);
-                            self.osd_state = Some((OsdKind::BatteryWarning(pct), pct, 3));
-                        }
-                        cmd if cmd.starts_with("osd:volume") => {
-                            self.audio_status = pipewire::get_volume();
-                            self.mic_active = SystemInfo::is_mic_active();
-                            let vol = if let Some(stripped) = cmd.strip_prefix("osd:volume:") {
-                                stripped.trim().parse::<u8>().unwrap_or_else(|_| {
-                                    self.audio_status.map(|a| a.0).unwrap_or(50)
-                                })
-                            } else {
-                                self.audio_status.map(|a| a.0).unwrap_or(50)
-                            };
-                            self.osd_state = Some((OsdKind::Volume, vol, 3));
-                        }
-                        cmd if cmd.starts_with("osd:brightness") => {
-                            let bri = if let Some(stripped) = cmd.strip_prefix("osd:brightness:") {
-                                stripped
-                                    .trim()
-                                    .parse::<u8>()
-                                    .unwrap_or_else(|_| SystemInfo::get_brightness_percent())
-                            } else {
-                                SystemInfo::get_brightness_percent()
-                            };
-                            self.osd_state = Some((OsdKind::Brightness, bri, 3));
-                        }
-                        "osd:switcher" => {
-                            let (_, _, windows) = SystemInfo::get_compositor_state_for_output(
-                                self.output_name.as_deref(),
-                            );
-                            let list: Vec<(String, String, bool)> = windows
-                                .into_iter()
-                                .map(|(_, app_id, title, _, is_active, _)| {
-                                    (app_id, title, is_active)
-                                })
-                                .collect();
-                            if !list.is_empty() {
-                                self.osd_state = Some((OsdKind::Switcher(list), 100, 3));
+                    }
+                    PanelIpcCommand::TriggerModule(module) => {
+                        match module.as_str() {
+                            "calendar" => {
+                                self.show_calendar = !self.show_calendar;
+                                self.show_control_center = false;
+                                self.show_power_menu = false;
+                                self.show_clipboard_modal = false;
+                                self.show_notification_center = false;
                             }
-                        }
-                        cmd if cmd.starts_with("osd:toast:") => {
-                            let msg = cmd.trim_start_matches("osd:toast:").to_string();
-                            self.osd_state = Some((OsdKind::Toast(msg), 100, 5));
-                        }
-                        cmd if cmd.starts_with("toast:") => {
-                            let msg = cmd.trim_start_matches("toast:").to_string();
-                            self.osd_state = Some((OsdKind::Toast(msg), 100, 5));
-                        }
-                        cmd if cmd.starts_with("osd:workspace:") => {
-                            if let Ok(ws) = cmd
-                                .trim_start_matches("osd:workspace:")
-                                .trim()
-                                .parse::<usize>()
-                            {
-                                self.active_workspace = ws;
-                                self.osd_state = Some((OsdKind::Workspace(ws), ws as u8, 3));
+                            "control-center" => {
+                                self.show_control_center = !self.show_control_center;
+                                self.show_calendar = false;
+                                self.show_power_menu = false;
+                                self.show_clipboard_modal = false;
+                                self.show_notification_center = false;
                             }
-                        }
-                        "power" => {
-                            self.show_power_menu = !self.show_power_menu;
-                            self.show_calendar = false;
-                            self.show_control_center = false;
-                        }
-                        "audio" => {
-                            self.show_volume_slider = !self.show_volume_slider;
-                            self.show_wifi_details = false;
-                        }
-                        "wifi" => {
-                            self.show_wifi_details = !self.show_wifi_details;
-                            self.show_volume_slider = false;
-                        }
-                        "launcher" => {
-                            let is_running = std::process::Command::new("pidof")
-                                .arg("corten-launcher")
-                                .output()
-                                .map(|o| o.status.success())
-                                .unwrap_or(false);
-
-                            if is_running {
-                                let _ = std::process::Command::new("pkill")
-                                    .args(["-TERM", "-x", "corten-launcher"])
-                                    .spawn();
-                            } else {
-                                let bin = find_binary("corten-launcher");
-                                if let Err(error) =
-                                    std::process::Command::new(bin).arg("--start-menu").spawn()
+                            "clipboard" => {
+                                self.show_clipboard_modal = !self.show_clipboard_modal;
+                                self.show_calendar = false;
+                                self.show_control_center = false;
+                                self.show_power_menu = false;
+                                self.show_notification_center = false;
+                                if self.show_clipboard_modal
+                                    && let Some(txt) = SystemInfo::read_clipboard_text()
+                                    && self.clipboard_history.first() != Some(&txt)
                                 {
-                                    warn!(%error, "Failed to open launcher module");
+                                    self.clipboard_history.retain(|item| item != &txt);
+                                    self.clipboard_history.insert(0, txt);
+                                    if self.clipboard_history.len() > 30 {
+                                        self.clipboard_history.truncate(30);
+                                    }
                                 }
                             }
-                        }
-                        _ => warn!(module = %module, "Unknown panel module requested"),
-                    }
+                            "notifications" => {
+                                self.show_notification_center = !self.show_notification_center;
+                                self.show_calendar = false;
+                                self.show_control_center = false;
+                                self.show_power_menu = false;
+                                self.show_clipboard_modal = false;
+                                self.show_desktop_context_hub = false;
+                            }
+                            "desktop_hub" | "desktop-hub" | "canvas" => {
+                                self.show_desktop_context_hub = !self.show_desktop_context_hub;
+                                self.show_calendar = false;
+                                self.show_control_center = false;
+                                self.show_power_menu = false;
+                                self.show_clipboard_modal = false;
+                                self.show_notification_center = false;
+                                self.popover_transition.restart();
+                                return self.layer_config_task();
+                            }
+                            cmd if cmd.starts_with("osd:mic") => {
+                                self.mic_active = SystemInfo::is_mic_active();
+                                self.osd_state = Some((OsdKind::MicMute(!self.mic_active), 0, 3));
+                            }
+                            cmd if cmd.starts_with("osd:battery") => {
+                                let pct = self.battery_status.map(|b| b.0).unwrap_or(20);
+                                self.osd_state = Some((OsdKind::BatteryWarning(pct), pct, 3));
+                            }
+                            cmd if cmd.starts_with("osd:volume") => {
+                                self.audio_status = pipewire::get_volume();
+                                self.mic_active = SystemInfo::is_mic_active();
+                                let vol = if let Some(stripped) = cmd.strip_prefix("osd:volume:") {
+                                    stripped.trim().parse::<u8>().unwrap_or_else(|_| {
+                                        self.audio_status.map(|a| a.0).unwrap_or(50)
+                                    })
+                                } else {
+                                    self.audio_status.map(|a| a.0).unwrap_or(50)
+                                };
+                                self.osd_state = Some((OsdKind::Volume, vol, 3));
+                            }
+                            cmd if cmd.starts_with("osd:brightness") => {
+                                let bri =
+                                    if let Some(stripped) = cmd.strip_prefix("osd:brightness:") {
+                                        stripped.trim().parse::<u8>().unwrap_or_else(|_| {
+                                            SystemInfo::get_brightness_percent()
+                                        })
+                                    } else {
+                                        SystemInfo::get_brightness_percent()
+                                    };
+                                self.osd_state = Some((OsdKind::Brightness, bri, 3));
+                            }
+                            "osd:switcher" => {
+                                let (_, _, windows) = SystemInfo::get_compositor_state_for_output(
+                                    self.output_name.as_deref(),
+                                );
+                                let list: Vec<(String, String, bool)> = windows
+                                    .into_iter()
+                                    .map(|(_, app_id, title, _, is_active, _)| {
+                                        (app_id, title, is_active)
+                                    })
+                                    .collect();
+                                if !list.is_empty() {
+                                    self.osd_state = Some((OsdKind::Switcher(list), 100, 3));
+                                }
+                            }
+                            cmd if cmd.starts_with("osd:toast:") => {
+                                let msg = cmd.trim_start_matches("osd:toast:").to_string();
+                                self.osd_state = Some((OsdKind::Toast(msg), 100, 5));
+                            }
+                            cmd if cmd.starts_with("toast:") => {
+                                let msg = cmd.trim_start_matches("toast:").to_string();
+                                self.osd_state = Some((OsdKind::Toast(msg), 100, 5));
+                            }
+                            cmd if cmd.starts_with("osd:workspace:") => {
+                                if let Ok(ws) = cmd
+                                    .trim_start_matches("osd:workspace:")
+                                    .trim()
+                                    .parse::<usize>()
+                                {
+                                    self.active_workspace = ws;
+                                    self.osd_state = Some((OsdKind::Workspace(ws), ws as u8, 3));
+                                }
+                            }
+                            "power" => {
+                                self.show_power_menu = !self.show_power_menu;
+                                self.show_calendar = false;
+                                self.show_control_center = false;
+                            }
+                            "audio" => {
+                                self.show_volume_slider = !self.show_volume_slider;
+                                self.show_wifi_details = false;
+                            }
+                            "wifi" => {
+                                self.show_wifi_details = !self.show_wifi_details;
+                                self.show_volume_slider = false;
+                            }
+                            "launcher" => {
+                                let is_running = std::process::Command::new("pidof")
+                                    .arg("corten-launcher")
+                                    .output()
+                                    .map(|o| o.status.success())
+                                    .unwrap_or(false);
 
-                    if module != "launcher" {
+                                if is_running {
+                                    let _ = std::process::Command::new("pkill")
+                                        .args(["-TERM", "-x", "corten-launcher"])
+                                        .spawn();
+                                } else {
+                                    let bin = find_binary("corten-launcher");
+                                    if let Err(error) =
+                                        std::process::Command::new(bin).arg("--start-menu").spawn()
+                                    {
+                                        warn!(%error, "Failed to open launcher module");
+                                    }
+                                }
+                            }
+                            _ => warn!(module = %module, "Unknown panel module requested"),
+                        }
+
+                        if module != "launcher" {
+                            return self.layer_config_task();
+                        }
+                    }
+                    PanelIpcCommand::UpdateSniItems(items) => {
+                        self.sni_items = items;
+                        let mut combined = Vec::new();
+                        for item in &self.sni_items {
+                            combined.push(system::TrayItem {
+                                id: item.id.clone(),
+                                title: item.title.clone(),
+                                icon: item.icon_display.clone(),
+                            });
+                        }
+                        for fallback in &self.tray_items {
+                            if !combined.iter().any(|c| c.id == fallback.id) {
+                                combined.push(fallback.clone());
+                            }
+                        }
+                        self.tray_items = combined;
+                    }
+                },
+                Message::ConfigReloaded(mut new_config) => {
+                    if let Some(pos) = self.position_override {
+                        new_config.position = pos;
+                    }
+                    if let Some(style) = self.style_override {
+                        new_config.style = style;
+                    }
+                    self.config = new_config;
+                    return self.layer_config_task();
+                }
+                Message::CompositorEvent(_ev) => {
+                    let had_osd = self.osd_state.is_some();
+                    if let Some((active_ws, occupied_ws, windows)) =
+                        SystemInfo::try_get_compositor_state_for_output(self.output_name.as_deref())
+                    {
+                        if active_ws > 0 && self.active_workspace != active_ws {
+                            self.active_workspace = active_ws;
+                            self.osd_state =
+                                Some((OsdKind::Workspace(active_ws), active_ws as u8, 3));
+                        }
+                        self.occupied_workspaces = occupied_ws;
+                        self.compositor_windows = windows;
+                        self.running_apps =
+                            SystemInfo::get_running_apps_from_windows(&self.compositor_windows);
+                        self.other_apps = SystemInfo::get_other_running_apps_from_windows(
+                            &self.compositor_windows,
+                        );
+                    }
+                    let current_w = self.calculate_dock_width();
+                    if current_w != self.last_dock_width || self.osd_state.is_some() != had_osd {
+                        self.last_dock_width = current_w;
                         return self.layer_config_task();
                     }
                 }
-                PanelIpcCommand::UpdateSniItems(items) => {
-                    self.sni_items = items;
-                    let mut combined = Vec::new();
-                    for item in &self.sni_items {
-                        combined.push(system::TrayItem {
-                            id: item.id.clone(),
-                            title: item.title.clone(),
-                            icon: item.icon_display.clone(),
-                        });
+                Message::Tick => {
+                    let had_osd = self.osd_state.is_some();
+                    let current_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    // Guard periodic system probes so sub-second OSD ticks never double-fire fork/exec work
+                    let is_new_sec = current_secs != self.last_tick_sec;
+                    if is_new_sec {
+                        self.last_tick_sec = current_secs;
                     }
-                    for fallback in &self.tray_items {
-                        if !combined.iter().any(|c| c.id == fallback.id) {
-                            combined.push(fallback.clone());
-                        }
-                    }
-                    self.tray_items = combined;
-                }
-            },
-            Message::ConfigReloaded(new_config) => {
-                self.config = new_config;
-                return self.layer_config_task();
-            }
-            Message::CompositorEvent(_ev) => {
-                let had_osd = self.osd_state.is_some();
-                if let Some((active_ws, occupied_ws, windows)) =
-                    SystemInfo::try_get_compositor_state_for_output(self.output_name.as_deref())
-                {
-                    if active_ws > 0 && self.active_workspace != active_ws {
-                        self.active_workspace = active_ws;
-                        self.osd_state = Some((OsdKind::Workspace(active_ws), active_ws as u8, 3));
-                    }
-                    self.occupied_workspaces = occupied_ws;
-                    self.compositor_windows = windows;
-                    self.running_apps =
-                        SystemInfo::get_running_apps_from_windows(&self.compositor_windows);
-                    self.other_apps =
-                        SystemInfo::get_other_running_apps_from_windows(&self.compositor_windows);
-                }
-                let current_w = self.calculate_dock_width();
-                if current_w != self.last_dock_width || self.osd_state.is_some() != had_osd {
-                    self.last_dock_width = current_w;
-                    return self.layer_config_task();
-                }
-            }
-            Message::Tick => {
-                let had_osd = self.osd_state.is_some();
-                let current_secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                // Guard periodic system probes so sub-second OSD ticks never double-fire fork/exec work
-                let is_new_sec = current_secs != self.last_tick_sec;
-                if is_new_sec {
-                    self.last_tick_sec = current_secs;
-                }
 
-                let (time, date) =
-                    SystemInfo::get_datetime(&self.config.time_format, &self.config.date_format);
-                self.current_time = time;
-                self.current_date = date;
-                if let Some((active_ws, occupied_ws, windows)) =
-                    SystemInfo::try_get_compositor_state_for_output(self.output_name.as_deref())
-                {
-                    if active_ws > 0 && self.active_workspace != active_ws {
-                        self.active_workspace = active_ws;
-                        self.osd_state = Some((OsdKind::Workspace(active_ws), active_ws as u8, 3));
-                    }
-                    self.occupied_workspaces = occupied_ws;
-                    for (_, app_id, title, _, is_active, _) in &windows {
-                        if *is_active {
-                            let hay = format!("{} {}", app_id.to_lowercase(), title.to_lowercase());
-                            if hay.contains("alacritty")
-                                || hay.contains("kitty")
-                                || hay.contains("foot")
-                                || hay.contains("konsole")
-                                || hay.contains("terminal")
-                            {
-                                self.active_app = ActiveApp::Terminal;
-                            } else if hay.contains("dolphin")
-                                || hay.contains("nautilus")
-                                || hay.contains("thunar")
-                                || hay.contains("files")
-                            {
-                                self.active_app = ActiveApp::Files;
-                            } else if hay.contains("firefox")
-                                || hay.contains("chrome")
-                                || hay.contains("brave")
-                                || hay.contains("chromium")
-                            {
-                                self.active_app = ActiveApp::Browser;
-                            } else if hay.contains("code")
-                                || hay.contains("antigravity")
-                                || hay.contains("kate")
-                                || hay.contains("gedit")
-                            {
-                                self.active_app = ActiveApp::Editor;
+                    let (time, date) = SystemInfo::get_datetime(
+                        &self.config.time_format,
+                        &self.config.date_format,
+                    );
+                    self.current_time = time;
+                    self.current_date = date;
+                    if let Some((active_ws, occupied_ws, windows)) =
+                        SystemInfo::try_get_compositor_state_for_output(self.output_name.as_deref())
+                    {
+                        if active_ws > 0 && self.active_workspace != active_ws {
+                            self.active_workspace = active_ws;
+                            self.osd_state =
+                                Some((OsdKind::Workspace(active_ws), active_ws as u8, 3));
+                        }
+                        self.occupied_workspaces = occupied_ws;
+                        for (_, app_id, title, _, is_active, _) in &windows {
+                            if *is_active {
+                                let hay =
+                                    format!("{} {}", app_id.to_lowercase(), title.to_lowercase());
+                                if hay.contains("alacritty")
+                                    || hay.contains("kitty")
+                                    || hay.contains("foot")
+                                    || hay.contains("konsole")
+                                    || hay.contains("terminal")
+                                {
+                                    self.active_app = ActiveApp::Terminal;
+                                } else if hay.contains("dolphin")
+                                    || hay.contains("nautilus")
+                                    || hay.contains("thunar")
+                                    || hay.contains("files")
+                                {
+                                    self.active_app = ActiveApp::Files;
+                                } else if hay.contains("firefox")
+                                    || hay.contains("chrome")
+                                    || hay.contains("brave")
+                                    || hay.contains("chromium")
+                                {
+                                    self.active_app = ActiveApp::Browser;
+                                } else if hay.contains("code")
+                                    || hay.contains("antigravity")
+                                    || hay.contains("kate")
+                                    || hay.contains("gedit")
+                                {
+                                    self.active_app = ActiveApp::Editor;
+                                }
                             }
                         }
+                        self.compositor_windows = windows;
+                        self.running_apps =
+                            SystemInfo::get_running_apps_from_windows(&self.compositor_windows);
+                        self.other_apps = SystemInfo::get_other_running_apps_from_windows(
+                            &self.compositor_windows,
+                        );
                     }
-                    self.compositor_windows = windows;
-                    self.running_apps =
-                        SystemInfo::get_running_apps_from_windows(&self.compositor_windows);
-                    self.other_apps =
-                        SystemInfo::get_other_running_apps_from_windows(&self.compositor_windows);
-                }
-                let mut tick_tasks: Vec<Task<Message>> = Vec::new();
-                let mut needs_layer_sync = false;
-                let current_w = self.calculate_dock_width();
-                if current_w != self.last_dock_width {
-                    self.last_dock_width = current_w;
-                    needs_layer_sync = true;
-                }
-
-                // Smart On-Demand & Battery-Friendly Cadence Polling (Zero-Excess-Fork)
-                if is_new_sec
-                    && (self.show_volume_slider
-                        || self.show_control_center
-                        || current_secs.is_multiple_of(5))
-                {
-                    self.audio_status = pipewire::get_volume();
-                }
-                if is_new_sec && (self.show_control_center || current_secs.is_multiple_of(5)) {
-                    self.mic_active = SystemInfo::is_mic_active();
-                    self.network_status = SystemInfo::get_network_details();
-                    self.battery_status = SystemInfo::get_battery_info();
-                }
-                if is_new_sec && self.show_control_center && current_secs.is_multiple_of(3) {
-                    tick_tasks.push(Task::perform(
-                        async {
-                            tokio::task::spawn_blocking(move || {
-                                corten_services::mpris::list_players().unwrap_or_default()
-                            })
-                            .await
-                            .unwrap_or_default()
-                        },
-                        Message::MediaPlayersUpdated,
-                    ));
-                }
-                if is_new_sec
-                    && (self.show_volume_slider || self.show_control_center)
-                    && current_secs.is_multiple_of(3)
-                {
-                    self.audio_sinks = pipewire::list_sinks();
-                }
-                if is_new_sec && self.show_control_center && current_secs.is_multiple_of(4) {
-                    self.listening_ports = SystemInfo::get_listening_dev_ports();
-                    self.app_streams = corten_services::pipewire::list_app_streams();
-                }
-                if is_new_sec && self.show_mini_task_manager && current_secs.is_multiple_of(3) {
-                    self.top_processes = SystemInfo::get_top_memory_processes(6);
-                }
-                if is_new_sec
-                    && (self.show_net_speed_details
-                        || self.show_control_center
-                        || current_secs.is_multiple_of(2))
-                {
-                    let (_rx_s, _tx_s, rx_fmt, tx_fmt) = self.net_speed_tracker.sample_speed();
-                    self.net_speed_display = (rx_fmt, tx_fmt);
-                }
-                if is_new_sec && current_secs.is_multiple_of(5) {
-                    self.tray_items = SystemInfo::get_active_tray_items();
-                }
-
-                // Gentle trash polling (every 10 seconds or on-demand)
-                if is_new_sec && current_secs.is_multiple_of(10) {
-                    self.trash_item_count = get_trash_count();
-                }
-
-                if self.config.autohide && self.config.autohide_mode == "dodge" {
-                    let has_windows_on_ws = self
-                        .compositor_windows
-                        .iter()
-                        .any(|(_, _, _, ws, _, _)| *ws as usize == self.active_workspace);
-                    let popover_open = self.show_control_center
-                        || self.show_power_menu
-                        || self.show_calendar
-                        || self.show_clipboard_modal
-                        || self.show_notification_center
-                        || self.show_downloads_stack
-                        || self.show_mini_task_manager
-                        || self.dock_context_menu.is_some()
-                        || self.active_window_previews.is_some()
-                        || self.show_net_speed_details
-                        || self.show_desktop_context_hub
-                        || self.show_app_drawer;
-                    let target_visible = !has_windows_on_ws || popover_open;
-                    if self.panel_visible != target_visible {
-                        self.panel_visible = target_visible;
+                    let mut tick_tasks: Vec<Task<Message>> = Vec::new();
+                    let mut needs_layer_sync = false;
+                    let current_w = self.calculate_dock_width();
+                    if current_w != self.last_dock_width {
+                        self.last_dock_width = current_w;
                         needs_layer_sync = true;
                     }
-                }
 
-                // Dynamic custom script applets polling
-                let mut custom_script_tasks = Vec::new();
-                if !self.config.custom_scripts.is_empty() {
-                    if self.custom_script_outputs.len() != self.config.custom_scripts.len() {
-                        self.custom_script_outputs = self
-                            .config
-                            .custom_scripts
-                            .iter()
-                            .map(|s| CustomAppletState {
-                                name: s.name.clone(),
-                                text: String::new(),
-                                tooltip: None,
-                                class: None,
-                                percentage: None,
-                                icon: s.icon.clone(),
-                            })
-                            .collect();
+                    // Smart On-Demand & Battery-Friendly Cadence Polling (Zero-Excess-Fork)
+                    if is_new_sec
+                        && (self.show_volume_slider
+                            || self.show_control_center
+                            || current_secs.is_multiple_of(5))
+                    {
+                        self.audio_status = pipewire::get_volume();
                     }
-                    for (idx, script) in self.config.custom_scripts.iter().enumerate() {
-                        let interval = script.interval_secs.max(1);
-                        if current_secs.is_multiple_of(interval)
-                            && !self.running_custom_scripts.contains(&idx)
+                    if is_new_sec && (self.show_control_center || current_secs.is_multiple_of(5)) {
+                        self.mic_active = SystemInfo::is_mic_active();
+                        self.network_status = SystemInfo::get_network_details();
+                        self.battery_status =
+                            upower::battery_status().or_else(SystemInfo::get_battery_info);
+                        if let Some((_, charging)) = self.battery_status
+                            && self.last_on_ac != Some(charging)
                         {
-                            let cmd_str = script.command.clone();
-                            if !is_custom_command_safe(&cmd_str) {
-                                tracing::warn!(
-                                    "Security: Blocked dangerous custom script '{}': {}",
-                                    script.name,
-                                    cmd_str
-                                );
-                                if idx < self.custom_script_outputs.len() {
-                                    self.custom_script_outputs[idx].text = self
-                                        .language
-                                        .tr_en("Security Block", "Güvenlik Engeli")
-                                        .to_string();
+                            let was_known = self.last_on_ac.is_some();
+                            self.last_on_ac = Some(charging);
+                            if was_known
+                                && let Ok(pwr_mgr) = ConfigManager::<
+                                    corten_config::PowerSettingsConfig,
+                                >::load_or_default(
+                                    "power"
+                                )
+                            {
+                                let pwr = pwr_mgr.get();
+                                if pwr.auto_power_ac_battery {
+                                    let target_profile = if charging {
+                                        pwr.ac_power_profile.clone()
+                                    } else {
+                                        pwr.battery_power_profile.clone()
+                                    };
+                                    self.active_power_profile = target_profile.clone();
+                                    let _ = Command::new("powerprofilesctl")
+                                        .args(["set", &target_profile])
+                                        .spawn();
+                                    let toast = if charging {
+                                        format!(
+                                            "{}: {}",
+                                            self.language.tr_en("AC Power", "Şarjda"),
+                                            target_profile
+                                        )
+                                    } else {
+                                        format!(
+                                            "{}: {}",
+                                            self.language.tr_en("On Battery", "Pilde"),
+                                            target_profile
+                                        )
+                                    };
+                                    self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
                                 }
-                                continue;
-                            }
-
-                            self.running_custom_scripts.insert(idx);
-                            custom_script_tasks.push(Task::perform(
-                                async move {
-                                    // Hard 3-second timeout prevents rogue processes and resource exhaustion
-                                    let res = tokio::time::timeout(
-                                        std::time::Duration::from_secs(3),
-                                        tokio::process::Command::new("sh")
-                                            .arg("-c")
-                                            .arg(&cmd_str)
-                                            .output(),
-                                    )
-                                    .await;
-
-                                    match res {
-                                        Ok(Ok(out)) => {
-                                            String::from_utf8_lossy(&out.stdout).trim().to_string()
-                                        }
-                                        Ok(Err(_)) => String::new(),
-                                        Err(_) => "Timeout".to_string(),
-                                    }
-                                },
-                                move |res| Message::CustomScriptResult(idx, res),
-                            ));
-                        }
-                    }
-                }
-
-                // Removable USB / disk auto-detection & notification (every 5 seconds)
-                if is_new_sec
-                    && current_secs.is_multiple_of(5)
-                    && let Ok(devices) = corten_services::udisks2::list_devices()
-                {
-                    let removable: Vec<_> =
-                        devices.into_iter().filter(|d| d.is_removable).collect();
-                    for dev in &removable {
-                        if !self.known_block_devices.contains(&dev.object_path) {
-                            self.known_block_devices.insert(dev.object_path.clone());
-                            let mount_target = if dev.mount_point.is_none() {
-                                corten_services::udisks2::mount_device(&dev.object_path).ok()
-                            } else {
-                                dev.mount_point.clone()
-                            };
-
-                            let label = if dev.label.is_empty() {
-                                &dev.device
-                            } else {
-                                &dev.label
-                            };
-                            let size_gb = dev.size as f64 / (1024.0 * 1024.0 * 1024.0);
-                            let body = if let Some(ref mp) = mount_target {
-                                if self.language == Language::Tr {
-                                    format!(
-                                        "{} ({:.1} GB) bağlandı: {}",
-                                        label,
-                                        size_gb,
-                                        mp.display()
-                                    )
-                                } else {
-                                    format!(
-                                        "{} ({:.1} GB) mounted: {}",
-                                        label,
-                                        size_gb,
-                                        mp.display()
-                                    )
-                                }
-                            } else if self.language == Language::Tr {
-                                format!("{} ({:.1} GB) algılandı", label, size_gb)
-                            } else {
-                                format!("{} ({:.1} GB) detected", label, size_gb)
-                            };
-
-                            let _ = corten_services::notifications::send_notification(
-                                self.language.tr_en("Corten Drive", "Corten Sürücü"),
-                                self.language.tr_en(
-                                    "External Drive / USB Detected",
-                                    "Harici Disk / USB Algılandı",
-                                ),
-                                &body,
-                                "drive-removable-media",
-                                6000,
-                            );
-
-                            self.notification_history.insert(
-                                0,
-                                (
-                                    self.language
-                                        .tr_en("External Drive Detected", "Harici Disk Algılandı")
-                                        .into(),
-                                    body,
-                                    self.language.tr_en("Now", "Şimdi").into(),
-                                ),
-                            );
-                        }
-                    }
-                    let current_paths: std::collections::HashSet<String> =
-                        removable.into_iter().map(|d| d.object_path).collect();
-                    self.known_block_devices
-                        .retain(|p| current_paths.contains(p));
-                }
-
-                // Critical system file integrity watcher / tripwire (every 10 seconds)
-                if is_new_sec
-                    && current_secs.is_multiple_of(10)
-                    && let Some(alert) =
-                        check_system_integrity(&mut self.sentinel_mtimes, self.language)
-                {
-                    self.osd_state = Some((OsdKind::Toast(alert.clone()), 100, 4));
-                    self.notification_history.insert(
-                        0,
-                        (
-                            self.language
-                                .tr_en("Security Sentinel", "Güvenlik Bekçisi")
-                                .into(),
-                            alert,
-                            self.language.tr_en("Now", "Şimdi").into(),
-                        ),
-                    );
-                }
-
-                // Clipboard history polling (gentle on-demand & 5s periodic, zero-excess-fork)
-                if is_new_sec
-                    && (self.show_clipboard_modal || current_secs.is_multiple_of(5))
-                    && let Some(txt) = SystemInfo::read_clipboard_text()
-                    && self.clipboard_history.first() != Some(&txt)
-                {
-                    self.clipboard_history.retain(|item| item != &txt);
-                    self.clipboard_history.insert(0, txt);
-                    if self.clipboard_history.len() > 30 {
-                        self.clipboard_history.truncate(30);
-                    }
-                }
-
-                // OSD countdown
-                if let Some((kind, lvl, ticks)) = self.osd_state.clone() {
-                    if ticks > 1 {
-                        self.osd_state = Some((kind, lvl, ticks - 1));
-                    } else {
-                        self.osd_state = None;
-                    }
-                }
-
-                // Dynamically sync dock width & OSD height with real-time contents immediately
-                let current_w = self.calculate_dock_width();
-                tick_tasks.extend(custom_script_tasks);
-                if needs_layer_sync
-                    || current_w != self.last_dock_width
-                    || self.osd_state.is_some() != had_osd
-                {
-                    self.last_dock_width = current_w;
-                    tick_tasks.push(self.layer_config_task());
-                }
-                if !tick_tasks.is_empty() {
-                    return Task::batch(tick_tasks);
-                }
-            }
-            Message::CustomScriptResult(idx, raw_output) => {
-                self.running_custom_scripts.remove(&idx);
-                if idx < self.custom_script_outputs.len() {
-                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw_output) {
-                        let text = json
-                            .get("text")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(&raw_output)
-                            .trim()
-                            .chars()
-                            .take(48)
-                            .collect::<String>();
-                        let tooltip = json
-                            .get("tooltip")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                        let class = json
-                            .get("class")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                        let percentage = json
-                            .get("percentage")
-                            .and_then(|v| v.as_u64())
-                            .map(|p| p as u8);
-                        self.custom_script_outputs[idx].text = text;
-                        self.custom_script_outputs[idx].tooltip = tooltip;
-                        self.custom_script_outputs[idx].class = class;
-                        self.custom_script_outputs[idx].percentage = percentage;
-                    } else {
-                        let first_line = raw_output
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .chars()
-                            .take(48)
-                            .collect::<String>();
-                        self.custom_script_outputs[idx].text = first_line;
-                        self.custom_script_outputs[idx].tooltip = None;
-                        self.custom_script_outputs[idx].class = None;
-                        self.custom_script_outputs[idx].percentage = None;
-                    }
-                }
-            }
-            Message::ClickCustomScript(idx) => {
-                if let Some(script) = self.config.custom_scripts.get(idx)
-                    && let Some(ref cmd) = script.on_click
-                    && is_custom_command_safe(cmd)
-                {
-                    let _ = std::process::Command::new("sh").args(["-c", cmd]).spawn();
-                }
-            }
-            Message::RightClickCustomScript(idx) => {
-                if let Some(script) = self.config.custom_scripts.get(idx)
-                    && let Some(ref cmd) = script.on_right_click
-                    && is_custom_command_safe(cmd)
-                {
-                    let _ = std::process::Command::new("sh").args(["-c", cmd]).spawn();
-                }
-            }
-            Message::SwitchWorkspace(ws) => {
-                if SystemInfo::set_active_workspace_on_output(self.output_name.as_deref(), ws) {
-                    self.active_workspace = ws;
-                    self.osd_state = Some((OsdKind::Workspace(ws), ws as u8, 3));
-                    return self.layer_config_task();
-                }
-            }
-            Message::SelectApp(app) => {
-                self.active_app = app;
-                self.launch_bounce = Some((app, 18));
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                let existing_id =
-                    self.compositor_windows
-                        .iter()
-                        .find_map(|(id, app_id, title, _, _, _)| {
-                            if is_matching_window(app_id, title, app) {
-                                Some(*id)
-                            } else {
-                                None
-                            }
-                        });
-                if let Some(win_id) = existing_id
-                    && SystemInfo::focus_window(win_id)
-                {
-                    return Task::none();
-                }
-                let result = match app {
-                    ActiveApp::Terminal => {
-                        let mut spawned = false;
-                        for bin in [
-                            "corten-terminal",
-                            "/usr/local/bin/corten-terminal",
-                            "target/release/corten-terminal",
-                            "target/debug/corten-terminal",
-                        ] {
-                            if std::process::Command::new(bin).spawn().is_ok() {
-                                spawned = true;
-                                break;
                             }
                         }
-                        if !spawned
-                            && std::process::Command::new("konsole")
-                                .args(["--profile", "Corten"])
-                                .spawn()
-                                .is_ok()
-                        {
-                            spawned = true;
-                        }
-                        if !spawned
-                            && std::process::Command::new(
-                                "/var/lib/flatpak/exports/bin/org.kde.konsole",
-                            )
-                            .args(["--profile", "Corten"])
-                            .spawn()
-                            .is_ok()
-                        {
-                            spawned = true;
-                        }
-                        if !spawned {
-                            std::process::Command::new("alacritty")
-                                .spawn()
-                                .or_else(|_| std::process::Command::new("kitty").spawn())
-                                .or_else(|_| std::process::Command::new("xterm").spawn())
-                        } else {
-                            std::process::Command::new("true").spawn()
-                        }
                     }
-                    ActiveApp::Files => {
-                        let bin = find_binary("corten-files");
-                        std::process::Command::new(&bin)
-                            .spawn()
-                            .or_else(|_| std::process::Command::new("corten-files").spawn())
-                            .or_else(|_| std::process::Command::new("dolphin").spawn())
-                            .or_else(|_| std::process::Command::new("nautilus").spawn())
-                            .or_else(|_| std::process::Command::new("thunar").spawn())
-                            .or_else(|_| {
-                                let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-                                std::process::Command::new("xdg-open").arg(&home).spawn()
-                            })
-                    }
-                    ActiveApp::Settings => {
-                        let bin = find_binary("corten-settings");
-                        std::process::Command::new(&bin)
-                            .spawn()
-                            .or_else(|_| std::process::Command::new("corten-settings").spawn())
-                            .or_else(|_| std::process::Command::new("gnome-control-center").spawn())
-                            .or_else(|_| std::process::Command::new("systemsettings").spawn())
-                    }
-                    ActiveApp::Browser => {
-                        if portal::open_uri("https://google.com").unwrap_or(false) {
-                            std::process::Command::new("true").spawn()
-                        } else {
-                            std::process::Command::new("xdg-open")
-                                .arg("https://google.com")
-                                .spawn()
-                        }
-                    }
-                    ActiveApp::Editor => std::process::Command::new("code")
-                        .spawn()
-                        .or_else(|_| std::process::Command::new("gedit").spawn()),
-                    ActiveApp::Ai => {
-                        let bin = find_binary("corten-ai");
-                        std::process::Command::new(bin).spawn()
-                    }
-                    ActiveApp::Forge => {
-                        let bin = find_binary("corten-forge");
-                        std::process::Command::new(bin).spawn()
-                    }
-                };
-                if let Err(error) = result {
-                    warn!(?app, %error, "Failed to launch panel application");
-                }
-            }
-            Message::FocusWindow(win_id) => {
-                SystemInfo::focus_window(win_id);
-            }
-            Message::OpenDockContextMenu(target) => {
-                if self.dock_context_menu.as_ref() == Some(&target) {
-                    self.dock_context_menu = None;
-                } else {
-                    self.dock_context_menu = Some(target);
-                    self.show_control_center = false;
-                    self.show_power_menu = false;
-                    self.show_calendar = false;
-                    self.show_clipboard_modal = false;
-                    self.show_notification_center = false;
-                    self.show_downloads_stack = false;
-                    self.show_mini_task_manager = false;
-                }
-                return self.layer_config_task();
-            }
-            Message::CloseDockContextMenu => {
-                self.dock_context_menu = None;
-                return self.layer_config_task();
-            }
-            Message::DockMenuAction(action) => {
-                match action {
-                    DockAction::LaunchNew(cmd) => {
-                        let _ = launch_fallback_chain(&cmd);
-                    }
-                    DockAction::Focus(win_id) => {
-                        SystemInfo::focus_window(win_id);
-                    }
-                    DockAction::CloseWindow(_win_id, app_id) => {
-                        let _ = SystemInfo::kill_process_by_name(&app_id);
-                    }
-                    DockAction::PinToggle(_app_id) => {
-                        self.osd_state = Some((
-                            OsdKind::Toast(
-                                self.language
-                                    .tr_en("Dock setting updated", "Dock ayarı güncellendi")
-                                    .to_string(),
-                            ),
-                            1,
-                            3,
-                        ));
-                    }
-                    DockAction::MoveLeft(idx) => {
-                        if idx > 0 && idx < self.config.pinned_apps.len() {
-                            self.config.pinned_apps.swap(idx, idx - 1);
-                            let _ = self.config_manager.update(self.config.clone());
-                            self.osd_state = Some((
-                                OsdKind::Toast(
-                                    self.language
-                                        .tr_en("Dock order updated", "Dock sırası güncellendi")
-                                        .to_string(),
-                                ),
-                                100,
-                                3,
-                            ));
-                        }
-                    }
-                    DockAction::MoveRight(idx) => {
-                        if idx + 1 < self.config.pinned_apps.len() {
-                            self.config.pinned_apps.swap(idx, idx + 1);
-                            let _ = self.config_manager.update(self.config.clone());
-                            self.osd_state = Some((
-                                OsdKind::Toast(
-                                    self.language
-                                        .tr_en("Dock order updated", "Dock sırası güncellendi")
-                                        .to_string(),
-                                ),
-                                100,
-                                3,
-                            ));
-                        }
-                    }
-                }
-                self.dock_context_menu = None;
-                return self.layer_config_task();
-            }
-            Message::MoveDockItemLeft(idx) => {
-                if idx > 0 && idx < self.config.pinned_apps.len() {
-                    self.config.pinned_apps.swap(idx, idx - 1);
-                    let _ = self.config_manager.update(self.config.clone());
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en("Dock order updated", "Dock sırası güncellendi")
-                                .to_string(),
-                        ),
-                        100,
-                        3,
-                    ));
-                    return self.layer_config_task();
-                }
-            }
-            Message::MoveDockItemRight(idx) => {
-                if idx + 1 < self.config.pinned_apps.len() {
-                    self.config.pinned_apps.swap(idx, idx + 1);
-                    let _ = self.config_manager.update(self.config.clone());
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en("Dock order updated", "Dock sırası güncellendi")
-                                .to_string(),
-                        ),
-                        100,
-                        3,
-                    ));
-                    return self.layer_config_task();
-                }
-            }
-            Message::DockHover(hover_app_opt) => {
-                if self.hovered_dock_item != hover_app_opt {
-                    self.hovered_dock_item = hover_app_opt;
-                }
-            }
-            Message::MediaPlayersUpdated(players) => {
-                self.media_players = players;
-            }
-            Message::ToggleMiniTaskManager => {
-                self.show_mini_task_manager = !self.show_mini_task_manager;
-                if self.show_mini_task_manager {
-                    self.top_processes = SystemInfo::get_top_memory_processes(6);
-                    self.memory_summary = SystemInfo::get_quick_memory_summary();
-                    self.show_control_center = false;
-                    self.show_power_menu = false;
-                    self.show_calendar = false;
-                    self.show_clipboard_modal = false;
-                    self.show_notification_center = false;
-                    self.show_downloads_stack = false;
-                    self.dock_context_menu = None;
-                }
-                return self.layer_config_task();
-            }
-            Message::KillProcess(pid) => {
-                let _ = SystemInfo::kill_process_by_pid(pid);
-                self.top_processes = SystemInfo::get_top_memory_processes(6);
-                self.memory_summary = SystemInfo::get_quick_memory_summary();
-            }
-            Message::ToggleNetSpeedDetails => {
-                self.show_net_speed_details = !self.show_net_speed_details;
-                if self.show_net_speed_details {
-                    self.show_control_center = false;
-                    self.show_power_menu = false;
-                    self.show_calendar = false;
-                    self.show_clipboard_modal = false;
-                    self.show_notification_center = false;
-                    self.show_downloads_stack = false;
-                    self.show_mini_task_manager = false;
-                    self.dock_context_menu = None;
-                    self.active_window_previews = None;
-                }
-                return self.layer_config_task();
-            }
-            Message::ToggleWindowPreviews(app_id) => {
-                if self.active_window_previews.as_deref() == Some(&app_id) {
-                    self.active_window_previews = None;
-                } else {
-                    self.active_window_previews = Some(app_id);
-                    self.show_control_center = false;
-                    self.show_power_menu = false;
-                    self.show_calendar = false;
-                    self.show_clipboard_modal = false;
-                    self.show_notification_center = false;
-                    self.show_downloads_stack = false;
-                    self.show_mini_task_manager = false;
-                    self.dock_context_menu = None;
-                    self.show_net_speed_details = false;
-                }
-                return self.layer_config_task();
-            }
-            Message::CloseWindowPreviews => {
-                self.active_window_previews = None;
-                return self.layer_config_task();
-            }
-            Message::ToggleAutohideMode => {
-                self.config.autohide_mode = if self.config.autohide_mode == "dodge" {
-                    "none".to_string()
-                } else {
-                    "dodge".to_string()
-                };
-                let _ = self.config_manager.update(self.config.clone());
-                let toast = if self.config.autohide_mode == "dodge" {
-                    self.language
-                        .tr_en("Smart Hide (Dodge) Active", "Akıllı Gizlenme (Dodge) Aktif")
-                        .to_string()
-                } else {
-                    self.language
-                        .tr_en("Dock Always Visible", "Dock Daima Görünür")
-                        .to_string()
-                };
-                self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
-                return self.layer_config_task();
-            }
-            Message::PinAppToDock(app_id) => {
-                if !self.config.pinned_apps.contains(&app_id) {
-                    self.config.pinned_apps.push(app_id);
-                    let _ = self.config_manager.update(self.config.clone());
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en("Pinned to Dock", "Uygulama Dock'a sabitlendi")
-                                .to_string(),
-                        ),
-                        100,
-                        3,
-                    ));
-                    return self.layer_config_task();
-                }
-            }
-            Message::UnpinAppFromDock(app_id) => {
-                self.config.pinned_apps.retain(|a| a != &app_id);
-                let _ = self.config_manager.update(self.config.clone());
-                self.osd_state = Some((
-                    OsdKind::Toast(
-                        self.language
-                            .tr_en("Unpinned from Dock", "Uygulama Dock'tan kaldırıldı")
-                            .to_string(),
-                    ),
-                    100,
-                    3,
-                ));
-                return self.layer_config_task();
-            }
-            Message::CloseWindowById(_win_id, app_id) => {
-                let _ = SystemInfo::kill_process_by_name(&app_id);
-                self.active_window_previews = None;
-                return self.layer_config_task();
-            }
-            Message::OpenFullTaskManager => {
-                let _ = std::process::Command::new("corten-monitor").spawn();
-                self.show_mini_task_manager = false;
-                return self.layer_config_task();
-            }
-            Message::ToggleDownloadsStack => {
-                let will_open = !self.show_downloads_stack;
-                self.close_all_popovers();
-                self.show_downloads_stack = will_open;
-                if will_open {
-                    self.downloads_items = get_recent_downloads();
-                }
-                return self.layer_config_task();
-            }
-            Message::OpenFilePath(path) => {
-                let _ = std::process::Command::new("xdg-open").arg(path).spawn();
-                self.show_downloads_stack = false;
-                return self.layer_config_task();
-            }
-            Message::OpenTrash => {
-                let _ = std::process::Command::new("corten-files")
-                    .arg("trash:///")
-                    .spawn();
-            }
-            Message::EmptyTrash => {
-                if let Ok(home) = std::env::var("HOME") {
-                    // FreeDesktop Trash Spec: clear BOTH Trash/files and Trash/info off the UI thread.
-                    let trash_root = PathBuf::from(home).join(".local/share/Trash");
-                    std::thread::spawn(move || {
-                        for sub in ["files", "info"] {
-                            let dir = trash_root.join(sub);
-                            let _ = std::fs::remove_dir_all(&dir);
-                            let _ = std::fs::create_dir_all(&dir);
-                        }
-                    });
-                    self.trash_item_count = 0;
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en("Trash emptied", "Çöp kutusu boşaltıldı")
-                                .into(),
-                        ),
-                        100,
-                        3,
-                    ));
-                }
-            }
-            Message::OpenLauncher | Message::ToggleLauncherModal => {
-                std::thread::spawn(|| {
-                    if let Some(cmdline) = get_corten_launcher_cmdline() {
-                        let _ = std::process::Command::new("pkill")
-                            .args(["-TERM", "-x", "corten-launcher"])
-                            .status();
-                        if cmdline.contains("--dashboard") {
-                            let bin = find_binary("corten-launcher");
-                            let _ = std::process::Command::new(bin).arg("--start-menu").spawn();
-                        }
-                    } else {
-                        let bin = find_binary("corten-launcher");
-                        let _ = std::process::Command::new(bin).arg("--start-menu").spawn();
-                    }
-                });
-            }
-            Message::LauncherSearchChanged(query) => {
-                self.launcher_search = query;
-            }
-            Message::LaunchCommand(cmd) => {
-                self.show_launcher_modal = false;
-                let _ = launch_fallback_chain(&cmd);
-            }
-            Message::OpenDashboard => {
-                std::thread::spawn(|| {
-                    if let Some(cmdline) = get_corten_launcher_cmdline() {
-                        let _ = std::process::Command::new("pkill")
-                            .args(["-TERM", "-x", "corten-launcher"])
-                            .status();
-                        if !cmdline.contains("--dashboard") {
-                            let bin = find_binary("corten-launcher");
-                            let _ = std::process::Command::new(bin).arg("--dashboard").spawn();
-                        }
-                    } else {
-                        let bin = find_binary("corten-launcher");
-                        let _ = std::process::Command::new(bin).arg("--dashboard").spawn();
-                    }
-                });
-            }
-            Message::ToggleAudioMute => {
-                let _ = pipewire::toggle_mute("@DEFAULT_AUDIO_SINK@");
-                self.audio_status = pipewire::get_volume();
-                self.mic_active = SystemInfo::is_mic_active();
-            }
-            Message::ToggleAudioSlider => {
-                let will_open = !self.show_control_center;
-                self.close_all_popovers();
-                self.show_control_center = will_open;
-                if will_open {
-                    self.popover_transition.restart();
-                }
-                return self.layer_config_task();
-            }
-            Message::SetVolume(vol) => {
-                let _ = pipewire::set_volume("@DEFAULT_AUDIO_SINK@", vol);
-                if let Some((_, muted)) = self.audio_status {
-                    self.audio_status = Some((vol, muted));
-                } else {
-                    self.audio_status = Some((vol, false));
-                }
-            }
-            Message::SetBrightness(val) => {
-                self.brightness_pct = val;
-                SystemInfo::set_brightness_percent(val);
-                self.osd_state = Some((OsdKind::Brightness, val, 3));
-                return self.layer_config_task();
-            }
-            Message::SetPatina(patina) => {
-                self.active_patina = patina;
-                let (prim, _) = patina.colors();
-                let hex = format!(
-                    "#{:02X}{:02X}{:02X}",
-                    (prim.r * 255.0) as u8,
-                    (prim.g * 255.0) as u8,
-                    (prim.b * 255.0) as u8
-                );
-                self.custom_accent = hex.clone();
-                if let Ok(mut app_mgr) =
-                    ConfigManager::<corten_config::AppearanceConfig>::load_or_default("appearance")
-                {
-                    let mut cfg = app_mgr.get().clone();
-                    cfg.patina = patina.code().to_string();
-                    cfg.accent_color = hex;
-                    let _ = app_mgr.update(cfg);
-                }
-            }
-            Message::ToggleDesktopContextHub => {
-                let will_open = !self.show_desktop_context_hub;
-                self.close_all_popovers();
-                self.show_desktop_context_hub = will_open;
-                if will_open {
-                    self.popover_transition.restart();
-                }
-                return self.layer_config_task();
-            }
-            Message::CloseDesktopContextHub => {
-                self.show_desktop_context_hub = false;
-                return self.layer_config_task();
-            }
-            Message::TriggerWallpaperCycle => {
-                let _ = Command::new("pkill")
-                    .args(["-USR1", "-x", "corten-wallpaper"])
-                    .spawn();
-            }
-            Message::SelectAudioSink(sink_id) => {
-                info!("Selecting audio sink node: {}", sink_id);
-                let _ = pipewire::set_default_sink(sink_id);
-                self.audio_sinks = pipewire::list_sinks();
-                self.audio_status = pipewire::get_volume();
-                self.mic_active = SystemInfo::is_mic_active();
-            }
-            Message::ToggleWifiDetails => {
-                self.show_control_center = !self.show_control_center;
-                if self.show_control_center {
-                    self.show_volume_slider = false;
-                    self.show_calendar = false;
-                    self.show_power_menu = false;
-                    self.show_wifi_modal = false;
-                    self.dock_context_menu = None;
-                    self.active_window_previews = None;
-                    self.show_net_speed_details = false;
-                    self.show_downloads_stack = false;
-                    self.show_mini_task_manager = false;
-                    self.show_desktop_context_hub = false;
-                    self.popover_transition.restart();
-                }
-                return self.layer_config_task();
-            }
-            Message::ScanWifi => {
-                return Task::perform(
-                    async {
-                        tokio::task::spawn_blocking(corten_services::network::scan_wifi)
-                            .await
-                            .unwrap_or_default()
-                    },
-                    Message::WifiScanned,
-                );
-            }
-            Message::WifiScanned(networks) => {
-                self.wifi_networks = networks;
-            }
-            Message::SelectWifiSsid(ssid) => {
-                self.selected_wifi_ssid = Some(ssid);
-                self.wifi_password_input.clear();
-                self.show_wifi_modal = true;
-            }
-            Message::WifiPasswordChanged(pwd) => {
-                self.wifi_password_input = pwd;
-            }
-            Message::ConnectWifiSubmit => {
-                if let Some(ssid) = &self.selected_wifi_ssid {
-                    info!(
-                        "Connecting to Wi-Fi SSID '{}' with password length {}",
-                        ssid,
-                        self.wifi_password_input.len()
-                    );
-                    let ok = network::connect_wifi(ssid, &self.wifi_password_input);
-                    info!("Wi-Fi connection result: {}", ok);
-                }
-                self.show_wifi_modal = false;
-                self.wifi_password_input.clear();
-                self.network_status =
-                    network::connection_details().unwrap_or_else(SystemInfo::get_network_details);
-            }
-            Message::CloseWifiModal => {
-                self.show_wifi_modal = false;
-                self.wifi_password_input.clear();
-            }
-            Message::ToggleCaffeine => {
-                self.caffeine_enabled = !self.caffeine_enabled;
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                if self.caffeine_enabled {
-                    info!("Caffeine mode activated: screen keep-awake enabled");
-                    let _ = std::process::Command::new("systemd-inhibit")
-                        .args([
-                            "--what=idle:sleep",
-                            "--who=corten-panel",
-                            "--why=Developer Caffeine Keep-Awake",
-                            "sleep",
-                            "infinity",
-                        ])
-                        .spawn();
-                } else {
-                    info!("Caffeine mode deactivated");
-                    let _ = std::process::Command::new("pkill")
-                        .args(["-f", "systemd-inhibit.*corten-panel"])
-                        .spawn();
-                }
-            }
-            Message::SetPowerProfile(profile) => {
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                let _ = corten_services::power_profiles::set_active_profile(&profile);
-                self.active_power_profile = profile;
-            }
-            Message::ToggleDnd => {
-                self.dnd_enabled = !self.dnd_enabled;
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                let enabled = self.dnd_enabled;
-                tokio::spawn(async move {
-                    if let Ok(conn) = zbus::Connection::session().await {
-                        let _ = conn
-                            .call_method(
-                                Some("org.freedesktop.Notifications"),
-                                "/org/freedesktop/Notifications",
-                                Some("org.freedesktop.Notifications"),
-                                "SetDoNotDisturb",
-                                &(enabled,),
-                            )
-                            .await;
-                    }
-                });
-                let toast = if self.dnd_enabled {
-                    self.language
-                        .tr_en("Do Not Disturb: On", "Rahatsız Etme: Açık")
-                        .to_string()
-                } else {
-                    self.language
-                        .tr_en("Do Not Disturb: Off", "Rahatsız Etme: Kapalı")
-                        .to_string()
-                };
-                self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
-            }
-            Message::ToggleNightLight => {
-                self.night_light_enabled = !self.night_light_enabled;
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                if let Ok(mut cm) = corten_config::ConfigManager::<
-                    corten_config::DisplaySettingsConfig,
-                >::load_or_default("displays")
-                {
-                    let mut cfg = cm.get().clone();
-                    cfg.night_light = self.night_light_enabled;
-                    let _ = cm.update(cfg);
-                }
-                let toast = if self.night_light_enabled {
-                    self.language
-                        .tr_en("Night Light: On", "Gece Işığı: Açık")
-                        .to_string()
-                } else {
-                    self.language
-                        .tr_en("Night Light: Off", "Gece Işığı: Kapalı")
-                        .to_string()
-                };
-                self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
-            }
-            Message::ToggleControlCenter => {
-                let will_open = !self.show_control_center;
-                self.close_all_popovers();
-                self.show_control_center = will_open;
-                if self.show_control_center {
-                    self.popover_transition.restart();
-                    return Task::batch(vec![
-                        self.layer_config_task(),
-                        Task::perform(
+                    if is_new_sec && self.show_control_center && current_secs.is_multiple_of(3) {
+                        tick_tasks.push(Task::perform(
                             async {
                                 tokio::task::spawn_blocking(move || {
                                     corten_services::mpris::list_players().unwrap_or_default()
@@ -3286,465 +2648,1475 @@ impl Application for CortenPanelApp {
                                 .unwrap_or_default()
                             },
                             Message::MediaPlayersUpdated,
-                        ),
-                    ]);
-                }
-                return self.layer_config_task();
-            }
-            Message::MprisPlayPause(ref bus) => {
-                let bus_c = bus.clone();
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let _ = corten_services::mpris::play_pause(&bus_c);
-                            corten_services::mpris::list_players().unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default()
-                    },
-                    Message::MediaPlayersUpdated,
-                );
-            }
-            Message::MprisNext(ref bus) => {
-                let bus_c = bus.clone();
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let _ = corten_services::mpris::next(&bus_c);
-                            corten_services::mpris::list_players().unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default()
-                    },
-                    Message::MediaPlayersUpdated,
-                );
-            }
-            Message::MprisPrevious(ref bus) => {
-                let bus_c = bus.clone();
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let _ = corten_services::mpris::previous(&bus_c);
-                            corten_services::mpris::list_players().unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default()
-                    },
-                    Message::MediaPlayersUpdated,
-                );
-            }
-            Message::SetAppStreamVolume(id, vol) => {
-                let _ = corten_services::pipewire::set_stream_volume(id, vol);
-                if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
-                    s.volume_pct = vol;
-                }
-            }
-            Message::ToggleAppStreamMute(id) => {
-                let _ = corten_services::pipewire::toggle_stream_mute(id);
-                if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
-                    s.is_muted = !s.is_muted;
-                }
-            }
-            Message::RouteAppStreamToNextSink(id) => {
-                if self.audio_sinks.is_empty() {
-                    self.audio_sinks = pipewire::list_sinks();
-                }
-                if !self.audio_sinks.is_empty() {
-                    let current_sink_id = self
-                        .app_streams
-                        .iter()
-                        .find(|s| s.id == id)
-                        .and_then(|s| s.target_sink_id)
-                        .or_else(|| self.audio_sinks.iter().find(|k| k.is_default).map(|k| k.id));
-                    let next_sink = if let Some(cur_id) = current_sink_id {
-                        let pos = self
-                            .audio_sinks
+                        ));
+                    }
+                    if is_new_sec
+                        && (self.show_volume_slider || self.show_control_center)
+                        && current_secs.is_multiple_of(3)
+                    {
+                        self.audio_sinks = pipewire::list_sinks();
+                    }
+                    if is_new_sec && self.show_control_center && current_secs.is_multiple_of(4) {
+                        self.listening_ports = SystemInfo::get_listening_dev_ports();
+                        self.app_streams = corten_services::pipewire::list_app_streams();
+                    }
+                    if is_new_sec && self.show_mini_task_manager && current_secs.is_multiple_of(3) {
+                        self.top_processes = SystemInfo::get_top_memory_processes(6);
+                    }
+                    if is_new_sec
+                        && (self.show_net_speed_details
+                            || self.show_control_center
+                            || current_secs.is_multiple_of(2))
+                    {
+                        let (_rx_s, _tx_s, rx_fmt, tx_fmt) = self.net_speed_tracker.sample_speed();
+                        self.net_speed_display = (rx_fmt, tx_fmt);
+                    }
+                    if is_new_sec && current_secs.is_multiple_of(5) {
+                        self.tray_items = SystemInfo::get_active_tray_items();
+                        tick_tasks.push(Task::perform(
+                            SystemInfo::is_screen_sharing_active(),
+                            Message::RecordingStatus,
+                        ));
+                    }
+
+                    // Gentle trash polling (every 10 seconds or on-demand)
+                    if is_new_sec && current_secs.is_multiple_of(10) {
+                        self.trash_item_count = get_trash_count();
+                    }
+
+                    if self.config.autohide && self.config.autohide_mode == "dodge" {
+                        let has_windows_on_ws = self
+                            .compositor_windows
                             .iter()
-                            .position(|k| k.id == cur_id)
-                            .unwrap_or(0);
-                        &self.audio_sinks[(pos + 1) % self.audio_sinks.len()]
-                    } else {
-                        &self.audio_sinks[0]
-                    };
-                    let sink_id = next_sink.id;
-                    let sink_name = next_sink.name.clone();
-                    let _ = corten_services::pipewire::move_stream_to_sink(id, sink_id);
-                    if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
-                        s.target_sink_id = Some(sink_id);
+                            .any(|(_, _, _, ws, _, _)| *ws as usize == self.active_workspace);
+                        let popover_open = self.show_control_center
+                            || self.show_power_menu
+                            || self.show_calendar
+                            || self.show_clipboard_modal
+                            || self.show_notification_center
+                            || self.show_downloads_stack
+                            || self.show_mini_task_manager
+                            || self.dock_context_menu.is_some()
+                            || self.active_window_previews.is_some()
+                            || self.show_net_speed_details
+                            || self.show_desktop_context_hub
+                            || self.show_app_drawer;
+                        let target_visible = !has_windows_on_ws || popover_open;
+                        if self.panel_visible != target_visible {
+                            self.panel_visible = target_visible;
+                            needs_layer_sync = true;
+                        }
                     }
-                    self.osd_state = Some((
-                        OsdKind::Toast(if self.language == Language::Tr {
-                            format!("Çıkış yönlendirildi: {}", sink_name)
+
+                    // Dynamic custom script applets polling
+                    let mut custom_script_tasks = Vec::new();
+                    if !self.config.custom_scripts.is_empty() {
+                        if self.custom_script_outputs.len() != self.config.custom_scripts.len() {
+                            self.custom_script_outputs = self
+                                .config
+                                .custom_scripts
+                                .iter()
+                                .map(|s| CustomAppletState {
+                                    name: s.name.clone(),
+                                    text: String::new(),
+                                    tooltip: None,
+                                    class: None,
+                                    percentage: None,
+                                    icon: s.icon.clone(),
+                                })
+                                .collect();
+                        }
+                        for (idx, script) in self.config.custom_scripts.iter().enumerate() {
+                            let interval = script.interval_secs.max(1);
+                            if current_secs.is_multiple_of(interval)
+                                && !self.running_custom_scripts.contains(&idx)
+                            {
+                                let cmd_str = script.command.clone();
+                                if !is_custom_command_safe(&cmd_str) {
+                                    tracing::warn!(
+                                        "Security: Blocked dangerous custom script '{}': {}",
+                                        script.name,
+                                        cmd_str
+                                    );
+                                    if idx < self.custom_script_outputs.len() {
+                                        self.custom_script_outputs[idx].text = self
+                                            .language
+                                            .tr_en("Security Block", "Güvenlik Engeli")
+                                            .to_string();
+                                    }
+                                    continue;
+                                }
+
+                                self.running_custom_scripts.insert(idx);
+                                custom_script_tasks.push(Task::perform(
+                                    async move {
+                                        // Hard 3-second timeout prevents rogue processes and resource exhaustion
+                                        let res = tokio::time::timeout(
+                                            std::time::Duration::from_secs(3),
+                                            tokio::process::Command::new("sh")
+                                                .arg("-c")
+                                                .arg(&cmd_str)
+                                                .output(),
+                                        )
+                                        .await;
+
+                                        match res {
+                                            Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout)
+                                                .trim()
+                                                .to_string(),
+                                            Ok(Err(_)) => String::new(),
+                                            Err(_) => "Timeout".to_string(),
+                                        }
+                                    },
+                                    move |res| Message::CustomScriptResult(idx, res),
+                                ));
+                            }
+                        }
+                    }
+
+                    // Removable USB / disk auto-detection & notification (every 5 seconds)
+                    if is_new_sec
+                        && current_secs.is_multiple_of(5)
+                        && let Ok(devices) = corten_services::udisks2::list_devices()
+                    {
+                        let removable: Vec<_> =
+                            devices.into_iter().filter(|d| d.is_removable).collect();
+                        for dev in &removable {
+                            if !self.known_block_devices.contains(&dev.object_path) {
+                                self.known_block_devices.insert(dev.object_path.clone());
+                                let mount_target = if dev.mount_point.is_none() {
+                                    corten_services::udisks2::mount_device(&dev.object_path).ok()
+                                } else {
+                                    dev.mount_point.clone()
+                                };
+
+                                let label = if dev.label.is_empty() {
+                                    &dev.device
+                                } else {
+                                    &dev.label
+                                };
+                                let size_gb = dev.size as f64 / (1024.0 * 1024.0 * 1024.0);
+                                let body = if let Some(ref mp) = mount_target {
+                                    if self.language == Language::Tr {
+                                        format!(
+                                            "{} ({:.1} GB) bağlandı: {}",
+                                            label,
+                                            size_gb,
+                                            mp.display()
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} ({:.1} GB) mounted: {}",
+                                            label,
+                                            size_gb,
+                                            mp.display()
+                                        )
+                                    }
+                                } else if self.language == Language::Tr {
+                                    format!("{} ({:.1} GB) algılandı", label, size_gb)
+                                } else {
+                                    format!("{} ({:.1} GB) detected", label, size_gb)
+                                };
+
+                                let _ = corten_services::notifications::send_notification(
+                                    self.language.tr_en("Corten Drive", "Corten Sürücü"),
+                                    self.language.tr_en(
+                                        "External Drive / USB Detected",
+                                        "Harici Disk / USB Algılandı",
+                                    ),
+                                    &body,
+                                    "drive-removable-media",
+                                    6000,
+                                );
+
+                                self.notification_history.insert(
+                                    0,
+                                    (
+                                        self.language
+                                            .tr_en(
+                                                "External Drive Detected",
+                                                "Harici Disk Algılandı",
+                                            )
+                                            .into(),
+                                        body,
+                                        self.language.tr_en("Now", "Şimdi").into(),
+                                    ),
+                                );
+                            }
+                        }
+                        let current_paths: std::collections::HashSet<String> =
+                            removable.into_iter().map(|d| d.object_path).collect();
+                        self.known_block_devices
+                            .retain(|p| current_paths.contains(p));
+                    }
+
+                    // Critical system file integrity watcher / tripwire (every 10 seconds)
+                    if is_new_sec
+                        && current_secs.is_multiple_of(10)
+                        && let Some(alert) =
+                            check_system_integrity(&mut self.sentinel_mtimes, self.language)
+                    {
+                        self.osd_state = Some((OsdKind::Toast(alert.clone()), 100, 4));
+                        self.notification_history.insert(
+                            0,
+                            (
+                                self.language
+                                    .tr_en("Security Sentinel", "Güvenlik Bekçisi")
+                                    .into(),
+                                alert,
+                                self.language.tr_en("Now", "Şimdi").into(),
+                            ),
+                        );
+                    }
+
+                    // Clipboard history polling (gentle on-demand & 5s periodic, zero-excess-fork)
+                    if is_new_sec
+                        && (self.show_clipboard_modal || current_secs.is_multiple_of(5))
+                        && let Some(txt) = SystemInfo::read_clipboard_text()
+                        && self.clipboard_history.first() != Some(&txt)
+                    {
+                        self.clipboard_history.retain(|item| item != &txt);
+                        self.clipboard_history.insert(0, txt);
+                        if self.clipboard_history.len() > 30 {
+                            self.clipboard_history.truncate(30);
+                        }
+                    }
+
+                    // OSD countdown
+                    if let Some((kind, lvl, ticks)) = self.osd_state.clone() {
+                        if ticks > 1 {
+                            self.osd_state = Some((kind, lvl, ticks - 1));
                         } else {
-                            format!("Output routed to: {}", sink_name)
-                        }),
-                        100,
-                        3,
-                    ));
-                }
-            }
-            Message::TogglePowerMenu => {
-                let will_open = !self.show_power_menu;
-                self.close_all_popovers();
-                self.show_power_menu = will_open;
-                return self.layer_config_task();
-            }
-            Message::ToggleCalendar => {
-                let will_open = !self.show_calendar;
-                self.close_all_popovers();
-                self.show_calendar = will_open;
-                return self.layer_config_task();
-            }
-            Message::ShowDesktop => {
-                info!("Toggling show desktop / peek wallpaper");
-                if !SystemInfo::toggle_show_desktop() {
-                    SystemInfo::set_active_workspace(9);
-                }
-                let (active_ws, occupied_ws, _) = SystemInfo::get_compositor_state();
-                self.active_workspace = active_ws;
-                self.occupied_workspaces = occupied_ws;
-            }
-            Message::TakeScreenshot(region) => {
-                return Task::perform(
-                    corten_services::portal::screenshot_uri(region),
-                    move |result| Message::ScreenshotResult(region, result),
-                );
-            }
-            Message::ScreenshotResult(region, result) => match result {
-                Ok(uri) => {
-                    info!(%uri, "Screenshot portal completed");
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en(
-                                    "Screenshot copied to clipboard",
-                                    "Ekran görüntüsü panoya kopyalandı",
-                                )
-                                .to_string(),
-                        ),
-                        100,
-                        3,
-                    ));
-                }
-                Err(error) => {
-                    warn!(%error, "Screenshot portal unavailable; using native fallback");
-                    SystemInfo::take_screenshot_fallback(region);
-                    self.osd_state = Some((
-                        OsdKind::Toast(
-                            self.language
-                                .tr_en("Screenshot saved", "Ekran görüntüsü kaydedildi")
-                                .to_string(),
-                        ),
-                        100,
-                        3,
-                    ));
-                }
-            },
-            Message::ToggleRecording => {
-                if self.recording_active {
-                    return Task::perform(SystemInfo::stop_recording(), Message::RecordingResult);
-                }
-                return Task::done(Message::ChooseRecordingPath);
-            }
-            Message::ChooseRecordingPath => {
-                return Task::perform(
-                    portal::save_file(
-                        self.language
-                            .tr_en("Choose recording location", "Kayıt konumunu seç"),
-                        "corten-recording.mp4",
-                    ),
-                    Message::RecordingPathSelected,
-                );
-            }
-            Message::RecordingPathSelected(result) => {
-                let Ok(path) = result else {
-                    if let Err(error) = result {
-                        warn!(%error, "Recording output selection failed");
+                            self.osd_state = None;
+                        }
                     }
-                    return Task::none();
-                };
-                return Task::perform(
-                    SystemInfo::start_recording(path, 30, true),
-                    Message::RecordingResult,
-                );
-            }
-            Message::RecordingResult(result) => match result {
-                Ok(()) => {
-                    self.recording_active = !self.recording_active;
-                    info!(
-                        active = self.recording_active,
-                        "Screen recording state changed"
+
+                    // Dynamically sync dock width & OSD height with real-time contents immediately
+                    let current_w = self.calculate_dock_width();
+                    tick_tasks.extend(custom_script_tasks);
+                    if needs_layer_sync
+                        || current_w != self.last_dock_width
+                        || self.osd_state.is_some() != had_osd
+                    {
+                        self.last_dock_width = current_w;
+                        tick_tasks.push(self.layer_config_task());
+                    }
+                    if !tick_tasks.is_empty() {
+                        return Task::batch(tick_tasks);
+                    }
+                }
+                Message::CustomScriptResult(idx, raw_output) => {
+                    self.running_custom_scripts.remove(&idx);
+                    if idx < self.custom_script_outputs.len() {
+                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw_output) {
+                            let text = json
+                                .get("text")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(&raw_output)
+                                .trim()
+                                .chars()
+                                .take(48)
+                                .collect::<String>();
+                            let tooltip = json
+                                .get("tooltip")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let class = json
+                                .get("class")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let percentage = json
+                                .get("percentage")
+                                .and_then(|v| v.as_u64())
+                                .map(|p| p as u8);
+                            self.custom_script_outputs[idx].text = text;
+                            self.custom_script_outputs[idx].tooltip = tooltip;
+                            self.custom_script_outputs[idx].class = class;
+                            self.custom_script_outputs[idx].percentage = percentage;
+                        } else {
+                            let first_line = raw_output
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(48)
+                                .collect::<String>();
+                            self.custom_script_outputs[idx].text = first_line;
+                            self.custom_script_outputs[idx].tooltip = None;
+                            self.custom_script_outputs[idx].class = None;
+                            self.custom_script_outputs[idx].percentage = None;
+                        }
+                    }
+                }
+                Message::ClickCustomScript(idx) => {
+                    if let Some(script) = self.config.custom_scripts.get(idx)
+                        && let Some(ref cmd) = script.on_click
+                        && is_custom_command_safe(cmd)
+                    {
+                        let _ = std::process::Command::new("sh").args(["-c", cmd]).spawn();
+                    }
+                }
+                Message::RightClickCustomScript(idx) => {
+                    if let Some(script) = self.config.custom_scripts.get(idx)
+                        && let Some(ref cmd) = script.on_right_click
+                        && is_custom_command_safe(cmd)
+                    {
+                        let _ = std::process::Command::new("sh").args(["-c", cmd]).spawn();
+                    }
+                }
+                Message::SwitchWorkspace(ws) => {
+                    if SystemInfo::set_active_workspace_on_output(self.output_name.as_deref(), ws) {
+                        self.active_workspace = ws;
+                        self.osd_state = Some((OsdKind::Workspace(ws), ws as u8, 3));
+                        return self.layer_config_task();
+                    }
+                }
+                Message::SelectApp(app) => {
+                    self.active_app = app;
+                    self.launch_bounce = Some((app, 18));
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    let existing_id =
+                        self.compositor_windows
+                            .iter()
+                            .find_map(|(id, app_id, title, _, _, _)| {
+                                if is_matching_window(app_id, title, app) {
+                                    Some(*id)
+                                } else {
+                                    None
+                                }
+                            });
+                    if let Some(win_id) = existing_id
+                        && SystemInfo::focus_window(win_id)
+                    {
+                        return Task::none();
+                    }
+                    let result = match app {
+                        ActiveApp::Terminal => {
+                            let mut spawned = false;
+                            for bin in [
+                                "corten-terminal",
+                                "/usr/local/bin/corten-terminal",
+                                "target/release/corten-terminal",
+                                "target/debug/corten-terminal",
+                            ] {
+                                if std::process::Command::new(bin).spawn().is_ok() {
+                                    spawned = true;
+                                    break;
+                                }
+                            }
+                            if !spawned
+                                && std::process::Command::new("konsole")
+                                    .args(["--profile", "Corten"])
+                                    .spawn()
+                                    .is_ok()
+                            {
+                                spawned = true;
+                            }
+                            if !spawned
+                                && std::process::Command::new(
+                                    "/var/lib/flatpak/exports/bin/org.kde.konsole",
+                                )
+                                .args(["--profile", "Corten"])
+                                .spawn()
+                                .is_ok()
+                            {
+                                spawned = true;
+                            }
+                            if !spawned {
+                                std::process::Command::new("alacritty")
+                                    .spawn()
+                                    .or_else(|_| std::process::Command::new("kitty").spawn())
+                                    .or_else(|_| std::process::Command::new("xterm").spawn())
+                            } else {
+                                std::process::Command::new("true").spawn()
+                            }
+                        }
+                        ActiveApp::Files => {
+                            let bin = find_binary("corten-files");
+                            std::process::Command::new(&bin)
+                                .spawn()
+                                .or_else(|_| std::process::Command::new("corten-files").spawn())
+                                .or_else(|_| std::process::Command::new("dolphin").spawn())
+                                .or_else(|_| std::process::Command::new("nautilus").spawn())
+                                .or_else(|_| std::process::Command::new("thunar").spawn())
+                                .or_else(|_| {
+                                    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+                                    std::process::Command::new("xdg-open").arg(&home).spawn()
+                                })
+                        }
+                        ActiveApp::Settings => {
+                            let bin = find_binary("corten-settings");
+                            std::process::Command::new(&bin)
+                                .spawn()
+                                .or_else(|_| std::process::Command::new("corten-settings").spawn())
+                                .or_else(|_| {
+                                    std::process::Command::new("gnome-control-center").spawn()
+                                })
+                                .or_else(|_| std::process::Command::new("systemsettings").spawn())
+                        }
+                        ActiveApp::Browser => {
+                            if portal::open_uri("https://google.com").unwrap_or(false) {
+                                std::process::Command::new("true").spawn()
+                            } else {
+                                std::process::Command::new("xdg-open")
+                                    .arg("https://google.com")
+                                    .spawn()
+                            }
+                        }
+                        ActiveApp::Editor => std::process::Command::new("code")
+                            .spawn()
+                            .or_else(|_| std::process::Command::new("gedit").spawn()),
+                        ActiveApp::Ai => {
+                            let bin = find_binary("corten-ai");
+                            std::process::Command::new(bin).spawn()
+                        }
+                        ActiveApp::Forge => {
+                            let bin = find_binary("corten-forge");
+                            std::process::Command::new(bin).spawn()
+                        }
+                    };
+                    if let Err(error) = result {
+                        warn!(?app, %error, "Failed to launch panel application");
+                    }
+                }
+                Message::FocusWindow(win_id) => {
+                    SystemInfo::focus_window(win_id);
+                    self.close_all_popovers();
+                    return self.layer_config_task();
+                }
+                Message::OpenDockContextMenu(target) => {
+                    if self.dock_context_menu.as_ref() == Some(&target) {
+                        self.dock_context_menu = None;
+                    } else {
+                        self.dock_context_menu = Some(target);
+                        self.show_control_center = false;
+                        self.show_power_menu = false;
+                        self.show_calendar = false;
+                        self.show_clipboard_modal = false;
+                        self.show_notification_center = false;
+                        self.show_downloads_stack = false;
+                        self.show_mini_task_manager = false;
+                    }
+                    return self.layer_config_task();
+                }
+                Message::CloseDockContextMenu => {
+                    self.dock_context_menu = None;
+                    return self.layer_config_task();
+                }
+                Message::DockMenuAction(action) => {
+                    match action {
+                        DockAction::LaunchNew(cmd) => {
+                            let _ = launch_fallback_chain(&cmd);
+                        }
+                        DockAction::Focus(win_id) => {
+                            SystemInfo::focus_window(win_id);
+                        }
+                        DockAction::CloseWindow(_win_id, app_id) => {
+                            let _ = SystemInfo::kill_process_by_name(&app_id);
+                        }
+                        DockAction::PinToggle(_app_id) => {
+                            self.osd_state = Some((
+                                OsdKind::Toast(
+                                    self.language
+                                        .tr_en("Dock setting updated", "Dock ayarı güncellendi")
+                                        .to_string(),
+                                ),
+                                1,
+                                3,
+                            ));
+                        }
+                        DockAction::MoveLeft(idx) => {
+                            if idx > 0 && idx < self.config.pinned_apps.len() {
+                                self.config.pinned_apps.swap(idx, idx - 1);
+                                let _ = self.config_manager.update(self.config.clone());
+                                self.osd_state = Some((
+                                    OsdKind::Toast(
+                                        self.language
+                                            .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                            .to_string(),
+                                    ),
+                                    100,
+                                    3,
+                                ));
+                            }
+                        }
+                        DockAction::MoveRight(idx) => {
+                            if idx + 1 < self.config.pinned_apps.len() {
+                                self.config.pinned_apps.swap(idx, idx + 1);
+                                let _ = self.config_manager.update(self.config.clone());
+                                self.osd_state = Some((
+                                    OsdKind::Toast(
+                                        self.language
+                                            .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                            .to_string(),
+                                    ),
+                                    100,
+                                    3,
+                                ));
+                            }
+                        }
+                    }
+                    self.dock_context_menu = None;
+                    return self.layer_config_task();
+                }
+                Message::MoveDockItemLeft(idx) => {
+                    if idx > 0 && idx < self.config.pinned_apps.len() {
+                        self.config.pinned_apps.swap(idx, idx - 1);
+                        let _ = self.config_manager.update(self.config.clone());
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                    .to_string(),
+                            ),
+                            100,
+                            3,
+                        ));
+                        return self.layer_config_task();
+                    }
+                }
+                Message::MoveDockItemRight(idx) => {
+                    if idx + 1 < self.config.pinned_apps.len() {
+                        self.config.pinned_apps.swap(idx, idx + 1);
+                        let _ = self.config_manager.update(self.config.clone());
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Dock order updated", "Dock sırası güncellendi")
+                                    .to_string(),
+                            ),
+                            100,
+                            3,
+                        ));
+                        return self.layer_config_task();
+                    }
+                }
+                Message::DockHover(hover_app_opt) => {
+                    if self.hovered_dock_item != hover_app_opt {
+                        self.hovered_dock_item = hover_app_opt;
+                    }
+                }
+                Message::MediaPlayersUpdated(players) => {
+                    self.media_players = players;
+                }
+                Message::ToggleMiniTaskManager => {
+                    self.show_mini_task_manager = !self.show_mini_task_manager;
+                    if self.show_mini_task_manager {
+                        self.top_processes = SystemInfo::get_top_memory_processes(6);
+                        self.memory_summary = SystemInfo::get_quick_memory_summary();
+                        self.show_control_center = false;
+                        self.show_power_menu = false;
+                        self.show_calendar = false;
+                        self.show_clipboard_modal = false;
+                        self.show_notification_center = false;
+                        self.show_downloads_stack = false;
+                        self.dock_context_menu = None;
+                    }
+                    return self.layer_config_task();
+                }
+                Message::KillProcess(pid) => {
+                    let _ = SystemInfo::kill_process_by_pid(pid);
+                    self.top_processes = SystemInfo::get_top_memory_processes(6);
+                    self.memory_summary = SystemInfo::get_quick_memory_summary();
+                }
+                Message::ToggleNetSpeedDetails => {
+                    self.show_net_speed_details = !self.show_net_speed_details;
+                    if self.show_net_speed_details {
+                        self.show_control_center = false;
+                        self.show_power_menu = false;
+                        self.show_calendar = false;
+                        self.show_clipboard_modal = false;
+                        self.show_notification_center = false;
+                        self.show_downloads_stack = false;
+                        self.show_mini_task_manager = false;
+                        self.dock_context_menu = None;
+                        self.active_window_previews = None;
+                    }
+                    return self.layer_config_task();
+                }
+                Message::ToggleWindowPreviews(app_id) => {
+                    if self.active_window_previews.as_deref() == Some(&app_id) {
+                        self.active_window_previews = None;
+                    } else {
+                        self.active_window_previews = Some(app_id);
+                        self.show_control_center = false;
+                        self.show_power_menu = false;
+                        self.show_calendar = false;
+                        self.show_clipboard_modal = false;
+                        self.show_notification_center = false;
+                        self.show_downloads_stack = false;
+                        self.show_mini_task_manager = false;
+                        self.dock_context_menu = None;
+                        self.show_net_speed_details = false;
+                    }
+                    return self.layer_config_task();
+                }
+                Message::CloseWindowPreviews => {
+                    self.active_window_previews = None;
+                    return self.layer_config_task();
+                }
+                Message::ToggleAutohideMode => {
+                    self.config.autohide_mode = if self.config.autohide_mode == "dodge" {
+                        "none".to_string()
+                    } else {
+                        "dodge".to_string()
+                    };
+                    let _ = self.config_manager.update(self.config.clone());
+                    let toast = if self.config.autohide_mode == "dodge" {
+                        self.language
+                            .tr_en("Smart Hide (Dodge) Active", "Akıllı Gizlenme (Dodge) Aktif")
+                            .to_string()
+                    } else {
+                        self.language
+                            .tr_en("Dock Always Visible", "Dock Daima Görünür")
+                            .to_string()
+                    };
+                    self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
+                    return self.layer_config_task();
+                }
+                Message::PinAppToDock(app_id) => {
+                    if !self.config.pinned_apps.contains(&app_id) {
+                        self.config.pinned_apps.push(app_id);
+                        let _ = self.config_manager.update(self.config.clone());
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Pinned to Dock", "Uygulama Dock'a sabitlendi")
+                                    .to_string(),
+                            ),
+                            100,
+                            3,
+                        ));
+                        return self.layer_config_task();
+                    }
+                }
+                Message::UnpinAppFromDock(app_id) => {
+                    self.config.pinned_apps.retain(|a| a != &app_id);
+                    let _ = self.config_manager.update(self.config.clone());
+                    self.osd_state = Some((
+                        OsdKind::Toast(
+                            self.language
+                                .tr_en("Unpinned from Dock", "Uygulama Dock'tan kaldırıldı")
+                                .to_string(),
+                        ),
+                        100,
+                        3,
+                    ));
+                    return self.layer_config_task();
+                }
+                Message::CloseWindowById(_win_id, app_id) => {
+                    let _ = SystemInfo::kill_process_by_name(&app_id);
+                    self.active_window_previews = None;
+                    return self.layer_config_task();
+                }
+                Message::OpenFullTaskManager => {
+                    let _ = std::process::Command::new("corten-monitor").spawn();
+                    self.show_mini_task_manager = false;
+                    return self.layer_config_task();
+                }
+                Message::ToggleDownloadsStack => {
+                    let will_open = !self.show_downloads_stack;
+                    self.close_all_popovers();
+                    self.show_downloads_stack = will_open;
+                    if will_open {
+                        self.downloads_items = get_recent_downloads();
+                    }
+                    return self.layer_config_task();
+                }
+                Message::OpenFilePath(path) => {
+                    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+                    self.show_downloads_stack = false;
+                    return self.layer_config_task();
+                }
+                Message::OpenTrash => {
+                    let _ = std::process::Command::new("corten-files")
+                        .arg("trash:///")
+                        .spawn();
+                }
+                Message::EmptyTrash => {
+                    if let Ok(home) = std::env::var("HOME") {
+                        // FreeDesktop Trash Spec: clear BOTH Trash/files and Trash/info off the UI thread.
+                        let trash_root = PathBuf::from(home).join(".local/share/Trash");
+                        std::thread::spawn(move || {
+                            for sub in ["files", "info"] {
+                                let dir = trash_root.join(sub);
+                                let _ = std::fs::remove_dir_all(&dir);
+                                let _ = std::fs::create_dir_all(&dir);
+                            }
+                        });
+                        self.trash_item_count = 0;
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Trash emptied", "Çöp kutusu boşaltıldı")
+                                    .into(),
+                            ),
+                            100,
+                            3,
+                        ));
+                    }
+                }
+                Message::OpenLauncher | Message::ToggleLauncherModal => {
+                    std::thread::spawn(|| {
+                        if let Some(cmdline) = get_corten_launcher_cmdline() {
+                            let _ = std::process::Command::new("pkill")
+                                .args(["-TERM", "-x", "corten-launcher"])
+                                .status();
+                            if cmdline.contains("--dashboard") {
+                                let bin = find_binary("corten-launcher");
+                                let _ = std::process::Command::new(bin).arg("--start-menu").spawn();
+                            }
+                        } else {
+                            let bin = find_binary("corten-launcher");
+                            let _ = std::process::Command::new(bin).arg("--start-menu").spawn();
+                        }
+                    });
+                }
+                Message::LauncherSearchChanged(query) => {
+                    self.launcher_search = query;
+                }
+                Message::LaunchCommand(cmd) => {
+                    self.show_launcher_modal = false;
+                    let _ = launch_fallback_chain(&cmd);
+                }
+                Message::OpenDashboard => {
+                    std::thread::spawn(|| {
+                        if let Some(cmdline) = get_corten_launcher_cmdline() {
+                            let _ = std::process::Command::new("pkill")
+                                .args(["-TERM", "-x", "corten-launcher"])
+                                .status();
+                            if !cmdline.contains("--dashboard") {
+                                let bin = find_binary("corten-launcher");
+                                let _ = std::process::Command::new(bin).arg("--dashboard").spawn();
+                            }
+                        } else {
+                            let bin = find_binary("corten-launcher");
+                            let _ = std::process::Command::new(bin).arg("--dashboard").spawn();
+                        }
+                    });
+                }
+                Message::ToggleAudioMute => {
+                    let _ = pipewire::toggle_mute("@DEFAULT_AUDIO_SINK@");
+                    self.audio_status = pipewire::get_volume();
+                    self.mic_active = SystemInfo::is_mic_active();
+                }
+                Message::ToggleAudioSlider => {
+                    let will_open = !self.show_control_center;
+                    self.close_all_popovers();
+                    self.show_control_center = will_open;
+                    if will_open {
+                        self.popover_transition.restart();
+                    }
+                    return self.layer_config_task();
+                }
+                Message::SetVolume(vol) => {
+                    let _ = pipewire::set_volume("@DEFAULT_AUDIO_SINK@", vol);
+                    if let Some((_, muted)) = self.audio_status {
+                        self.audio_status = Some((vol, muted));
+                    } else {
+                        self.audio_status = Some((vol, false));
+                    }
+                }
+                Message::SetBrightness(val) => {
+                    self.brightness_pct = val;
+                    SystemInfo::set_brightness_percent(val);
+                    self.osd_state = Some((OsdKind::Brightness, val, 3));
+                    return self.layer_config_task();
+                }
+                Message::SetPatina(patina) => {
+                    self.active_patina = patina;
+                    let (prim, _) = patina.colors();
+                    let hex = format!(
+                        "#{:02X}{:02X}{:02X}",
+                        (prim.r * 255.0) as u8,
+                        (prim.g * 255.0) as u8,
+                        (prim.b * 255.0) as u8
+                    );
+                    self.custom_accent = hex.clone();
+                    if let Ok(mut app_mgr) =
+                        ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
+                            "appearance",
+                        )
+                    {
+                        let mut cfg = app_mgr.get().clone();
+                        cfg.patina = patina.code().to_string();
+                        cfg.accent_color = hex;
+                        let _ = app_mgr.update(cfg);
+                    }
+                }
+                Message::ToggleDesktopContextHub => {
+                    let will_open = !self.show_desktop_context_hub;
+                    self.close_all_popovers();
+                    self.show_desktop_context_hub = will_open;
+                    if will_open {
+                        self.popover_transition.restart();
+                    }
+                    return self.layer_config_task();
+                }
+                Message::CloseDesktopContextHub => {
+                    self.show_desktop_context_hub = false;
+                    return self.layer_config_task();
+                }
+                Message::TriggerWallpaperCycle => {
+                    let _ = Command::new("pkill")
+                        .args(["-USR1", "-x", "corten-wallpaper"])
+                        .spawn();
+                }
+                Message::SelectAudioSink(sink_id) => {
+                    info!("Selecting audio sink node: {}", sink_id);
+                    let _ = pipewire::set_default_sink(sink_id);
+                    self.audio_sinks = pipewire::list_sinks();
+                    self.audio_status = pipewire::get_volume();
+                    self.mic_active = SystemInfo::is_mic_active();
+                }
+                Message::ToggleWifiDetails => {
+                    self.show_control_center = !self.show_control_center;
+                    if self.show_control_center {
+                        self.show_volume_slider = false;
+                        self.show_calendar = false;
+                        self.show_power_menu = false;
+                        self.show_wifi_modal = false;
+                        self.dock_context_menu = None;
+                        self.active_window_previews = None;
+                        self.show_net_speed_details = false;
+                        self.show_downloads_stack = false;
+                        self.show_mini_task_manager = false;
+                        self.show_desktop_context_hub = false;
+                        self.popover_transition.restart();
+                    }
+                    return self.layer_config_task();
+                }
+                Message::ScanWifi => {
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(corten_services::network::scan_wifi)
+                                .await
+                                .unwrap_or_default()
+                        },
+                        Message::WifiScanned,
                     );
                 }
-                Err(error) => warn!(%error, "Screen recording action failed"),
-            },
-            Message::RecordingStatus(active) => {
-                self.recording_active = active;
-            }
-            Message::ToggleBluetooth => {
-                corten_services::acoustic::play(
-                    corten_services::acoustic::AcousticCue::ToggleClick,
-                );
-                let powered = self.bluetooth_status.0;
-                if bluetooth::set_powered(!powered) {
-                    self.bluetooth_status = bluetooth::status();
+                Message::WifiScanned(networks) => {
+                    self.wifi_networks = networks;
                 }
-            }
-            Message::ClickTrayItem(id) => {
-                info!("StatusNotifierItem / Tray item clicked: {}", id);
-                if let Some(sni_item) = self.sni_items.iter().find(|item| item.id == id) {
-                    let bus_name = sni_item.bus_name.clone();
-                    let obj_path = sni_item.obj_path.clone();
-                    tokio::spawn(async move {
-                        if let Ok(conn) = zbus::Connection::session().await
-                            && let Ok(proxy) = zbus::Proxy::new(
-                                &conn,
-                                bus_name.as_str(),
-                                obj_path.as_str(),
-                                "org.kde.StatusNotifierItem",
-                            )
-                            .await
-                        {
-                            let _ = proxy.call::<_, _, ()>("Activate", &(0i32, 0i32)).await;
-                        }
-                    });
-                } else if let Err(error) = launch_tray_application(&id) {
-                    warn!(%error, tray_id = %id, "Failed to launch whitelisted tray application");
+                Message::SelectWifiSsid(ssid) => {
+                    self.selected_wifi_ssid = Some(ssid);
+                    self.wifi_password_input.clear();
+                    self.show_wifi_modal = true;
                 }
-            }
-            Message::RightClickTrayItem(id) => {
-                info!("StatusNotifierItem / Tray item right-clicked: {}", id);
-                if let Some(sni_item) = self.sni_items.iter().find(|item| item.id == id) {
-                    let bus_name = sni_item.bus_name.clone();
-                    let obj_path = sni_item.obj_path.clone();
-                    tokio::spawn(async move {
-                        if let Ok(conn) = zbus::Connection::session().await
-                            && let Ok(proxy) = zbus::Proxy::new(
-                                &conn,
-                                bus_name.as_str(),
-                                obj_path.as_str(),
-                                "org.kde.StatusNotifierItem",
-                            )
-                            .await
-                        {
-                            let _ = proxy.call::<_, _, ()>("ContextMenu", &(0i32, 0i32)).await;
-                        }
-                    });
+                Message::WifiPasswordChanged(pwd) => {
+                    self.wifi_password_input = pwd;
                 }
-            }
-            Message::SystemAction(action) => {
-                if action.requires_confirmation() {
-                    self.pending_power_action = Some(action);
-                    return Task::none();
-                }
-                self.show_control_center = false;
-                self.show_power_menu = false;
-                self.show_calendar = false;
-                match action {
-                    SystemPowerAction::Lock => {
-                        let lock_bin = std::env::current_exe()
-                            .ok()
-                            .and_then(|p| p.parent().map(|d| d.join("corten-lock")))
-                            .filter(|p| p.exists())
-                            .unwrap_or_else(|| std::path::PathBuf::from("corten-lock"));
-                        if let Err(error) = std::process::Command::new(lock_bin).spawn() {
-                            warn!(%error, "Failed to start lock screen");
-                        }
+                Message::ConnectWifiSubmit => {
+                    if let Some(ssid) = &self.selected_wifi_ssid {
+                        info!(
+                            "Connecting to Wi-Fi SSID '{}' with password length {}",
+                            ssid,
+                            self.wifi_password_input.len()
+                        );
+                        let ok = network::connect_wifi(ssid, &self.wifi_password_input);
+                        info!("Wi-Fi connection result: {}", ok);
                     }
-                    SystemPowerAction::Suspend => {
-                        if let Err(error) = std::process::Command::new("systemctl")
-                            .arg("suspend")
-                            .spawn()
-                        {
-                            warn!(%error, "Failed to suspend system");
-                        }
-                    }
-                    SystemPowerAction::Logout => {
-                        if let Err(error) = std::process::Command::new("pkill")
-                            .arg("corten-session")
-                            .spawn()
-                        {
-                            warn!(%error, "Failed to log out Corten session");
-                        }
-                    }
-                    SystemPowerAction::Reboot | SystemPowerAction::Poweroff => unreachable!(),
+                    self.show_wifi_modal = false;
+                    self.wifi_password_input.clear();
+                    self.network_status = network::connection_details()
+                        .unwrap_or_else(SystemInfo::get_network_details);
                 }
-                return self.layer_config_task();
-            }
-            Message::ConfirmSystemAction => {
-                let Some(action) = self.pending_power_action.take() else {
-                    return Task::none();
-                };
-                self.show_power_menu = false;
-                let command = match action {
-                    SystemPowerAction::Reboot => "reboot",
-                    SystemPowerAction::Poweroff => "poweroff",
-                    _ => return Task::none(),
-                };
-                if let Err(error) = Command::new("systemctl").arg(command).spawn() {
-                    warn!(%error, command, "Failed to execute system power action");
+                Message::CloseWifiModal => {
+                    self.show_wifi_modal = false;
+                    self.wifi_password_input.clear();
                 }
-            }
-            Message::CancelSystemAction => {
-                self.pending_power_action = None;
-            }
-            Message::WeatherUpdated(report) => {
-                self.weather_report = report;
-            }
-            Message::RefreshWeather => {
-                return Task::perform(weather::fetch_weather_report(), Message::WeatherUpdated);
-            }
-            Message::ToggleClipboardModal => {
-                let will_open = !self.show_clipboard_modal;
-                self.close_all_popovers();
-                self.show_clipboard_modal = will_open;
-                if will_open
-                    && let Some(txt) = SystemInfo::read_clipboard_text()
-                    && self.clipboard_history.first() != Some(&txt)
-                {
-                    self.clipboard_history.retain(|item| item != &txt);
-                    self.clipboard_history.insert(0, txt);
-                    if self.clipboard_history.len() > 30 {
-                        self.clipboard_history.truncate(30);
-                    }
-                }
-                return self.layer_config_task();
-            }
-            Message::ClipboardSearchChanged(query) => {
-                self.clipboard_search = query;
-            }
-            Message::CopyClipboardItem(txt) => {
-                SystemInfo::copy_to_clipboard(&txt);
-                self.show_clipboard_modal = false;
-                return self.layer_config_task();
-            }
-            Message::TogglePinClipboardItem(txt) => {
-                if let Some(pos) = self.pinned_clipboard.iter().position(|p| p == &txt) {
-                    self.pinned_clipboard.remove(pos);
-                } else {
-                    self.pinned_clipboard.insert(0, txt);
-                }
-                save_pinned_clipboard(&self.pinned_clipboard);
-            }
-            Message::SetClipboardFilter(f) => {
-                self.clipboard_filter = f;
-            }
-            Message::DeleteClipboardItem(idx) => {
-                if idx < self.clipboard_history.len() {
-                    let removed = self.clipboard_history.remove(idx);
-                    self.pinned_clipboard.retain(|p| p != &removed);
-                    save_pinned_clipboard(&self.pinned_clipboard);
-                }
-            }
-            Message::ClearClipboardHistory => {
-                self.clipboard_history = self.pinned_clipboard.clone();
-            }
-            Message::PickScreenColor => {
-                self.show_control_center = false;
-                let _ = Command::new("busctl")
-                    .args([
-                        "--user",
-                        "call",
-                        "org.corten.Compositor",
-                        "/org/corten/Compositor",
-                        "org.corten.Compositor",
-                        "DispatchAction",
-                        "s",
-                        "color-picker",
-                    ])
-                    .spawn();
-                return self.layer_config_task();
-            }
-            Message::ShowOsd(kind, level) => {
-                self.osd_state = Some((kind, level, 3));
-            }
-            Message::OsdTick => {
-                if let Some((kind, lvl, ticks)) = self.osd_state.clone() {
-                    if ticks > 1 {
-                        self.osd_state = Some((kind, lvl, ticks - 1));
+                Message::ToggleCaffeine => {
+                    self.caffeine_enabled = !self.caffeine_enabled;
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    if self.caffeine_enabled {
+                        info!("Caffeine mode activated: screen keep-awake enabled");
+                        let _ = std::process::Command::new("systemd-inhibit")
+                            .args([
+                                "--what=idle:sleep",
+                                "--who=corten-panel",
+                                "--why=Developer Caffeine Keep-Awake",
+                                "sleep",
+                                "infinity",
+                            ])
+                            .spawn();
                     } else {
-                        self.osd_state = None;
+                        info!("Caffeine mode deactivated");
+                        let _ = std::process::Command::new("pkill")
+                            .args(["-f", "systemd-inhibit.*corten-panel"])
+                            .spawn();
                     }
                 }
-            }
-            Message::ToggleNotificationCenter => {
-                let will_open = !self.show_notification_center;
-                self.close_all_popovers();
-                self.show_notification_center = will_open;
-                return self.layer_config_task();
-            }
-            Message::ClearNotifications => {
-                self.notification_history.clear();
-            }
-            Message::ToggleAppDrawer => {
-                let will_open = !self.show_app_drawer;
-                self.close_all_popovers();
-                self.show_app_drawer = will_open;
-                if will_open {
-                    self.drawer_transition.restart();
-                    self.drawer_search.clear();
-
-                    let cache_stale = self
-                        .drawer_last_loaded
-                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
-                    if (self.drawer_apps.is_empty() || cache_stale) && !self.drawer_loading {
-                        self.drawer_loading = true;
-                        let scan_task = Task::perform(
-                            async {
-                                tokio::task::spawn_blocking(scan_installed_drawer_apps)
+                Message::SetPowerProfile(profile) => {
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    let _ = corten_services::power_profiles::set_active_profile(&profile);
+                    self.active_power_profile = profile;
+                }
+                Message::ToggleDnd => {
+                    self.dnd_enabled = !self.dnd_enabled;
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    let enabled = self.dnd_enabled;
+                    tokio::spawn(async move {
+                        if let Ok(conn) = zbus::Connection::session().await {
+                            let _ = conn
+                                .call_method(
+                                    Some("org.freedesktop.Notifications"),
+                                    "/org/freedesktop/Notifications",
+                                    Some("org.freedesktop.Notifications"),
+                                    "SetDoNotDisturb",
+                                    &(enabled,),
+                                )
+                                .await;
+                        }
+                    });
+                    let toast = if self.dnd_enabled {
+                        self.language
+                            .tr_en("Do Not Disturb: On", "Rahatsız Etme: Açık")
+                            .to_string()
+                    } else {
+                        self.language
+                            .tr_en("Do Not Disturb: Off", "Rahatsız Etme: Kapalı")
+                            .to_string()
+                    };
+                    self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
+                }
+                Message::ToggleNightLight => {
+                    self.night_light_enabled = !self.night_light_enabled;
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    if let Ok(mut cm) = corten_config::ConfigManager::<
+                        corten_config::DisplaySettingsConfig,
+                    >::load_or_default("displays")
+                    {
+                        let mut cfg = cm.get().clone();
+                        cfg.night_light = self.night_light_enabled;
+                        let _ = cm.update(cfg);
+                    }
+                    let toast = if self.night_light_enabled {
+                        self.language
+                            .tr_en("Night Light: On", "Gece Işığı: Açık")
+                            .to_string()
+                    } else {
+                        self.language
+                            .tr_en("Night Light: Off", "Gece Işığı: Kapalı")
+                            .to_string()
+                    };
+                    self.osd_state = Some((OsdKind::Toast(toast), 100, 3));
+                }
+                Message::ToggleControlCenter => {
+                    let will_open = !self.show_control_center;
+                    self.close_all_popovers();
+                    self.show_control_center = will_open;
+                    if self.show_control_center {
+                        self.popover_transition.restart();
+                        return Task::batch(vec![
+                            self.layer_config_task(),
+                            Task::perform(
+                                async {
+                                    tokio::task::spawn_blocking(move || {
+                                        corten_services::mpris::list_players().unwrap_or_default()
+                                    })
                                     .await
                                     .unwrap_or_default()
-                            },
-                            Message::DrawerAppsLoaded,
-                        );
-                        return Task::batch(vec![self.layer_config_task(), scan_task]);
+                                },
+                                Message::MediaPlayersUpdated,
+                            ),
+                        ]);
+                    }
+                    return self.layer_config_task();
+                }
+                Message::MprisPlayPause(ref bus) => {
+                    let bus_c = bus.clone();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                let _ = corten_services::mpris::play_pause(&bus_c);
+                                corten_services::mpris::list_players().unwrap_or_default()
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        Message::MediaPlayersUpdated,
+                    );
+                }
+                Message::MprisNext(ref bus) => {
+                    let bus_c = bus.clone();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                let _ = corten_services::mpris::next(&bus_c);
+                                corten_services::mpris::list_players().unwrap_or_default()
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        Message::MediaPlayersUpdated,
+                    );
+                }
+                Message::MprisPrevious(ref bus) => {
+                    let bus_c = bus.clone();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                let _ = corten_services::mpris::previous(&bus_c);
+                                corten_services::mpris::list_players().unwrap_or_default()
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        Message::MediaPlayersUpdated,
+                    );
+                }
+                Message::SetAppStreamVolume(id, vol) => {
+                    let _ = corten_services::pipewire::set_stream_volume(id, vol);
+                    if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
+                        s.volume_pct = vol;
                     }
                 }
-                return self.layer_config_task();
+                Message::ToggleAppStreamMute(id) => {
+                    let _ = corten_services::pipewire::toggle_stream_mute(id);
+                    if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
+                        s.is_muted = !s.is_muted;
+                    }
+                }
+                Message::RouteAppStreamToNextSink(id) => {
+                    if self.audio_sinks.is_empty() {
+                        self.audio_sinks = pipewire::list_sinks();
+                    }
+                    if !self.audio_sinks.is_empty() {
+                        let current_sink_id = self
+                            .app_streams
+                            .iter()
+                            .find(|s| s.id == id)
+                            .and_then(|s| s.target_sink_id)
+                            .or_else(|| {
+                                self.audio_sinks.iter().find(|k| k.is_default).map(|k| k.id)
+                            });
+                        let next_sink = if let Some(cur_id) = current_sink_id {
+                            let pos = self
+                                .audio_sinks
+                                .iter()
+                                .position(|k| k.id == cur_id)
+                                .unwrap_or(0);
+                            &self.audio_sinks[(pos + 1) % self.audio_sinks.len()]
+                        } else {
+                            &self.audio_sinks[0]
+                        };
+                        let sink_id = next_sink.id;
+                        let sink_name = next_sink.name.clone();
+                        let _ = corten_services::pipewire::move_stream_to_sink(id, sink_id);
+                        if let Some(s) = self.app_streams.iter_mut().find(|s| s.id == id) {
+                            s.target_sink_id = Some(sink_id);
+                        }
+                        self.osd_state = Some((
+                            OsdKind::Toast(if self.language == Language::Tr {
+                                format!("Çıkış yönlendirildi: {}", sink_name)
+                            } else {
+                                format!("Output routed to: {}", sink_name)
+                            }),
+                            100,
+                            3,
+                        ));
+                    }
+                }
+                Message::TogglePowerMenu => {
+                    let will_open = !self.show_power_menu;
+                    self.close_all_popovers();
+                    self.show_power_menu = will_open;
+                    return self.layer_config_task();
+                }
+                Message::ToggleCalendar => {
+                    let will_open = !self.show_calendar;
+                    self.close_all_popovers();
+                    self.show_calendar = will_open;
+                    return self.layer_config_task();
+                }
+                Message::ShowDesktop => {
+                    info!("Toggling show desktop / peek wallpaper");
+                    if !SystemInfo::toggle_show_desktop() {
+                        SystemInfo::set_active_workspace(9);
+                    }
+                    let (active_ws, occupied_ws, _) = SystemInfo::get_compositor_state();
+                    self.active_workspace = active_ws;
+                    self.occupied_workspaces = occupied_ws;
+                }
+                Message::TakeScreenshot(region) => {
+                    return Task::perform(
+                        corten_services::portal::screenshot_uri(region),
+                        move |result| Message::ScreenshotResult(region, result),
+                    );
+                }
+                Message::ScreenshotResult(region, result) => match result {
+                    Ok(uri) => {
+                        info!(%uri, "Screenshot portal completed");
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en(
+                                        "Screenshot copied to clipboard",
+                                        "Ekran görüntüsü panoya kopyalandı",
+                                    )
+                                    .to_string(),
+                            ),
+                            100,
+                            3,
+                        ));
+                    }
+                    Err(error) => {
+                        warn!(%error, "Screenshot portal unavailable; using native fallback");
+                        SystemInfo::take_screenshot_fallback(region);
+                        self.osd_state = Some((
+                            OsdKind::Toast(
+                                self.language
+                                    .tr_en("Screenshot saved", "Ekran görüntüsü kaydedildi")
+                                    .to_string(),
+                            ),
+                            100,
+                            3,
+                        ));
+                    }
+                },
+                Message::ToggleRecording => {
+                    if self.recording_active {
+                        return Task::perform(
+                            SystemInfo::stop_recording(),
+                            Message::RecordingResult,
+                        );
+                    }
+                    return Task::done(Message::ChooseRecordingPath);
+                }
+                Message::ChooseRecordingPath => {
+                    return Task::perform(
+                        portal::save_file(
+                            self.language
+                                .tr_en("Choose recording location", "Kayıt konumunu seç"),
+                            "corten-recording.mp4",
+                        ),
+                        Message::RecordingPathSelected,
+                    );
+                }
+                Message::RecordingPathSelected(result) => {
+                    let Ok(path) = result else {
+                        if let Err(error) = result {
+                            warn!(%error, "Recording output selection failed");
+                        }
+                        return Task::none();
+                    };
+                    return Task::perform(
+                        SystemInfo::start_recording(path, 30, true),
+                        Message::RecordingResult,
+                    );
+                }
+                Message::RecordingResult(result) => match result {
+                    Ok(()) => {
+                        return Task::perform(
+                            SystemInfo::is_screen_sharing_active(),
+                            Message::RecordingStatus,
+                        );
+                    }
+                    Err(error) => {
+                        warn!(%error, "Screen recording action failed");
+                        return Task::perform(
+                            SystemInfo::is_screen_sharing_active(),
+                            Message::RecordingStatus,
+                        );
+                    }
+                },
+                Message::RecordingStatus(active) => {
+                    let was_sharing = self.recording_active;
+                    self.recording_active = active;
+                    let (new_dnd, new_saved, changed) = compute_privacy_dnd_transition(
+                        was_sharing,
+                        self.recording_active,
+                        self.dnd_enabled,
+                        self.auto_dnd_before_share,
+                    );
+                    self.auto_dnd_before_share = new_saved;
+                    if changed {
+                        self.dnd_enabled = new_dnd;
+                        sync_dnd_dbus(new_dnd);
+                    }
+                }
+                Message::ToggleBluetooth => {
+                    corten_services::acoustic::play(
+                        corten_services::acoustic::AcousticCue::ToggleClick,
+                    );
+                    let powered = self.bluetooth_status.0;
+                    if bluetooth::set_powered(!powered) {
+                        self.bluetooth_status = bluetooth::status();
+                    }
+                }
+                Message::ClickTrayItem(id) => {
+                    info!("StatusNotifierItem / Tray item clicked: {}", id);
+                    if let Some(sni_item) = self.sni_items.iter().find(|item| item.id == id) {
+                        let bus_name = sni_item.bus_name.clone();
+                        let obj_path = sni_item.obj_path.clone();
+                        tokio::spawn(async move {
+                            if let Ok(conn) = zbus::Connection::session().await
+                                && let Ok(proxy) = zbus::Proxy::new(
+                                    &conn,
+                                    bus_name.as_str(),
+                                    obj_path.as_str(),
+                                    "org.kde.StatusNotifierItem",
+                                )
+                                .await
+                            {
+                                let _ = proxy.call::<_, _, ()>("Activate", &(0i32, 0i32)).await;
+                            }
+                        });
+                    } else if let Err(error) = launch_tray_application(&id) {
+                        warn!(%error, tray_id = %id, "Failed to launch whitelisted tray application");
+                    }
+                }
+                Message::RightClickTrayItem(id) => {
+                    info!("StatusNotifierItem / Tray item right-clicked: {}", id);
+                    if let Some(sni_item) = self.sni_items.iter().find(|item| item.id == id) {
+                        let bus_name = sni_item.bus_name.clone();
+                        let obj_path = sni_item.obj_path.clone();
+                        tokio::spawn(async move {
+                            if let Ok(conn) = zbus::Connection::session().await
+                                && let Ok(proxy) = zbus::Proxy::new(
+                                    &conn,
+                                    bus_name.as_str(),
+                                    obj_path.as_str(),
+                                    "org.kde.StatusNotifierItem",
+                                )
+                                .await
+                            {
+                                let _ = proxy.call::<_, _, ()>("ContextMenu", &(0i32, 0i32)).await;
+                            }
+                        });
+                    }
+                }
+                Message::SystemAction(action) => {
+                    if action.requires_confirmation() {
+                        self.pending_power_action = Some(action);
+                        return Task::none();
+                    }
+                    self.show_control_center = false;
+                    self.show_power_menu = false;
+                    self.show_calendar = false;
+                    match action {
+                        SystemPowerAction::Lock => {
+                            let lock_bin = std::env::current_exe()
+                                .ok()
+                                .and_then(|p| p.parent().map(|d| d.join("corten-lock")))
+                                .filter(|p| p.exists())
+                                .unwrap_or_else(|| std::path::PathBuf::from("corten-lock"));
+                            if let Err(error) = std::process::Command::new(lock_bin).spawn() {
+                                warn!(%error, "Failed to start lock screen");
+                            }
+                        }
+                        SystemPowerAction::Suspend => {
+                            if let Err(error) = std::process::Command::new("systemctl")
+                                .arg("suspend")
+                                .spawn()
+                            {
+                                warn!(%error, "Failed to suspend system");
+                            }
+                        }
+                        SystemPowerAction::Logout => {
+                            if let Err(error) = std::process::Command::new("pkill")
+                                .arg("corten-session")
+                                .spawn()
+                            {
+                                warn!(%error, "Failed to log out Corten session");
+                            }
+                        }
+                        SystemPowerAction::Reboot | SystemPowerAction::Poweroff => unreachable!(),
+                    }
+                    return self.layer_config_task();
+                }
+                Message::ConfirmSystemAction => {
+                    let Some(action) = self.pending_power_action.take() else {
+                        return Task::none();
+                    };
+                    self.show_power_menu = false;
+                    let command = match action {
+                        SystemPowerAction::Reboot => "reboot",
+                        SystemPowerAction::Poweroff => "poweroff",
+                        _ => return Task::none(),
+                    };
+                    if let Err(error) = Command::new("systemctl").arg(command).spawn() {
+                        warn!(%error, command, "Failed to execute system power action");
+                    }
+                }
+                Message::CancelSystemAction => {
+                    self.pending_power_action = None;
+                }
+                Message::WeatherUpdated(report) => {
+                    self.weather_report = report;
+                }
+                Message::RefreshWeather => {
+                    return Task::perform(weather::fetch_weather_report(), Message::WeatherUpdated);
+                }
+                Message::ToggleClipboardModal => {
+                    let will_open = !self.show_clipboard_modal;
+                    self.close_all_popovers();
+                    self.show_clipboard_modal = will_open;
+                    if will_open
+                        && let Some(txt) = SystemInfo::read_clipboard_text()
+                        && self.clipboard_history.first() != Some(&txt)
+                    {
+                        self.clipboard_history.retain(|item| item != &txt);
+                        self.clipboard_history.insert(0, txt);
+                        if self.clipboard_history.len() > 30 {
+                            self.clipboard_history.truncate(30);
+                        }
+                    }
+                    return self.layer_config_task();
+                }
+                Message::ClipboardSearchChanged(query) => {
+                    self.clipboard_search = query;
+                }
+                Message::CopyClipboardItem(txt) => {
+                    SystemInfo::copy_to_clipboard(&txt);
+                    self.show_clipboard_modal = false;
+                    return self.layer_config_task();
+                }
+                Message::TogglePinClipboardItem(txt) => {
+                    if let Some(pos) = self.pinned_clipboard.iter().position(|p| p == &txt) {
+                        self.pinned_clipboard.remove(pos);
+                    } else {
+                        self.pinned_clipboard.insert(0, txt);
+                    }
+                    save_pinned_clipboard(&self.pinned_clipboard);
+                }
+                Message::SetClipboardFilter(f) => {
+                    self.clipboard_filter = f;
+                }
+                Message::DeleteClipboardItem(idx) => {
+                    if idx < self.clipboard_history.len() {
+                        let removed = self.clipboard_history.remove(idx);
+                        self.pinned_clipboard.retain(|p| p != &removed);
+                        save_pinned_clipboard(&self.pinned_clipboard);
+                    }
+                }
+                Message::ClearClipboardHistory => {
+                    self.clipboard_history = self.pinned_clipboard.clone();
+                }
+                Message::PickScreenColor => {
+                    self.show_control_center = false;
+                    let _ = Command::new("busctl")
+                        .args([
+                            "--user",
+                            "call",
+                            "org.corten.Compositor",
+                            "/org/corten/Compositor",
+                            "org.corten.Compositor",
+                            "DispatchAction",
+                            "s",
+                            "color-picker",
+                        ])
+                        .spawn();
+                    return self.layer_config_task();
+                }
+                Message::ShowOsd(kind, level) => {
+                    self.osd_state = Some((kind, level, 3));
+                }
+                Message::OsdTick => {
+                    if let Some((kind, lvl, ticks)) = self.osd_state.clone() {
+                        if ticks > 1 {
+                            self.osd_state = Some((kind, lvl, ticks - 1));
+                        } else {
+                            self.osd_state = None;
+                        }
+                    }
+                }
+                Message::ToggleNotificationCenter => {
+                    let will_open = !self.show_notification_center;
+                    self.close_all_popovers();
+                    self.show_notification_center = will_open;
+                    return self.layer_config_task();
+                }
+                Message::ClearNotifications => {
+                    self.notification_history.clear();
+                }
+                Message::ToggleAppDrawer => {
+                    let will_open = !self.show_app_drawer;
+                    self.close_all_popovers();
+                    self.show_app_drawer = will_open;
+                    if will_open {
+                        self.drawer_transition.restart();
+                        self.drawer_search.clear();
+
+                        let cache_stale = self
+                            .drawer_last_loaded
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                        if (self.drawer_apps.is_empty() || cache_stale) && !self.drawer_loading {
+                            self.drawer_loading = true;
+                            let scan_task = Task::perform(
+                                async {
+                                    tokio::task::spawn_blocking(scan_installed_drawer_apps)
+                                        .await
+                                        .unwrap_or_default()
+                                },
+                                Message::DrawerAppsLoaded,
+                            );
+                            return Task::batch(vec![self.layer_config_task(), scan_task]);
+                        }
+                    }
+                    return self.layer_config_task();
+                }
+                Message::DrawerAppsLoaded(apps) => {
+                    self.drawer_apps = apps;
+                    self.drawer_loading = false;
+                    self.drawer_last_loaded = Some(std::time::Instant::now());
+                }
+                Message::DrawerSearchChanged(q) => {
+                    self.drawer_search = q;
+                }
+                Message::DrawerCategorySelected(cat) => {
+                    self.drawer_category = cat;
+                }
+                Message::LaunchDrawerApp(exec) => {
+                    self.show_app_drawer = false;
+                    self.drawer_search.clear();
+                    launch_drawer_exec(&exec);
+                    return self.layer_config_task();
+                }
+                Message::IcedEvent(Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                })) if self.show_control_center
+                    || self.show_power_menu
+                    || self.show_calendar
+                    || self.show_clipboard_modal
+                    || self.show_notification_center
+                    || self.show_desktop_context_hub
+                    || self.show_app_drawer
+                    || self.dock_context_menu.is_some() =>
+                {
+                    self.show_control_center = false;
+                    self.show_power_menu = false;
+                    self.show_calendar = false;
+                    self.show_clipboard_modal = false;
+                    self.show_notification_center = false;
+                    self.show_desktop_context_hub = false;
+                    self.show_app_drawer = false;
+                    self.dock_context_menu = None;
+                    self.pending_power_action = None;
+                    return self.layer_config_task();
+                }
+                Message::IcedEvent(_) | Message::LayerAction(_) | Message::NoOp => {}
             }
-            Message::DrawerAppsLoaded(apps) => {
-                self.drawer_apps = apps;
-                self.drawer_loading = false;
-                self.drawer_last_loaded = Some(std::time::Instant::now());
-            }
-            Message::DrawerSearchChanged(q) => {
-                self.drawer_search = q;
-            }
-            Message::DrawerCategorySelected(cat) => {
-                self.drawer_category = cat;
-            }
-            Message::LaunchDrawerApp(exec) => {
-                self.show_app_drawer = false;
-                self.drawer_search.clear();
-                launch_drawer_exec(&exec);
-                return self.layer_config_task();
-            }
-            Message::IcedEvent(Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                ..
-            })) if self.show_control_center
-                || self.show_power_menu
-                || self.show_calendar
-                || self.show_clipboard_modal
-                || self.show_notification_center
-                || self.show_desktop_context_hub
-                || self.show_app_drawer
-                || self.dock_context_menu.is_some() =>
-            {
-                self.show_control_center = false;
-                self.show_power_menu = false;
-                self.show_calendar = false;
-                self.show_clipboard_modal = false;
-                self.show_notification_center = false;
-                self.show_desktop_context_hub = false;
-                self.show_app_drawer = false;
-                self.dock_context_menu = None;
-                self.pending_power_action = None;
-                return self.layer_config_task();
-            }
-            Message::IcedEvent(_) | Message::LayerAction(_) | Message::NoOp => {}
+            Task::none()
+        })();
+        if !had_osd && self.osd_state.is_some() {
+            self.osd_transition.restart();
         }
-        Task::none()
+        let sync_task = self.layer_config_task();
+        Task::batch(vec![task, sync_task])
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
@@ -3757,9 +4129,10 @@ impl Application for CortenPanelApp {
             .emphasized_decelerate()
             .clamp(0.0, 1.0);
         let popover_alpha = (0.20 + 0.80 * reveal_eased).clamp(0.0, 1.0);
-        let popover_lift_gap = Spacing::XS;
+        let popover_lift_gap = Spacing::XS + (1.0 - reveal_eased) * 14.0;
         let reveal_max_h = (48.0 + 572.0 * reveal_eased).round();
 
+        let bar_h = (self.config.height as f32).clamp(44.0, 72.0);
         // ==================== ISLAND 1 (LEFT): LAUNCHER, APP DRAWER & WORKSPACES ====================
         let island_style = move |_: &iced::Theme| {
             let mut bg = palette.surface_container_low().to_iced();
@@ -3867,12 +4240,21 @@ impl Application for CortenPanelApp {
         }
         visible_workspaces.sort_unstable();
 
-        // Dynamic GNOME/COSMIC-style workspace pills (elongated primary pill for active, crisp dot for inactive)
+        let is_vertical = self.config.position.is_vertical();
         let mut spaces_row = row![].spacing(6).align_y(Alignment::Center);
+        let mut spaces_col = iced::widget::column![]
+            .spacing(5)
+            .align_x(Alignment::Center);
         for ws_num in visible_workspaces {
             let is_current = self.active_workspace == ws_num;
             let is_occupied = self.occupied_workspaces.contains(&(ws_num as u32));
-            let pill_w = if is_current { 22.0 } else { 8.0 };
+            let pill_w = if is_vertical {
+                if is_current { 18.0 } else { 8.0 }
+            } else if is_current {
+                22.0
+            } else {
+                8.0
+            };
             let pill_h = 8.0;
 
             let ws_dot = container(row![])
@@ -3896,7 +4278,7 @@ impl Application for CortenPanelApp {
 
             let ws_btn = button(
                 container(ws_dot)
-                    .height(Length::Fixed(28.0))
+                    .height(Length::Fixed(if is_vertical { 18.0 } else { 28.0 }))
                     .center_y(Length::Fill),
             )
             .padding([0, 2])
@@ -3905,7 +4287,11 @@ impl Application for CortenPanelApp {
                 ..Default::default()
             })
             .on_press(Message::SwitchWorkspace(ws_num));
-            spaces_row = spaces_row.push(ws_btn);
+            if is_vertical {
+                spaces_col = spaces_col.push(ws_btn);
+            } else {
+                spaces_row = spaces_row.push(ws_btn);
+            }
         }
 
         let make_divider = || {
@@ -3918,28 +4304,10 @@ impl Application for CortenPanelApp {
                 })
         };
 
-        let mut left_items = row![].spacing(4).align_y(Alignment::Center).padding([0, 8]);
-        if self.config.show_launcher_button {
-            left_items = left_items.push(start_btn);
-        }
-        left_items = left_items
-            .push(app_drawer_btn)
-            .push(container(spaces_row).padding([0, 6]));
-
-        let left_island = container(left_items)
-            .width(Length::Shrink)
-            .height(Length::Fixed(56.0))
-            .center_y(Length::Fixed(56.0))
-            .style(island_style);
-
         // ==================== SECTION 2: SYSTEM APPS (FIXED) + PINNED/RUNNING APPS ====================
         let mut sys_row = row![].spacing(6).align_y(Alignment::Center);
         let mut user_row = row![].spacing(6).align_y(Alignment::Center);
         let mut user_count = 0usize;
-        let hovered_pinned_idx = self
-            .hovered_dock_item
-            .as_ref()
-            .and_then(|h| self.config.pinned_apps.iter().position(|p| p == h));
         let is_build_active = self.top_processes.iter().any(|p| {
             let n = p.name.to_lowercase();
             n.contains("cargo")
@@ -3957,16 +4325,7 @@ impl Application for CortenPanelApp {
             });
 
         for (idx, app_name) in self.config.pinned_apps.iter().enumerate() {
-            let app = match app_name.as_str() {
-                "terminal" | "corten-terminal" => ActiveApp::Terminal,
-                "files" | "corten-files" => ActiveApp::Files,
-                "settings" | "corten-settings" => ActiveApp::Settings,
-                "editor" => ActiveApp::Editor,
-                "browser" => ActiveApp::Browser,
-                "corten-ai" | "ai" => ActiveApp::Ai,
-                "corten-forge" | "forge" | "store" | "software" => ActiveApp::Forge,
-                _ => ActiveApp::Terminal,
-            };
+            let app = ActiveApp::from_name(app_name);
 
             let proc_running = match app {
                 ActiveApp::Terminal => self.running_apps.0,
@@ -3990,13 +4349,11 @@ impl Application for CortenPanelApp {
                 .any(|(_, aid, title, _, act, _)| is_matching_window(aid, title, app) && *act)
                 || (app == self.active_app && is_running);
 
-            // Subtle hover magnification inside a fixed 48x48 slot (~70% vertical fill ratio)
-            let hover_dist = hovered_pinned_idx.map(|h| h.abs_diff(idx));
-            let (icon_size, glyph_size, base_lift) = match hover_dist {
-                Some(0) => (40.0, 28.0, 2.0),
-                Some(1) => (38.0, 26.0, 1.0),
-                _ => (36.0, 24.0, 0.0),
-            };
+            // Subtle smoothly interpolated hover magnification inside a fixed 48x48 slot (~70% vertical fill ratio)
+            let hover_t = self.dock_hover_scales.get(app_name).copied().unwrap_or(0.0);
+            let icon_size = 36.0 + 4.0 * hover_t;
+            let glyph_size = 24.0 + 4.0 * hover_t;
+            let base_lift = 2.0 * hover_t;
             let bounce_lift = match self.launch_bounce {
                 Some((b_app, ticks)) if b_app == app => {
                     (ticks as f32 * 0.65).sin().abs() * (ticks as f32 / 18.0) * 4.0
@@ -4307,7 +4664,11 @@ impl Application for CortenPanelApp {
                 let win_id_copy = *win_id;
                 let is_act = *is_active;
                 let dyn_hover_id = effective_id.to_string();
-                let is_hovered = self.hovered_dock_item.as_deref() == Some(dyn_hover_id.as_str());
+                let hover_t = self
+                    .dock_hover_scales
+                    .get(&dyn_hover_id)
+                    .copied()
+                    .unwrap_or(0.0);
 
                 let real_icon = resolve_system_icon(effective_id);
                 let app_win_count = self
@@ -4316,7 +4677,9 @@ impl Application for CortenPanelApp {
                     .filter(|(_, aid, _, _, _, _)| aid == effective_id)
                     .count();
 
-                let icon_size = if is_hovered { 40.0 } else { 36.0 };
+                let icon_size = 36.0 + 4.0 * hover_t;
+                let glyph_size = 24.0 + 4.0 * hover_t;
+                let lift = 2.0 * hover_t;
                 let icon_view: Element<'_, Self::Message> = if let Some(ref icon_path) = real_icon {
                     iced::widget::image(image::Handle::from_path(icon_path))
                         .width(Length::Fixed(icon_size))
@@ -4326,7 +4689,7 @@ impl Application for CortenPanelApp {
                     let icon_char = app_icon_char(effective_id);
                     text(icon_char)
                         .font(LUCIDE_FONT)
-                        .size(if is_hovered { 28.0 } else { 24.0 })
+                        .size(glyph_size)
                         .color(if is_act {
                             palette.primary.to_iced()
                         } else {
@@ -4342,9 +4705,9 @@ impl Application for CortenPanelApp {
                     .center_y(Length::Fill);
 
                 let elevated_icon = iced::widget::column![
-                    vertical_space().height(if is_hovered { 2.0 } else { 4.0 }),
+                    vertical_space().height(4.0 - lift),
                     icon_container,
-                    vertical_space().height(if is_hovered { 2.0 } else { 0.0 }),
+                    vertical_space().height(lift),
                 ]
                 .align_x(Alignment::Center);
 
@@ -4461,31 +4824,78 @@ impl Application for CortenPanelApp {
             status_pill_items =
                 status_pill_items.push(text(wave).size(11.0).color(palette.primary.to_iced()));
         }
-        if self.recording_active || self.mic_active {
+        if self.recording_active {
+            let stop_btn = button(
+                row![
+                    text("⏺").size(10.0).color(palette.danger.to_iced()),
+                    text(
+                        self.language
+                            .tr_en("Sharing • Stop", "Paylaşılıyor • Durdur")
+                    )
+                    .size(11.0)
+                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                    .color(palette.danger.to_iced()),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([3, 10])
+            .style(move |_, status| button::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    palette.danger.r,
+                    palette.danger.g,
+                    palette.danger.b,
+                    if matches!(status, button::Status::Hovered) {
+                        0.28
+                    } else {
+                        0.18
+                    },
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(
+                        palette.danger.r,
+                        palette.danger.g,
+                        palette.danger.b,
+                        0.65,
+                    ),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(Radius::FULL),
+                },
+                ..Default::default()
+            })
+            .on_press(Message::ToggleRecording);
+            status_pill_items = status_pill_items.push(stop_btn);
+        } else if self.mic_active {
             status_pill_items =
-                status_pill_items.push(text("⏺").size(11.0).color(if self.recording_active {
-                    palette.danger.to_iced()
-                } else {
-                    palette.warning.to_iced()
-                }));
+                status_pill_items.push(text("⏺").size(11.0).color(palette.warning.to_iced()));
         }
-        status_pill_items =
-            status_pill_items.push(text(Icon::VOLUME).font(LUCIDE_FONT).size(14.5).color(
-                if is_muted {
-                    palette.danger.to_iced()
-                } else {
-                    iced::Color::from_rgba(0.92, 0.93, 0.96, 0.90)
-                },
-            ));
-        status_pill_items =
-            status_pill_items.push(text(Icon::WIFI).font(LUCIDE_FONT).size(14.0).color(
-                if *is_online {
-                    iced::Color::from_rgba(0.92, 0.93, 0.96, 0.90)
-                } else {
-                    palette.warning.to_iced()
-                },
-            ));
-        if let Some((pct, _charging)) = self.battery_status {
+        let mut has_pill_indicator = active_playing || self.recording_active || self.mic_active;
+        if self.config.show_audio {
+            has_pill_indicator = true;
+            status_pill_items =
+                status_pill_items.push(text(Icon::VOLUME).font(LUCIDE_FONT).size(14.5).color(
+                    if is_muted {
+                        palette.danger.to_iced()
+                    } else {
+                        iced::Color::from_rgba(0.92, 0.93, 0.96, 0.90)
+                    },
+                ));
+        }
+        if self.config.show_network {
+            has_pill_indicator = true;
+            status_pill_items =
+                status_pill_items.push(text(Icon::WIFI).font(LUCIDE_FONT).size(14.0).color(
+                    if *is_online {
+                        iced::Color::from_rgba(0.92, 0.93, 0.96, 0.90)
+                    } else {
+                        palette.warning.to_iced()
+                    },
+                ));
+        }
+        if self.config.show_battery
+            && let Some((pct, _charging)) = self.battery_status
+        {
+            has_pill_indicator = true;
             status_pill_items = status_pill_items.push(
                 row![
                     text(Icon::BATTERY)
@@ -4502,6 +4912,14 @@ impl Application for CortenPanelApp {
                 ]
                 .spacing(3)
                 .align_y(Alignment::Center),
+            );
+        }
+        if !has_pill_indicator {
+            status_pill_items = status_pill_items.push(
+                text(Icon::SLIDERS)
+                    .font(LUCIDE_FONT)
+                    .size(14.0)
+                    .color(iced::Color::from_rgba(0.92, 0.93, 0.96, 0.90)),
             );
         }
 
@@ -4606,33 +5024,412 @@ impl Application for CortenPanelApp {
             .spacing(4)
             .align_y(Alignment::Center);
 
-        // ==================== ISLAND 2 (CENTER): PURE APP DOCK ====================
-        let mut center_items = row![sys_section]
-            .spacing(Spacing::XS)
-            .align_y(Alignment::Center)
-            .padding([0, 10]);
-        if user_count > 0 {
-            center_items = center_items.push(make_divider()).push(user_section);
-        }
+        // ==================== CENTER DOCK CONTENT ====================
+        let dock_cluster: Element<'_, Self::Message> = if is_vertical {
+            let make_h_divider = || {
+                container(row![])
+                    .width(Length::Fixed(28.0))
+                    .height(Length::Fixed(1.0))
+                    .style(move |_| container::Style {
+                        background: Some(iced::Background::Color(
+                            palette.outline_variant().to_iced(),
+                        )),
+                        ..Default::default()
+                    })
+            };
 
-        let center_island = container(center_items)
-            .width(Length::Shrink)
-            .height(Length::Fixed(56.0))
-            .center_y(Length::Fixed(56.0))
-            .style(island_style);
+            let mut v_apps = iced::widget::column![]
+                .spacing(4)
+                .align_x(Alignment::Center);
+            for app_name in &self.config.pinned_apps {
+                let app = ActiveApp::from_name(app_name);
+                let icon_ch = match app {
+                    ActiveApp::Files => Icon::FOLDER,
+                    ActiveApp::Terminal => Icon::TERMINAL,
+                    ActiveApp::Browser => Icon::GLOBE,
+                    ActiveApp::Editor => Icon::CODE,
+                    ActiveApp::Settings => Icon::SETTINGS,
+                    ActiveApp::Ai => Icon::SPARKLES,
+                    ActiveApp::Forge => Icon::DOWNLOAD,
+                };
+                let is_running = self
+                    .compositor_windows
+                    .iter()
+                    .any(|(_, aid, title, _, _, _)| is_matching_window(aid, title, app));
+                let is_active = self
+                    .compositor_windows
+                    .iter()
+                    .any(|(_, aid, title, _, act, _)| is_matching_window(aid, title, app) && *act)
+                    || (app == self.active_app && is_running);
 
-        // ==================== ISLAND 3 (RIGHT): STATUS & CLOCK ====================
-        let right_island = container(right_section)
-            .width(Length::Shrink)
-            .height(Length::Fixed(56.0))
-            .padding([0, 10])
-            .center_y(Length::Fixed(56.0))
-            .style(island_style);
+                let dot = container(row![])
+                    .width(Length::Fixed(4.0))
+                    .height(Length::Fixed(4.0))
+                    .style(move |_| container::Style {
+                        background: Some(iced::Background::Color(if is_running {
+                            palette.primary.to_iced()
+                        } else {
+                            iced::Color::TRANSPARENT
+                        })),
+                        border: iced::Border {
+                            radius: iced::border::Radius::from(Radius::FULL),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    });
 
-        // Modular 3 floating islands with identical 56px height and Radius::LG corners
-        let dock_cluster = row![left_island, center_island, right_island]
-            .spacing(10)
-            .align_y(Alignment::Center);
+                let icon_btn =
+                    button(
+                        row![
+                            container(dot)
+                                .height(Length::Fixed(36.0))
+                                .center_y(Length::Fill),
+                            container(text(icon_ch).font(LUCIDE_FONT).size(18.0).color(
+                                if is_active {
+                                    palette.primary.to_iced()
+                                } else {
+                                    palette.text_primary.to_iced()
+                                }
+                            ),)
+                            .width(Length::Fixed(32.0))
+                            .height(Length::Fixed(36.0))
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill),
+                        ]
+                        .spacing(2)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0, 2])
+                    .style(move |_, status| button::Style {
+                        background: Some(iced::Background::Color(if is_active {
+                            iced::Color::from_rgba(
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                0.18,
+                            )
+                        } else if matches!(status, button::Status::Hovered) {
+                            iced::Color::from_rgba(1.0, 1.0, 1.0, 0.09)
+                        } else {
+                            iced::Color::TRANSPARENT
+                        })),
+                        border: iced::Border {
+                            color: if is_active {
+                                palette.primary.to_iced()
+                            } else {
+                                iced::Color::TRANSPARENT
+                            },
+                            width: if is_active { 1.0 } else { 0.0 },
+                            radius: iced::border::Radius::from(Radius::MD),
+                        },
+                        ..Default::default()
+                    })
+                    .on_press(Message::SelectApp(app));
+                v_apps = v_apps.push(icon_btn);
+            }
+
+            // Append running unpinned apps so vertical dock mirrors horizontal dock window parity
+            let mut v_seen = std::collections::HashSet::new();
+            for (win_id, app_id, title, _, is_active, _) in &self.compositor_windows {
+                let effective_id = if !app_id.trim().is_empty() {
+                    app_id.as_str()
+                } else if !title.trim().is_empty() {
+                    title.as_str()
+                } else {
+                    continue;
+                };
+                let is_pinned = self
+                    .config
+                    .pinned_apps
+                    .iter()
+                    .any(|pin| is_matching_pinned(effective_id, pin));
+                if is_pinned || !v_seen.insert(effective_id.to_string()) {
+                    continue;
+                }
+                let win_id_val = *win_id;
+                let active_win = *is_active;
+                let dyn_btn = button(
+                    row![
+                        container(
+                            container(row![])
+                                .width(Length::Fixed(4.0))
+                                .height(Length::Fixed(4.0))
+                                .style(move |_| container::Style {
+                                    background: Some(iced::Background::Color(
+                                        palette.primary.to_iced()
+                                    )),
+                                    border: iced::Border {
+                                        radius: iced::border::Radius::from(Radius::FULL),
+                                        ..Default::default()
+                                    },
+                                    ..Default::default()
+                                }),
+                        )
+                        .height(Length::Fixed(36.0))
+                        .center_y(Length::Fill),
+                        container(text(Icon::LAYERS).font(LUCIDE_FONT).size(17.0).color(
+                            if active_win {
+                                palette.primary.to_iced()
+                            } else {
+                                palette.text_primary.to_iced()
+                            }
+                        ),)
+                        .width(Length::Fixed(32.0))
+                        .height(Length::Fixed(36.0))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                    ]
+                    .spacing(2)
+                    .align_y(Alignment::Center),
+                )
+                .padding([0, 2])
+                .style(move |_, status| button::Style {
+                    background: Some(iced::Background::Color(if active_win {
+                        iced::Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.18,
+                        )
+                    } else if matches!(status, button::Status::Hovered) {
+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.09)
+                    } else {
+                        iced::Color::TRANSPARENT
+                    })),
+                    border: iced::Border {
+                        color: if active_win {
+                            palette.primary.to_iced()
+                        } else {
+                            iced::Color::TRANSPARENT
+                        },
+                        width: if active_win { 1.0 } else { 0.0 },
+                        radius: iced::border::Radius::from(Radius::MD),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::FocusWindow(win_id_val));
+                v_apps = v_apps.push(dyn_btn);
+            }
+
+            let stacked_time = self.current_time.replace(':', "\n");
+            let v_clock = button(
+                container(
+                    text(stacked_time)
+                        .size(12.0)
+                        .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                        .color(palette.text_primary.to_iced()),
+                )
+                .width(Length::Fixed(40.0))
+                .padding([4, 0])
+                .center_x(Length::Fill),
+            )
+            .padding(0)
+            .style(|_, status| button::Style {
+                background: Some(iced::Background::Color(
+                    if matches!(status, button::Status::Hovered) {
+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                    } else {
+                        iced::Color::TRANSPARENT
+                    },
+                )),
+                border: iced::Border {
+                    radius: iced::border::Radius::from(8.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .on_press(Message::ToggleCalendar);
+
+            let v_cc = button(
+                container(
+                    text(Icon::SLIDERS)
+                        .font(LUCIDE_FONT)
+                        .size(16.0)
+                        .color(palette.primary.to_iced()),
+                )
+                .width(Length::Fixed(38.0))
+                .height(Length::Fixed(34.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+            )
+            .padding(0)
+            .style(|_, status| button::Style {
+                background: Some(iced::Background::Color(
+                    if matches!(status, button::Status::Hovered) {
+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                    } else {
+                        iced::Color::TRANSPARENT
+                    },
+                )),
+                border: iced::Border {
+                    radius: iced::border::Radius::from(8.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .on_press(Message::ToggleControlCenter);
+
+            let mut v_col = iced::widget::column![]
+                .spacing(8)
+                .align_x(Alignment::Center);
+            if self.config.show_launcher_button {
+                v_col = v_col.push(start_btn);
+            }
+            v_col = v_col
+                .push(app_drawer_btn)
+                .push(spaces_col)
+                .push(make_h_divider())
+                .push(v_apps)
+                .push(make_h_divider());
+            if self.recording_active {
+                let v_privacy = button(
+                    container(text("⏺").size(12.0).color(palette.danger.to_iced()))
+                        .width(Length::Fixed(36.0))
+                        .height(Length::Fixed(24.0))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .padding(0)
+                .style(move |_, status| button::Style {
+                    background: Some(iced::Background::Color(iced::Color::from_rgba(
+                        palette.danger.r,
+                        palette.danger.g,
+                        palette.danger.b,
+                        if matches!(status, button::Status::Hovered) {
+                            0.30
+                        } else {
+                            0.18
+                        },
+                    ))),
+                    border: iced::Border {
+                        color: palette.danger.to_iced(),
+                        width: 1.0,
+                        radius: iced::border::Radius::from(Radius::FULL),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::ToggleRecording);
+                v_col = v_col.push(v_privacy);
+            }
+            v_col = v_col.push(v_cc).push(v_clock);
+
+            if self.config.style == config::PanelStyle::Flush {
+                container(container(v_col).height(Length::Fill).center_y(Length::Fill))
+                    .width(Length::Fixed(bar_h))
+                    .height(Length::Fill)
+                    .padding([12, 0])
+                    .center_x(Length::Fixed(bar_h))
+                    .style(move |_| {
+                        let mut bg = palette.surface_container_low().to_iced();
+                        bg.a = 0.96;
+                        container::Style {
+                            background: Some(iced::Background::Color(bg)),
+                            border: iced::Border {
+                                color: palette.outline_variant().to_iced(),
+                                width: 1.0,
+                                radius: iced::border::Radius::from(0.0),
+                            },
+                            ..Default::default()
+                        }
+                    })
+                    .into()
+            } else {
+                container(v_col)
+                    .width(Length::Fixed(bar_h))
+                    .padding([10, 0])
+                    .center_x(Length::Fixed(bar_h))
+                    .style(island_style)
+                    .into()
+            }
+        } else {
+            let mut left_items = row![].spacing(4).align_y(Alignment::Center).padding([0, 8]);
+            if self.config.show_launcher_button {
+                left_items = left_items.push(start_btn);
+            }
+            left_items = left_items
+                .push(app_drawer_btn)
+                .push(container(spaces_row).padding([0, 6]));
+
+            let mut center_items = row![sys_section]
+                .spacing(Spacing::XS)
+                .align_y(Alignment::Center)
+                .padding([0, 10]);
+            if user_count > 0 {
+                center_items = center_items.push(make_divider()).push(user_section);
+            }
+
+            // Compose panel layout according to PanelStyle (Islands, Floating unified capsule, or Flush edge-to-edge)
+            match self.config.style {
+                config::PanelStyle::Islands => {
+                    let left_island = container(left_items)
+                        .width(Length::Shrink)
+                        .height(Length::Fixed(bar_h))
+                        .center_y(Length::Fixed(bar_h))
+                        .style(island_style);
+                    let center_island = container(center_items)
+                        .width(Length::Shrink)
+                        .height(Length::Fixed(bar_h))
+                        .center_y(Length::Fixed(bar_h))
+                        .style(island_style);
+                    let right_island = container(right_section)
+                        .width(Length::Shrink)
+                        .height(Length::Fixed(bar_h))
+                        .padding([0, 10])
+                        .center_y(Length::Fixed(bar_h))
+                        .style(island_style);
+                    row![left_island, center_island, right_island]
+                        .spacing(10)
+                        .align_y(Alignment::Center)
+                        .into()
+                }
+                config::PanelStyle::Floating => container(
+                    row![
+                        left_items,
+                        make_divider(),
+                        center_items,
+                        make_divider(),
+                        right_section,
+                    ]
+                    .spacing(8)
+                    .padding([0, 10])
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Shrink)
+                .height(Length::Fixed(bar_h))
+                .center_y(Length::Fixed(bar_h))
+                .style(island_style)
+                .into(),
+                config::PanelStyle::Flush => container(
+                    row![
+                        left_items,
+                        horizontal_space(),
+                        center_items,
+                        horizontal_space(),
+                        right_section,
+                    ]
+                    .width(Length::Fill)
+                    .padding([0, 14])
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .height(Length::Fixed(bar_h))
+                .center_y(Length::Fixed(bar_h))
+                .style(move |_| {
+                    let mut bg = palette.surface_container_low().to_iced();
+                    bg.a = 0.96;
+                    container::Style {
+                        background: Some(iced::Background::Color(bg)),
+                        border: iced::Border {
+                            color: palette.outline_variant().to_iced(),
+                            width: 1.0,
+                            radius: iced::border::Radius::from(0.0),
+                        },
+                        ..Default::default()
+                    }
+                })
+                .into(),
+            }
+        };
 
         // ==================== CONTROL CENTER POPUP CARD ====================
         let content: Element<'_, Self::Message> = if self.show_control_center {
@@ -5850,11 +6647,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            // Column shrinks to the dock width; End alignment pins the deck above the dock's right edge
-            iced::widget::column![reveal_card(cc_card, reveal_max_h), dock_cluster]
-                .spacing(popover_lift_gap)
-                .align_x(Alignment::End)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(cc_card, reveal_max_h),
+                dock_cluster,
+                popover_lift_gap,
+                Alignment::End,
+            )
         } else if self.show_power_menu {
             let t = self.language.t();
             // Elevated Corten Güç & Oturum Merkezi (Power & Session Hub)
@@ -6093,10 +6892,13 @@ impl Application for CortenPanelApp {
                 style
             });
 
-            iced::widget::column![reveal_card(power_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(power_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_calendar {
             let t = self.language.t();
             // Corten Takvim & Hava Durumu Modülü
@@ -6124,25 +6926,43 @@ impl Application for CortenPanelApp {
             .align_y(Alignment::Center);
 
             // Weather card
-            let temp_display = format!(
-                "{}{}\u{00B0}C",
-                if self.weather_report.temp_c > 0 {
-                    "+"
-                } else {
-                    ""
-                },
-                self.weather_report.temp_c
-            );
+            let temp_display = if !self.weather_report.available {
+                "--°".to_string()
+            } else {
+                format!(
+                    "{}{}\u{00B0}C",
+                    if self.weather_report.temp_c > 0 {
+                        "+"
+                    } else {
+                        ""
+                    },
+                    self.weather_report.temp_c
+                )
+            };
+            let weather_city = if self.weather_report.available {
+                self.weather_report.city.as_str()
+            } else if self.language == Language::Tr {
+                "Çevrimdışı"
+            } else {
+                "Offline"
+            };
+            let weather_condition = if self.weather_report.available {
+                self.weather_report.condition.as_str()
+            } else if self.language == Language::Tr {
+                "Hava durumu kullanılamıyor"
+            } else {
+                "Weather unavailable"
+            };
             let weather_card = container(
                 column![
                     row![
                         column![
                             row![
-                                text(&self.weather_report.city)
+                                text(weather_city)
                                     .size(13.0)
                                     .color(palette.text_muted.to_iced()),
                                 text("•").size(10.0).color(palette.text_disabled.to_iced()),
-                                text(&self.weather_report.condition)
+                                text(weather_condition)
                                     .size(12.0)
                                     .color(palette.text_primary.to_iced()),
                             ]
@@ -6432,10 +7252,13 @@ impl Application for CortenPanelApp {
                 style
             });
 
-            iced::widget::column![reveal_card(calendar_card, reveal_max_h), dock_cluster]
-                .spacing(popover_lift_gap)
-                .align_x(Alignment::End)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(calendar_card, reveal_max_h),
+                dock_cluster,
+                popover_lift_gap,
+                Alignment::End,
+            )
         } else if self.show_clipboard_modal {
             let title_row = row![
                 text(
@@ -6653,10 +7476,13 @@ impl Application for CortenPanelApp {
                 style
             });
 
-            iced::widget::column![reveal_card(clipboard_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(clipboard_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_notification_center {
             let title_row = row![
                 text(
@@ -6746,10 +7572,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            iced::widget::column![reveal_card(notif_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(notif_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_downloads_stack {
             let header = row![
                 text(Icon::DOWNLOAD)
@@ -6854,10 +7683,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            iced::widget::column![reveal_card(dl_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(dl_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if let Some(target) = &self.dock_context_menu {
             let (disp_title, app_id_str, win_id_opt, is_running, cmd_launch, pin_idx_opt) =
                 match target {
@@ -7375,14 +8207,21 @@ impl Application for CortenPanelApp {
                     mouse_area(menu_card).on_press(Message::NoOp),
                     reveal_max_h,
                 ))
-                .width(Length::Fill)
+                .width(if self.config.position.is_vertical() {
+                    Length::Shrink
+                } else {
+                    Length::Fill
+                })
                 .align_x(Alignment::Center),
             )
             .on_press(Message::CloseDockContextMenu);
-            iced::widget::column![menu_area, dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                menu_area.into(),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_mini_task_manager {
             let header = row![
                 text(Icon::ACTIVITY)
@@ -7513,10 +8352,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            iced::widget::column![reveal_card(task_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(task_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if let Some(ref target_app_id) = self.active_window_previews {
             let matching_windows: Vec<_> = self
                 .compositor_windows
@@ -7823,10 +8665,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            iced::widget::column![reveal_card(preview_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(preview_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_net_speed_details {
             let (is_online, net_name, ip_addr) = &self.network_status;
             let header = row![
@@ -7935,10 +8780,13 @@ impl Application for CortenPanelApp {
                     style
                 });
 
-            iced::widget::column![reveal_card(net_card, reveal_max_h), dock_cluster]
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(net_card, reveal_max_h),
+                dock_cluster,
+                12.0,
+                Alignment::Center,
+            )
         } else if self.show_desktop_context_hub {
             let hub_action_btn =
                 |icon_char: char, label_text: &'static str, msg: Message, pal: Palette| {
@@ -8234,10 +9082,13 @@ impl Application for CortenPanelApp {
                 style
             });
 
-            iced::widget::column![reveal_card(hub_card, reveal_max_h), dock_cluster]
-                .spacing(popover_lift_gap)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                reveal_card(hub_card, reveal_max_h),
+                dock_cluster,
+                popover_lift_gap,
+                Alignment::Center,
+            )
         } else if self.show_app_drawer {
             let query = self.drawer_search.trim().to_ascii_lowercase();
             let active_cat = self.drawer_category.as_str();
@@ -8555,19 +9406,78 @@ impl Application for CortenPanelApp {
                     .spacing(4)
                     .align_x(Alignment::Center),
                 )
-                .width(Length::Fill)
+                .width(if self.config.position.is_vertical() {
+                    Length::Shrink
+                } else {
+                    Length::Fill
+                })
                 .align_x(Alignment::Center),
             )
             .on_press(Message::ToggleAppDrawer);
-            iced::widget::column![drawer_area, dock_cluster]
-                .spacing(4)
-                .align_x(Alignment::Center)
-                .into()
+            compose_popover(
+                self.config.position,
+                drawer_area.into(),
+                dock_cluster,
+                4.0,
+                Alignment::Center,
+            )
         } else {
+            let osd_eased = self.osd_transition.emphasized_decelerate().clamp(0.0, 1.0);
+            let osd_alpha = (0.15 + 0.85 * osd_eased).clamp(0.0, 1.0);
+            let osd_slide = (1.0 - osd_eased) * 10.0;
             let mut bar_content = iced::widget::column![]
-                .spacing(8)
+                .spacing(if self.osd_state.is_some() {
+                    8.0 + osd_slide
+                } else {
+                    8.0
+                })
                 .align_x(Alignment::Center);
             if let Some((kind, lvl, _)) = &self.osd_state {
+                let fade_pill_style =
+                    move |border_alpha: f32, shadow_alpha: f32| container::Style {
+                        background: Some(iced::Background::Color(iced::Color::from_rgba(
+                            0.09,
+                            0.10,
+                            0.12,
+                            0.95 * osd_alpha,
+                        ))),
+                        border: iced::Border {
+                            color: iced::Color::from_rgba(
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                border_alpha * osd_alpha,
+                            ),
+                            width: 1.5,
+                            radius: iced::border::Radius::from(16.0),
+                        },
+                        shadow: iced::Shadow {
+                            color: iced::Color::from_rgba(
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                shadow_alpha * osd_alpha,
+                            ),
+                            offset: iced::Vector::new(0.0, 4.0),
+                            blur_radius: 16.0,
+                        },
+                        ..Default::default()
+                    };
+                let fade_acrylic = move |border_override: Option<iced::Color>| {
+                    let mut style = acrylic_glass_style(palette, 16.0);
+                    if let Some(iced::Background::Color(mut bg)) = style.background {
+                        bg.a *= osd_alpha;
+                        style.background = Some(iced::Background::Color(bg));
+                    }
+                    if let Some(mut c) = border_override {
+                        c.a *= osd_alpha;
+                        style.border.color = c;
+                    } else {
+                        style.border.color.a *= osd_alpha;
+                    }
+                    style.shadow.color.a *= osd_alpha;
+                    style
+                };
                 let osd_pill = match kind {
                     OsdKind::Workspace(ws) => {
                         let mut ws_chips = row![].spacing(6).align_y(Alignment::Center);
@@ -8623,27 +9533,7 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                         )
                         .padding([6, 16])
-                        .style(move |_| container::Style {
-                            background: Some(iced::Background::Color(iced::Color::from_rgba(
-                                0.09, 0.10, 0.12, 0.95,
-                            ))),
-                            border: iced::Border {
-                                color: iced::Color::from_rgba(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    0.55,
-                                ),
-                                width: 1.5,
-                                radius: iced::border::Radius::from(16.0),
-                            },
-                            shadow: iced::Shadow {
-                                color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.5),
-                                offset: iced::Vector::new(0.0, 4.0),
-                                blur_radius: 16.0,
-                            },
-                            ..Default::default()
-                        })
+                        .style(move |_| fade_pill_style(0.55, 0.16))
                     }
                     OsdKind::Toast(msg) => container(
                         row![text(msg).size(12.0).color(palette.text_primary.to_iced()),]
@@ -8651,32 +9541,7 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                     )
                     .padding([6, 18])
-                    .style(move |_| container::Style {
-                        background: Some(iced::Background::Color(iced::Color::from_rgba(
-                            0.09, 0.10, 0.12, 0.96,
-                        ))),
-                        border: iced::Border {
-                            color: iced::Color::from_rgba(
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                0.6,
-                            ),
-                            width: 1.5,
-                            radius: iced::border::Radius::from(16.0),
-                        },
-                        shadow: iced::Shadow {
-                            color: iced::Color::from_rgba(
-                                palette.primary.r,
-                                palette.primary.g,
-                                palette.primary.b,
-                                0.25,
-                            ),
-                            offset: iced::Vector::new(0.0, 4.0),
-                            blur_radius: 18.0,
-                        },
-                        ..Default::default()
-                    }),
+                    .style(move |_| fade_pill_style(0.60, 0.25)),
                     OsdKind::MicMute(is_muted) => {
                         let (icon, label, color) = if *is_muted {
                             (
@@ -8703,11 +9568,7 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                         )
                         .padding([6, 18])
-                        .style(move |_| {
-                            let mut style = acrylic_glass_style(palette, 16.0);
-                            style.border.color = color.to_iced();
-                            style
-                        })
+                        .style(move |_| fade_acrylic(Some(color.to_iced())))
                     }
                     OsdKind::BatteryWarning(pct) => container(
                         row![
@@ -8727,11 +9588,7 @@ impl Application for CortenPanelApp {
                         .align_y(Alignment::Center),
                     )
                     .padding([6, 18])
-                    .style(move |_| {
-                        let mut style = acrylic_glass_style(palette, 16.0);
-                        style.border.color = palette.warning.to_iced();
-                        style
-                    }),
+                    .style(move |_| fade_acrylic(Some(palette.warning.to_iced()))),
                     OsdKind::Volume | OsdKind::Brightness => {
                         let icon = match kind {
                             OsdKind::Volume => Icon::VOLUME,
@@ -8754,7 +9611,12 @@ impl Application for CortenPanelApp {
                                 .height(Length::Fixed(6.0))
                                 .style(move |_| container::Style {
                                     background: Some(iced::Background::Color(
-                                        palette.primary.to_iced()
+                                        iced::Color::from_rgba(
+                                            palette.primary.r,
+                                            palette.primary.g,
+                                            palette.primary.b,
+                                            osd_alpha,
+                                        )
                                     )),
                                     border: iced::Border {
                                         radius: iced::border::Radius::from(3.0),
@@ -8765,9 +9627,12 @@ impl Application for CortenPanelApp {
                         ])
                         .width(Length::Fixed(bar_width))
                         .height(Length::Fixed(6.0))
-                        .style(|_| container::Style {
+                        .style(move |_| container::Style {
                             background: Some(iced::Background::Color(iced::Color::from_rgba(
-                                1.0, 1.0, 1.0, 0.12,
+                                1.0,
+                                1.0,
+                                1.0,
+                                0.12 * osd_alpha,
                             ))),
                             border: iced::Border {
                                 radius: iced::border::Radius::from(3.0),
@@ -8793,7 +9658,7 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                         )
                         .padding([6, 18])
-                        .style(move |_| acrylic_glass_style(palette, 16.0))
+                        .style(move |_| fade_acrylic(None))
                     }
                     OsdKind::Switcher(windows) => {
                         let mut win_cards = row![].spacing(8).align_y(Alignment::Center);
@@ -8833,16 +9698,21 @@ impl Application for CortenPanelApp {
                                         palette.primary.r,
                                         palette.primary.g,
                                         palette.primary.b,
-                                        0.25,
+                                        0.25 * osd_alpha,
                                     )
                                 } else {
-                                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+                                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.05 * osd_alpha)
                                 })),
                                 border: iced::Border {
                                     color: if is_curr {
-                                        palette.primary.to_iced()
+                                        iced::Color::from_rgba(
+                                            palette.primary.r,
+                                            palette.primary.g,
+                                            palette.primary.b,
+                                            osd_alpha,
+                                        )
                                     } else {
-                                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12)
+                                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12 * osd_alpha)
                                     },
                                     width: if is_curr { 1.5 } else { 1.0 },
                                     radius: iced::border::Radius::from(8.0),
@@ -8861,41 +9731,26 @@ impl Application for CortenPanelApp {
                             .align_y(Alignment::Center),
                         )
                         .padding([6, 16])
-                        .style(move |_| container::Style {
-                            background: Some(iced::Background::Color(iced::Color::from_rgba(
-                                0.09, 0.10, 0.12, 0.96,
-                            ))),
-                            border: iced::Border {
-                                color: iced::Color::from_rgba(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    0.6,
-                                ),
-                                width: 1.5,
-                                radius: iced::border::Radius::from(16.0),
-                            },
-                            shadow: iced::Shadow {
-                                color: iced::Color::from_rgba(
-                                    palette.primary.r,
-                                    palette.primary.g,
-                                    palette.primary.b,
-                                    0.25,
-                                ),
-                                offset: iced::Vector::new(0.0, 4.0),
-                                blur_radius: 18.0,
-                            },
-                            ..Default::default()
-                        })
+                        .style(move |_| fade_pill_style(0.60, 0.25))
                     }
                 };
                 bar_content = bar_content.push(osd_pill);
             }
 
-            let bottom_bar = container(dock_cluster)
-                .width(Length::Fill)
-                .center_x(Length::Fill)
-                .align_y(Alignment::Center);
+            let bottom_bar = match self.config.position {
+                PanelPosition::Left => container(dock_cluster)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Left)
+                    .align_y(Alignment::Center),
+                PanelPosition::Right => container(dock_cluster)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(Alignment::Center),
+                _ => container(dock_cluster)
+                    .width(Length::Fill)
+                    .center_x(Length::Fill)
+                    .align_y(Alignment::Center),
+            };
 
             bar_content = bar_content.push(bottom_bar);
             bar_content.into()
@@ -8921,22 +9776,49 @@ impl Application for CortenPanelApp {
             (self.config.height as f32).max(1.0)
         };
 
-        let (align_y, padding) = match self.config.position {
+        let edge_pad = if self.config.style == config::PanelStyle::Flush {
+            0.0
+        } else {
+            4.0
+        };
+        let (align_x, align_y, padding) = match self.config.position {
             PanelPosition::Top => (
+                iced::alignment::Horizontal::Center,
                 iced::alignment::Vertical::Top,
                 iced::Padding {
-                    top: 4.0,
+                    top: edge_pad,
                     right: 0.0,
                     bottom: 0.0,
                     left: 0.0,
                 },
             ),
             PanelPosition::Bottom => (
+                iced::alignment::Horizontal::Center,
                 iced::alignment::Vertical::Bottom,
                 iced::Padding {
                     top: 0.0,
                     right: 0.0,
-                    bottom: 4.0,
+                    bottom: edge_pad,
+                    left: 0.0,
+                },
+            ),
+            PanelPosition::Left => (
+                iced::alignment::Horizontal::Left,
+                iced::alignment::Vertical::Center,
+                iced::Padding {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: edge_pad,
+                },
+            ),
+            PanelPosition::Right => (
+                iced::alignment::Horizontal::Right,
+                iced::alignment::Vertical::Center,
+                iced::Padding {
+                    top: 0.0,
+                    right: edge_pad,
+                    bottom: 0.0,
                     left: 0.0,
                 },
             ),
@@ -8945,11 +9827,54 @@ impl Application for CortenPanelApp {
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
+            .align_x(align_x)
             .align_y(align_y)
             .padding(padding)
             .into()
     }
+}
+
+fn compose_popover<'a>(
+    position: PanelPosition,
+    card: Element<'a, Message>,
+    dock: Element<'a, Message>,
+    gap: f32,
+    horizontal_align: Alignment,
+) -> Element<'a, Message> {
+    match position {
+        PanelPosition::Bottom => iced::widget::column![card, dock]
+            .spacing(gap)
+            .align_x(horizontal_align)
+            .into(),
+        PanelPosition::Top => iced::widget::column![dock, card]
+            .spacing(gap)
+            .align_x(horizontal_align)
+            .into(),
+        PanelPosition::Left => row![dock, card]
+            .spacing(gap)
+            .align_y(Alignment::Center)
+            .into(),
+        PanelPosition::Right => row![card, dock]
+            .spacing(gap)
+            .align_y(Alignment::Center)
+            .into(),
+    }
+}
+
+fn sync_dnd_dbus(enabled: bool) {
+    tokio::spawn(async move {
+        if let Ok(conn) = zbus::Connection::session().await {
+            let _ = conn
+                .call_method(
+                    Some("org.freedesktop.Notifications"),
+                    "/org/freedesktop/Notifications",
+                    Some("org.freedesktop.Notifications"),
+                    "SetDoNotDisturb",
+                    &(enabled,),
+                )
+                .await;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -9064,6 +9989,8 @@ mod tests {
             config_manager,
             ipc_rx: None,
             output_name: None,
+            position_override: None,
+            style_override: None,
         };
         let (mut app, _) = CortenPanelApp::new(flags);
         app.dock_context_menu = Some(DockMenuTarget::Pinned(ActiveApp::Terminal, 0));
@@ -9089,6 +10016,8 @@ mod tests {
             config_manager,
             ipc_rx: None,
             output_name: None,
+            position_override: None,
+            style_override: None,
         };
         let (mut app, _) = CortenPanelApp::new(flags);
         let base_width = app.calculate_dock_width();
@@ -9111,5 +10040,78 @@ mod tests {
         assert!(app.show_control_center);
         assert_eq!(app.calculate_dock_width(), base_width);
         let _ = app.view();
+    }
+
+    #[test]
+    fn test_privacy_dnd_transition_auto_mutes_and_restores() {
+        use super::compute_privacy_dnd_transition;
+        // Start sharing when DND was OFF -> auto-enable DND and remember previous false
+        let (dnd, saved, changed) = compute_privacy_dnd_transition(false, true, false, None);
+        assert!(dnd);
+        assert_eq!(saved, Some(false));
+        assert!(changed);
+
+        // Stop sharing -> restore previous DND=false
+        let (dnd2, saved2, changed2) = compute_privacy_dnd_transition(true, false, dnd, saved);
+        assert!(!dnd2);
+        assert_eq!(saved2, None);
+        assert!(changed2);
+
+        // Start sharing when DND was already ON -> stay ON and restore ON afterwards
+        let (dnd3, saved3, changed3) = compute_privacy_dnd_transition(false, true, true, None);
+        assert!(dnd3);
+        assert_eq!(saved3, Some(true));
+        assert!(!changed3);
+        let (dnd4, saved4, changed4) = compute_privacy_dnd_transition(true, false, dnd3, saved3);
+        assert!(dnd4);
+        assert_eq!(saved4, None);
+        assert!(!changed4);
+    }
+
+    #[test]
+    fn test_vertical_dock_position_anchor_and_margin() {
+        use super::{compute_panel_layer_anchor, compute_panel_layer_margin};
+        use crate::config::{PanelPosition, PanelStyle};
+        use iced_layershell::reexport::Anchor;
+
+        assert!(PanelPosition::Left.is_vertical());
+        assert!(PanelPosition::Right.is_vertical());
+        assert!(!PanelPosition::Top.is_vertical());
+
+        assert_eq!(
+            compute_panel_layer_anchor(PanelPosition::Left, PanelStyle::Islands),
+            Anchor::Left
+        );
+        assert_eq!(
+            compute_panel_layer_anchor(PanelPosition::Right, PanelStyle::Flush),
+            Anchor::Right | Anchor::Top | Anchor::Bottom
+        );
+        assert_eq!(
+            compute_panel_layer_margin(PanelPosition::Left, PanelStyle::Floating),
+            (0, 0, 0, 10)
+        );
+        assert_eq!(
+            compute_panel_layer_margin(PanelPosition::Right, PanelStyle::Floating),
+            (0, 10, 0, 0)
+        );
+    }
+
+    #[test]
+    fn test_parse_panel_cli_overrides() {
+        use super::parse_panel_cli_overrides;
+        use crate::config::{PanelPosition, PanelStyle};
+
+        let args = vec![
+            "corten-panel".into(),
+            "--secondary".into(),
+            "--position".into(),
+            "top".into(),
+            "--style".into(),
+            "flush".into(),
+        ];
+        let parsed = parse_panel_cli_overrides(&args);
+        assert!(parsed.secondary);
+        assert_eq!(parsed.position, Some(PanelPosition::Top));
+        assert_eq!(parsed.style, Some(PanelStyle::Flush));
     }
 }

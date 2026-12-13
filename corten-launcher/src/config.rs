@@ -10,6 +10,7 @@ pub enum LauncherStyle {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LauncherConfig {
     /// Style of launcher: compact Spotlight or expanded application dashboard
     pub style: LauncherStyle,
@@ -21,6 +22,13 @@ pub struct LauncherConfig {
     pub placeholder: String,
     /// Whether to enable clipboard history integration mode (cliphist)
     pub enable_clipboard_history: bool,
+    /// Maximum number of clipboard entries loaded from cliphist
+    #[serde(default = "default_clipboard_history_limit")]
+    pub clipboard_history_limit: usize,
+}
+
+fn default_clipboard_history_limit() -> usize {
+    50
 }
 
 impl Default for LauncherConfig {
@@ -31,6 +39,7 @@ impl Default for LauncherConfig {
             max_results: 16,
             placeholder: "Search apps, commands, or clipboard...".into(),
             enable_clipboard_history: true,
+            clipboard_history_limit: 50,
         }
     }
 }

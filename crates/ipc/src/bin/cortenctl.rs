@@ -111,7 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(0);
                     if delay > 0 {
-                        println!("📸 Screenshot in {} second(s)...", delay);
+                        println!("Screenshot in {} second(s)...", delay);
                         tokio::time::sleep(tokio::time::Duration::from_secs(delay)).await;
                     }
                     comp.take_screenshot(region).await?;
@@ -150,6 +150,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | "zoom-out"
                 | "zoom-reset"
                 | "cycle-layout"
+                | "cycle-column-width"
                 | "set-layout-scrollable"
                 | "color-picker" => {
                     let res = comp.dispatch_action(args[2].as_str()).await?;

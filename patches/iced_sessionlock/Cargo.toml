@@ -40,6 +40,8 @@ version = "0.3.30"
 
 [dependencies.iced]
 version = "0.13"
+default-features = false
+features = ["tiny-skia", "fira-sans", "auto-detect-theme"]
 
 [dependencies.iced_core]
 version = "0.13"
@@ -52,6 +54,8 @@ version = "0.13"
 
 [dependencies.iced_renderer]
 version = "0.13"
+default-features = false
+features = ["tiny-skia"]
 
 [dependencies.iced_runtime]
 version = "0.13"

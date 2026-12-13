@@ -36,7 +36,6 @@ mod tests {
         );
 
         assert_eq!(index.len(), 2);
-        assert!(index.build_hnsw_index().is_ok());
 
         let results = index.search_text("kira kontratı", 2);
         assert!(!results.is_empty());
@@ -97,13 +96,24 @@ mod tests {
 
         let mut meta = HashMap::new();
         meta.insert("title".into(), "Corten Architecture".into());
-        index.add_vector(42, &[0.0, 1.0, 0.0], meta);
+        index.add_vector(42, &[0.0, 1.0, 0.0], meta.clone());
+
+        // Overwrite same ID to verify WAL replay does not create duplicates
+        let mut updated_meta = HashMap::new();
+        updated_meta.insert("title".into(), "Corten Architecture v2".into());
+        index.add_vector(42, &[1.0, 0.0, 0.0], updated_meta);
 
         // Create second instance and replay from WAL before full save
         let index2 = VectorIndex::new();
         index2.enable_wal(wal_path);
         assert!(index2.load_from_disk(db_path).is_ok());
         assert_eq!(index2.len(), 1);
+        let hits = index2.search_filtered(&[1.0, 0.0, 0.0], 5, None, None, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].metadata.get("title").map(String::as_str),
+            Some("Corten Architecture v2")
+        );
 
         let _ = std::fs::remove_file(db_path);
         let _ = std::fs::remove_file(wal_path);

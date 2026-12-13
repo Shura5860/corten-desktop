@@ -4,7 +4,10 @@ use std::borrow::Cow;
 use std::fs;
 use std::time::Duration;
 
-use corten_config::{AppearanceConfig, ConfigManager, DisplaySettingsConfig, ThemeModeChoice};
+use corten_config::{
+    AppearanceConfig, ConfigManager, DisplaySettingsConfig, InputSettingsConfig, ThemeModeChoice,
+    get_config_path,
+};
 use corten_i18n::Language;
 use corten_theme::{
     Icon, LUCIDE_FONT, LUCIDE_FONT_BYTES, NOTO_SANS, NOTO_SANS_BYTES, Palette, PatinaVariant,
@@ -94,6 +97,152 @@ impl Slide {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WelcomeLayoutPreset {
+    CortenSignature,
+    ClassicTaskbar,
+    StudioMinimal,
+    TilingPro,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutPresetSpec {
+    pub panel_position: &'static str,
+    pub panel_style: &'static str,
+    pub panel_height: u32,
+    pub show_launcher_button: bool,
+    pub launcher_style: &'static str,
+    pub layout_mode: &'static str,
+    pub compositor_gap: i64,
+    pub window_corner_radius: u16,
+    pub window_border_style: &'static str,
+}
+
+impl WelcomeLayoutPreset {
+    pub const ALL: [WelcomeLayoutPreset; 4] = [
+        WelcomeLayoutPreset::CortenSignature,
+        WelcomeLayoutPreset::ClassicTaskbar,
+        WelcomeLayoutPreset::StudioMinimal,
+        WelcomeLayoutPreset::TilingPro,
+    ];
+
+    pub fn spec(self) -> LayoutPresetSpec {
+        match self {
+            Self::CortenSignature => LayoutPresetSpec {
+                panel_position: "bottom",
+                panel_style: "islands",
+                panel_height: 56,
+                show_launcher_button: true,
+                launcher_style: "startmenu",
+                layout_mode: "floating",
+                compositor_gap: 12,
+                window_corner_radius: 10,
+                window_border_style: "subtle",
+            },
+            Self::ClassicTaskbar => LayoutPresetSpec {
+                panel_position: "bottom",
+                panel_style: "flush",
+                panel_height: 48,
+                show_launcher_button: true,
+                launcher_style: "startmenu",
+                layout_mode: "floating",
+                compositor_gap: 8,
+                window_corner_radius: 6,
+                window_border_style: "subtle",
+            },
+            Self::StudioMinimal => LayoutPresetSpec {
+                panel_position: "top",
+                panel_style: "floating",
+                panel_height: 48,
+                show_launcher_button: false,
+                launcher_style: "spotlight",
+                layout_mode: "floating",
+                compositor_gap: 14,
+                window_corner_radius: 12,
+                window_border_style: "subtle",
+            },
+            Self::TilingPro => LayoutPresetSpec {
+                panel_position: "top",
+                panel_style: "flush",
+                panel_height: 48,
+                show_launcher_button: false,
+                launcher_style: "spotlight",
+                layout_mode: "bsp",
+                compositor_gap: 6,
+                window_corner_radius: 6,
+                window_border_style: "copper",
+            },
+        }
+    }
+
+    pub fn title(self, lang: Language) -> &'static str {
+        match self {
+            Self::CortenSignature => lang.tr_en("Corten Signature", "Corten İmza"),
+            Self::ClassicTaskbar => lang.tr_en("Classic Taskbar", "Klasik Görev Çubuğu"),
+            Self::StudioMinimal => lang.tr_en("Studio Minimal", "Stüdyo Minimal"),
+            Self::TilingPro => lang.tr_en("Tiling Pro", "Döşeme Pro"),
+        }
+    }
+
+    pub fn description(self, lang: Language) -> &'static str {
+        match self {
+            Self::CortenSignature => lang.tr_en(
+                "Bottom floating capsule islands, start orb & balanced window gaps.",
+                "Altta yüzen kapsül adalar, başlatıcı küresi ve dengeli boşluklar.",
+            ),
+            Self::ClassicTaskbar => lang.tr_en(
+                "Full-width bottom taskbar with familiar compact 48px layout.",
+                "Alışılmış 48px tam genişlikli klasik alt görev çubuğu.",
+            ),
+            Self::StudioMinimal => lang.tr_en(
+                "Top floating bar, Spotlight launcher & generous studio spacing.",
+                "Üstte yüzen çubuk, Spotlight başlatıcı ve ferah çalışma alanı.",
+            ),
+            Self::TilingPro => lang.tr_en(
+                "Keyboard-driven BSP auto-tiling, crisp edges & copper active rim.",
+                "Klavye odaklı BSP otomatik döşeme ve bakır aktif çerçeve.",
+            ),
+        }
+    }
+
+    pub fn spec_badge(self) -> &'static str {
+        match self {
+            Self::CortenSignature => "Islands • 56px • Floating",
+            Self::ClassicTaskbar => "Flush • 48px • Floating",
+            Self::StudioMinimal => "Floating • Top • Spotlight",
+            Self::TilingPro => "Flush • Top • BSP Tiling",
+        }
+    }
+
+    pub fn icon(self) -> char {
+        match self {
+            Self::CortenSignature => Icon::SPARKLES,
+            Self::ClassicTaskbar => Icon::LAYOUT_GRID,
+            Self::StudioMinimal => Icon::LAYERS,
+            Self::TilingPro => Icon::SLIDERS,
+        }
+    }
+}
+
+fn patch_toml_keys(component: &str, updates: Vec<(&str, toml::Value)>) {
+    let Ok(path) = get_config_path(component) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut table = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| toml::from_str::<toml::Table>(&s).ok())
+        .unwrap_or_default();
+    for (k, v) in updates {
+        table.insert(k.to_string(), v);
+    }
+    if let Ok(serialized) = toml::to_string_pretty(&table) {
+        let _ = fs::write(path, serialized);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     GoToSlide(Slide),
@@ -101,12 +250,15 @@ pub enum Message {
     PrevSlide,
     SelectPatina(PatinaVariant),
     SelectThemeMode(ThemeMode),
+    SelectLanguage(Language),
+    SelectLayoutPreset(WelcomeLayoutPreset),
+    ToggleNaturalScrolling(bool),
+    ToggleTapToClick(bool),
     ToggleNightLight(bool),
     ToggleDontShowAgain(bool),
     CompleteWelcome,
     Tick,
-    CloseApp,
-    KeyboardEvent(Event),
+    KeyPressed(keyboard::Key),
     LayerAction(LayershellCustomActions),
 }
 
@@ -126,11 +278,17 @@ pub struct CortenWelcomeApp {
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
     language: Language,
+    selected_preset: WelcomeLayoutPreset,
+    pub natural_scrolling: bool,
+    pub tap_to_click: bool,
     pub night_light: bool,
     pub dont_show_again: bool,
     anim_tick: f32,
     appearance_mgr: Option<ConfigManager<AppearanceConfig>>,
     display_mgr: Option<ConfigManager<DisplaySettingsConfig>>,
+    input_mgr: Option<ConfigManager<InputSettingsConfig>>,
+    appearance_dirty: bool,
+    patina_dirty: bool,
     pub system_info: hardware::SystemInfo,
 }
 
@@ -138,6 +296,7 @@ impl Default for CortenWelcomeApp {
     fn default() -> Self {
         let appearance_mgr = ConfigManager::<AppearanceConfig>::load_or_default("appearance").ok();
         let display_mgr = ConfigManager::<DisplaySettingsConfig>::load_or_default("displays").ok();
+        let input_mgr = ConfigManager::<InputSettingsConfig>::load_or_default("input").ok();
         let theme_mode = appearance_mgr
             .as_ref()
             .map(|c| match c.get().theme_mode {
@@ -161,6 +320,16 @@ impl Default for CortenWelcomeApp {
             .map(|d| d.get().night_light)
             .unwrap_or(false);
 
+        let natural_scrolling = input_mgr
+            .as_ref()
+            .map(|i| i.get().natural_scrolling)
+            .unwrap_or(true);
+
+        let tap_to_click = input_mgr
+            .as_ref()
+            .map(|i| i.get().tap_to_click)
+            .unwrap_or(true);
+
         let system_info = hardware::SystemInfo::detect();
 
         Self {
@@ -168,11 +337,17 @@ impl Default for CortenWelcomeApp {
             theme_mode,
             active_patina,
             language,
+            selected_preset: WelcomeLayoutPreset::CortenSignature,
+            natural_scrolling,
+            tap_to_click,
             night_light,
             dont_show_again: true,
             anim_tick: 0.0,
             appearance_mgr,
             display_mgr,
+            input_mgr,
+            appearance_dirty: false,
+            patina_dirty: false,
             system_info,
         }
     }
@@ -183,23 +358,91 @@ impl CortenWelcomeApp {
         if let Some(ref mut mgr) = self.appearance_mgr {
             let mut cfg = mgr.get().clone();
             cfg.patina = self.active_patina.code().to_string();
-            let (prim, _) = self.active_patina.colors();
-            cfg.accent_color = format!(
-                "#{:02X}{:02X}{:02X}",
-                (prim.r * 255.0).round() as u8,
-                (prim.g * 255.0).round() as u8,
-                (prim.b * 255.0).round() as u8
-            );
+            if self.patina_dirty {
+                let (prim, _) = self.active_patina.colors();
+                cfg.accent_color = format!(
+                    "#{:02X}{:02X}{:02X}",
+                    (prim.r * 255.0).round() as u8,
+                    (prim.g * 255.0).round() as u8,
+                    (prim.b * 255.0).round() as u8
+                );
+            }
+            cfg.language = self.language.code().to_string();
             cfg.theme_mode = match self.theme_mode {
                 ThemeMode::Light => ThemeModeChoice::Light,
                 ThemeMode::Dark => ThemeModeChoice::Dark,
             };
+            let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
+            let opts = corten_theme::toolkit_bridge::ToolkitVisualOptions {
+                icon_theme: (cfg.icon_theme != "auto").then_some(cfg.icon_theme.as_str()),
+                cursor_theme: (cfg.cursor_theme != "auto").then_some(cfg.cursor_theme.as_str()),
+                cursor_size: Some(cfg.cursor_size),
+                font_family: Some(cfg.font_family.as_str()),
+                font_size: Some(cfg.font_size),
+            };
+            let _ = corten_theme::toolkit_bridge::sync_external_toolkits_with_options(
+                &palette,
+                self.theme_mode,
+                &opts,
+            );
             let _ = mgr.update(cfg);
         }
 
         if let Some(ref mut mgr) = self.display_mgr {
             let mut cfg = mgr.get().clone();
             cfg.night_light = self.night_light;
+            let _ = mgr.update(cfg);
+        }
+    }
+
+    fn save_input(&mut self) {
+        if let Some(ref mut mgr) = self.input_mgr {
+            let mut cfg = mgr.get().clone();
+            cfg.natural_scrolling = self.natural_scrolling;
+            cfg.tap_to_click = self.tap_to_click;
+            let _ = mgr.update(cfg);
+        }
+    }
+
+    fn apply_layout_preset(&mut self, preset: WelcomeLayoutPreset) {
+        self.selected_preset = preset;
+        let spec = preset.spec();
+        patch_toml_keys(
+            "panel",
+            vec![
+                (
+                    "position",
+                    toml::Value::String(spec.panel_position.to_string()),
+                ),
+                ("style", toml::Value::String(spec.panel_style.to_string())),
+                ("height", toml::Value::Integer(spec.panel_height as i64)),
+                (
+                    "show_launcher_button",
+                    toml::Value::Boolean(spec.show_launcher_button),
+                ),
+            ],
+        );
+        patch_toml_keys(
+            "launcher",
+            vec![(
+                "style",
+                toml::Value::String(spec.launcher_style.to_string()),
+            )],
+        );
+        patch_toml_keys(
+            "compositor",
+            vec![
+                (
+                    "layout_mode",
+                    toml::Value::String(spec.layout_mode.to_string()),
+                ),
+                ("gap", toml::Value::Integer(spec.compositor_gap)),
+            ],
+        );
+        if let Some(ref mut mgr) = self.appearance_mgr {
+            let mut cfg = mgr.get().clone();
+            cfg.window_corner_radius = spec.window_corner_radius;
+            cfg.window_border_style = spec.window_border_style.to_string();
             let _ = mgr.update(cfg);
         }
     }
@@ -221,7 +464,12 @@ impl Application for CortenWelcomeApp {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch(vec![
-            event::listen().map(Message::KeyboardEvent),
+            event::listen_with(|event, _, _| match event {
+                Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => {
+                    Some(Message::KeyPressed(key))
+                }
+                _ => None,
+            }),
             iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick),
         ])
     }
@@ -246,39 +494,58 @@ impl Application for CortenWelcomeApp {
             }
             Message::SelectPatina(patina) => {
                 self.active_patina = patina;
+                self.appearance_dirty = true;
+                self.patina_dirty = true;
                 self.save_appearance();
             }
             Message::SelectThemeMode(mode) => {
                 self.theme_mode = mode;
+                self.appearance_dirty = true;
                 self.save_appearance();
+            }
+            Message::SelectLanguage(lang) => {
+                self.language = lang;
+                self.appearance_dirty = true;
+                self.save_appearance();
+            }
+            Message::SelectLayoutPreset(preset) => {
+                self.apply_layout_preset(preset);
+            }
+            Message::ToggleNaturalScrolling(val) => {
+                self.natural_scrolling = val;
+                self.save_input();
+            }
+            Message::ToggleTapToClick(val) => {
+                self.tap_to_click = val;
+                self.save_input();
             }
             Message::ToggleNightLight(val) => {
                 self.night_light = val;
+                self.appearance_dirty = true;
                 self.save_appearance();
             }
             Message::ToggleDontShowAgain(val) => {
                 self.dont_show_again = val;
             }
             Message::CompleteWelcome => {
-                if self.dont_show_again
-                    && let Some(dirs) = directories::BaseDirs::new()
-                {
+                if let Some(dirs) = directories::BaseDirs::new() {
                     let flag_path = dirs.config_dir().join("corten").join(".welcome_completed");
-                    if let Some(parent) = flag_path.parent() {
-                        let _ = fs::create_dir_all(parent);
+                    if self.dont_show_again {
+                        if let Some(parent) = flag_path.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let _ = fs::write(flag_path, b"completed\n");
+                    } else {
+                        let _ = fs::remove_file(flag_path);
                     }
-                    let _ = fs::write(flag_path, b"completed\n");
                 }
-                self.save_appearance();
+                if self.appearance_dirty {
+                    self.save_appearance();
+                }
                 // Direct exit immediately unblocks corten-session into Stage 2!
                 std::process::exit(0);
             }
-            Message::CloseApp => {
-                std::process::exit(0);
-            }
-            Message::KeyboardEvent(Event::Keyboard(keyboard::Event::KeyPressed {
-                key, ..
-            })) => {
+            Message::KeyPressed(key) => {
                 // Only use Left/Right arrow keys for slide stepping; never auto-exit on ArrowRight
                 // and never bind Space/Enter globally so focused Iced buttons don't double-fire.
                 match key.as_ref() {
@@ -295,7 +562,6 @@ impl Application for CortenWelcomeApp {
                     _ => {}
                 }
             }
-            Message::KeyboardEvent(_) => {}
             Message::LayerAction(_) => {}
         }
         Task::none()
@@ -336,7 +602,7 @@ impl Application for CortenWelcomeApp {
                         let bg = if is_current {
                             palette.primary.to_iced()
                         } else {
-                            Color::from_rgba(1.0, 1.0, 1.0, 0.22)
+                            contrast_tint(palette, 0.22)
                         };
                         container::Style {
                             background: Some(bg.into()),
@@ -373,7 +639,7 @@ impl Application for CortenWelcomeApp {
         .style(move |_, status| {
             let bg = match status {
                 button::Status::Hovered => palette.surface_hover.to_iced(),
-                _ => Color::from_rgba(1.0, 1.0, 1.0, 0.06),
+                _ => contrast_tint(palette, 0.06),
             };
             button::Style {
                 background: Some(bg.into()),
@@ -416,9 +682,9 @@ impl Application for CortenWelcomeApp {
         let prev_btn: Element<'_, Message> = if self.slide != Slide::Welcome {
             button(
                 row![
-                    text(Icon::CHEVRON_RIGHT)
-                        .font(LUCIDE_FONT)
+                    text("←")
                         .size(14)
+                        .font(corten_theme::NOTO_SANS_BOLD)
                         .color(palette.text_muted.to_iced()),
                     text(lang.tr_en("Previous Slide", "Önceki Slayt"))
                         .size(13)
@@ -432,12 +698,12 @@ impl Application for CortenWelcomeApp {
             .style(move |_, status| {
                 let bg = match status {
                     button::Status::Hovered => palette.surface_hover.to_iced(),
-                    _ => Color::from_rgba(1.0, 1.0, 1.0, 0.05),
+                    _ => contrast_tint(palette, 0.05),
                 };
                 button::Style {
                     background: Some(bg.into()),
                     border: Border {
-                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.12),
+                        color: contrast_tint(palette, 0.12),
                         width: 1.0,
                         radius: border::Radius::from(Radius::MD),
                     },
@@ -459,7 +725,7 @@ impl Application for CortenWelcomeApp {
                             background: Some(iced::Background::Color(if self.dont_show_again {
                                 Color::WHITE
                             } else {
-                                Color::from_rgba(1.0, 1.0, 1.0, 0.4)
+                                contrast_tint(palette, 0.4)
                             })),
                             border: iced::Border {
                                 radius: iced::border::Radius::from(Radius::FULL),
@@ -481,7 +747,7 @@ impl Application for CortenWelcomeApp {
                     background: Some(iced::Background::Color(if self.dont_show_again {
                         palette.primary.to_iced()
                     } else {
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.12)
+                        contrast_tint(palette, 0.12)
                     })),
                     border: iced::Border {
                         radius: iced::border::Radius::from(Radius::FULL),
@@ -526,9 +792,9 @@ impl Application for CortenWelcomeApp {
             )
             .padding([Spacing::SM + 2.0, Spacing::LG])
             .style(move |_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()),
+                background: Some(contrast_tint(palette, 0.04).into()),
                 border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                    color: contrast_tint(palette, 0.10),
                     width: 1.0,
                     radius: border::Radius::from(Radius::MD),
                 },
@@ -695,9 +961,9 @@ impl CortenWelcomeApp {
             .width(Length::FillPortion(1))
             .padding(Spacing::MD)
             .style(move |_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()),
+                background: Some(contrast_tint(palette, 0.04).into()),
                 border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                    color: contrast_tint(palette, 0.08),
                     width: 1.0,
                     radius: border::Radius::from(Radius::MD),
                 },
@@ -736,9 +1002,9 @@ impl CortenWelcomeApp {
         )
         .padding([Spacing::XS, Spacing::MD])
         .style(move |_| container::Style {
-            background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.03).into()),
+            background: Some(contrast_tint(palette, 0.03).into()),
             border: Border {
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.06),
+                color: contrast_tint(palette, 0.06),
                 width: 1.0,
                 radius: border::Radius::from(Radius::FULL),
             },
@@ -826,13 +1092,13 @@ impl CortenWelcomeApp {
             let card_border_color = if is_selected {
                 Color::from_rgba(prim_c.r, prim_c.g, prim_c.b, 0.8 + 0.2 * pulse)
             } else {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.08)
+                contrast_tint(palette, 0.08)
             };
 
             let card_bg = if is_selected {
                 Color::from_rgba(prim_c.r, prim_c.g, prim_c.b, 0.16)
             } else {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.03)
+                contrast_tint(palette, 0.03)
             };
 
             let status_badge = if is_selected {
@@ -894,49 +1160,52 @@ impl CortenWelcomeApp {
             patina_cards_row = patina_cards_row.push(card);
         }
 
-        // Dark vs Light Mode Interactive Buttons
-        let mode_btn = |mode: ThemeMode, label: &'static str, icon_c: char| {
-            let is_sel = self.theme_mode == mode;
-            button(
-                row![
-                    text(icon_c).font(LUCIDE_FONT).size(16).color(if is_sel {
+        // Symmetrical 3-column Quick Controls Row: Theme Mode | Language | Night Light
+        let seg_btn = |is_sel: bool, label: &'static str, icon_opt: Option<char>, msg: Message| {
+            let mut content = row![].spacing(6).align_y(Alignment::Center);
+            if let Some(ic) = icon_opt {
+                content = content.push(text(ic).font(LUCIDE_FONT).size(14).color(if is_sel {
+                    palette.primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                }));
+            }
+            content = content.push(
+                text(label)
+                    .size(12)
+                    .font(if is_sel {
+                        corten_theme::NOTO_SANS_BOLD
+                    } else {
+                        corten_theme::NOTO_SANS_MEDIUM
+                    })
+                    .color(if is_sel {
                         palette.primary.to_iced()
                     } else {
-                        palette.text_muted.to_iced()
+                        palette.text_primary.to_iced()
                     }),
-                    text(label)
-                        .size(13)
-                        .font(iced::Font {
-                            weight: if is_sel {
-                                iced::font::Weight::Bold
-                            } else {
-                                iced::font::Weight::Normal
-                            },
-                            ..Default::default()
-                        })
-                        .color(if is_sel {
-                            palette.primary.to_iced()
-                        } else {
-                            palette.text_primary.to_iced()
-                        }),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+            );
+
+            button(
+                container(content)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
             )
-            .padding([Spacing::SM, Spacing::MD])
-            .on_press(Message::SelectThemeMode(mode))
+            .width(Length::FillPortion(1))
+            .height(Length::Fixed(36.0))
+            .padding([0, 8])
+            .on_press(msg)
             .style(move |_, status| {
                 let bg = if is_sel {
                     Color::from_rgba(
                         palette.primary.r,
                         palette.primary.g,
                         palette.primary.b,
-                        0.15,
+                        0.16,
                     )
                 } else {
                     match status {
                         button::Status::Hovered => palette.surface_hover.to_iced(),
-                        _ => Color::from_rgba(1.0, 1.0, 1.0, 0.04),
+                        _ => contrast_tint(palette, 0.04),
                     }
                 };
                 button::Style {
@@ -945,10 +1214,10 @@ impl CortenWelcomeApp {
                         color: if is_sel {
                             palette.primary.to_iced()
                         } else {
-                            Color::from_rgba(1.0, 1.0, 1.0, 0.1)
+                            contrast_tint(palette, 0.10)
                         },
                         width: 1.0,
-                        radius: border::Radius::from(Radius::MD),
+                        radius: border::Radius::from(Radius::SM),
                     },
                     ..Default::default()
                 }
@@ -956,71 +1225,69 @@ impl CortenWelcomeApp {
         };
 
         let mode_row = row![
-            mode_btn(
-                ThemeMode::Dark,
-                lang.tr_en("Dark Mode (Deep Acrylic)", "Koyu Mod (Derin Akrilik)"),
-                Icon::MOON,
-            ),
-            mode_btn(
-                ThemeMode::Light,
-                lang.tr_en("Light Mode (Forged Steel)", "Açık Mod (Dövme Çelik)"),
-                Icon::SUN,
-            ),
-            horizontal_space(),
-            button(
+            make_oobe_setup_card(
+                lang.tr_en("Theme Mode", "Tema Modu"),
                 row![
-                    container(
-                        container(row![])
-                            .width(Length::Fixed(10.0))
-                            .height(Length::Fixed(10.0))
-                            .style(move |_| container::Style {
-                                background: Some(iced::Background::Color(if self.night_light {
-                                    Color::WHITE
-                                } else {
-                                    Color::from_rgba(1.0, 1.0, 1.0, 0.4)
-                                })),
-                                border: iced::Border {
-                                    radius: iced::border::Radius::from(Radius::FULL),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            })
-                    )
-                    .width(Length::Fixed(28.0))
-                    .height(Length::Fixed(16.0))
-                    .padding(3)
-                    .align_x(if self.night_light {
-                        iced::alignment::Horizontal::Right
-                    } else {
-                        iced::alignment::Horizontal::Left
-                    })
-                    .align_y(iced::alignment::Vertical::Center)
-                    .style(move |_| container::Style {
-                        background: Some(iced::Background::Color(if self.night_light {
-                            palette.primary.to_iced()
-                        } else {
-                            Color::from_rgba(1.0, 1.0, 1.0, 0.12)
-                        })),
-                        border: iced::Border {
-                            radius: iced::border::Radius::from(Radius::FULL),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    }),
-                    text(lang.tr_en("Night Light (Warm Tone)", "Gece Işığı (Sıcak Ton)"))
-                        .size(12)
-                        .color(if self.night_light {
-                            palette.text_primary.to_iced()
-                        } else {
-                            palette.text_muted.to_iced()
-                        }),
+                    seg_btn(
+                        self.theme_mode == ThemeMode::Dark,
+                        lang.tr_en("Dark", "Koyu"),
+                        Some(Icon::MOON),
+                        Message::SelectThemeMode(ThemeMode::Dark),
+                    ),
+                    seg_btn(
+                        self.theme_mode == ThemeMode::Light,
+                        lang.tr_en("Light", "Açık"),
+                        Some(Icon::SUN),
+                        Message::SelectThemeMode(ThemeMode::Light),
+                    ),
                 ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .padding(0)
-            .style(|_, _| button::Style::default())
-            .on_press(Message::ToggleNightLight(!self.night_light)),
+                .spacing(Spacing::XS)
+                .width(Length::Fill)
+                .into(),
+                palette,
+            ),
+            make_oobe_setup_card(
+                lang.tr_en("System Language", "Sistem Dili"),
+                row![
+                    seg_btn(
+                        self.language == Language::En,
+                        "English",
+                        Some(Icon::GLOBE),
+                        Message::SelectLanguage(Language::En),
+                    ),
+                    seg_btn(
+                        self.language == Language::Tr,
+                        "Türkçe",
+                        Some(Icon::GLOBE),
+                        Message::SelectLanguage(Language::Tr),
+                    ),
+                ]
+                .spacing(Spacing::XS)
+                .width(Length::Fill)
+                .into(),
+                palette,
+            ),
+            make_oobe_setup_card(
+                lang.tr_en("Night Light Filter", "Gece Işığı Filtresi"),
+                row![
+                    seg_btn(
+                        !self.night_light,
+                        lang.tr_en("Off", "Kapalı"),
+                        None,
+                        Message::ToggleNightLight(false),
+                    ),
+                    seg_btn(
+                        self.night_light,
+                        lang.tr_en("Warm", "Sıcak"),
+                        Some(Icon::SUN),
+                        Message::ToggleNightLight(true),
+                    ),
+                ]
+                .spacing(Spacing::XS)
+                .width(Length::Fill)
+                .into(),
+                palette,
+            ),
         ]
         .spacing(Spacing::MD)
         .align_y(Alignment::Center)
@@ -1093,111 +1360,305 @@ impl CortenWelcomeApp {
         .into()
     }
 
-    // --- Slide 3: Dock & Navigation ---
+    // --- Slide 3: 30s Quick Layout & Ergonomics Setup ---
     fn render_slide_dock(&self, palette: Palette) -> Element<'_, Message> {
         let lang = self.language;
-        let card = |icon_char: char, title: &'static str, desc: &'static str| {
-            container(
-                row![
-                    container(
-                        text(icon_char)
-                            .font(LUCIDE_FONT)
-                            .size(22)
-                            .color(palette.primary.to_iced())
+
+        let preset_card = |preset: WelcomeLayoutPreset| {
+            let is_sel = self.selected_preset == preset;
+            let icon_box = container(
+                text(preset.icon())
+                    .font(LUCIDE_FONT)
+                    .size(16)
+                    .color(palette.primary.to_iced()),
+            )
+            .width(Length::Fixed(32.0))
+            .height(Length::Fixed(32.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(
+                    Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.14,
                     )
-                    .padding(Spacing::MD)
-                    .style(move |_| container::Style {
-                        background: Some(
+                    .into(),
+                ),
+                border: Border {
+                    color: Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        if is_sel { 0.45 } else { 0.25 },
+                    ),
+                    width: 1.0,
+                    radius: border::Radius::from(Radius::SM),
+                },
+                ..Default::default()
+            });
+
+            let status_pill = container(
+                text(if is_sel {
+                    lang.tr_en("✓ Active", "✓ Aktif")
+                } else {
+                    lang.tr_en("Select", "Seç")
+                })
+                .size(10)
+                .font(corten_theme::NOTO_SANS_BOLD)
+                .color(if is_sel {
+                    palette.primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                }),
+            )
+            .padding([2, 8])
+            .style(move |_| container::Style {
+                background: Some(
+                    if is_sel {
+                        Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.16,
+                        )
+                    } else {
+                        contrast_tint(palette, 0.05)
+                    }
+                    .into(),
+                ),
+                border: Border {
+                    radius: border::Radius::from(Radius::FULL),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+
+            let spec_pill = container(
+                text(preset.spec_badge())
+                    .size(10)
+                    .color(palette.text_muted.to_iced()),
+            )
+            .padding([2, 8])
+            .style(move |_| container::Style {
+                background: Some(contrast_tint(palette, 0.04).into()),
+                border: Border {
+                    color: contrast_tint(palette, 0.08),
+                    width: 1.0,
+                    radius: border::Radius::from(Radius::FULL),
+                },
+                ..Default::default()
+            });
+
+            button(
+                container(
+                    column![
+                        row![
+                            icon_box,
+                            text(preset.title(lang))
+                                .size(14)
+                                .font(corten_theme::NOTO_SANS_BOLD)
+                                .color(palette.text_primary.to_iced()),
+                            horizontal_space(),
+                            status_pill,
+                        ]
+                        .spacing(Spacing::SM)
+                        .align_y(Alignment::Center),
+                        text(preset.description(lang))
+                            .size(11)
+                            .color(palette.text_muted.to_iced()),
+                        spec_pill,
+                    ]
+                    .spacing(Spacing::XS),
+                )
+                .width(Length::Fill)
+                .height(Length::Fixed(104.0))
+                .padding(Spacing::MD)
+                .style(move |_| container::Style {
+                    background: Some(
+                        if is_sel {
                             Color::from_rgba(
                                 palette.primary.r,
                                 palette.primary.g,
                                 palette.primary.b,
-                                0.12
+                                0.12,
                             )
-                            .into()
-                        ),
-                        border: Border {
-                            color: Color::from_rgba(
+                        } else {
+                            contrast_tint(palette, 0.03)
+                        }
+                        .into(),
+                    ),
+                    border: Border {
+                        color: if is_sel {
+                            palette.primary.to_iced()
+                        } else {
+                            contrast_tint(palette, 0.09)
+                        },
+                        width: if is_sel { 1.5 } else { 1.0 },
+                        radius: border::Radius::from(Radius::MD),
+                    },
+                    ..Default::default()
+                }),
+            )
+            .padding(0)
+            .width(Length::FillPortion(1))
+            .style(|_, _| button::Style::default())
+            .on_press(Message::SelectLayoutPreset(preset))
+        };
+
+        let ergo_toggle = |icon_char: char,
+                           title: &'static str,
+                           subtitle: &'static str,
+                           enabled: bool,
+                           msg: Message| {
+            let icon_box = container(
+                text(icon_char)
+                    .font(LUCIDE_FONT)
+                    .size(14)
+                    .color(palette.primary.to_iced()),
+            )
+            .width(Length::Fixed(28.0))
+            .height(Length::Fixed(28.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(contrast_tint(palette, 0.05).into()),
+                border: Border {
+                    radius: border::Radius::from(Radius::SM),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+
+            let state_badge = container(
+                text(if enabled {
+                    lang.tr_en("ON", "AÇIK")
+                } else {
+                    lang.tr_en("OFF", "KAPALI")
+                })
+                .size(10)
+                .font(corten_theme::NOTO_SANS_BOLD)
+                .color(if enabled {
+                    palette.on_primary().to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                }),
+            )
+            .padding([3, 10])
+            .style(move |_| container::Style {
+                background: Some(
+                    if enabled {
+                        palette.primary.to_iced()
+                    } else {
+                        contrast_tint(palette, 0.08)
+                    }
+                    .into(),
+                ),
+                border: Border {
+                    radius: border::Radius::from(Radius::FULL),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+
+            button(
+                container(
+                    row![
+                        icon_box,
+                        column![
+                            text(title)
+                                .size(13)
+                                .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                                .color(palette.text_primary.to_iced()),
+                            text(subtitle).size(11).color(palette.text_muted.to_iced()),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        state_badge,
+                    ]
+                    .spacing(Spacing::SM)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([Spacing::SM, Spacing::MD])
+                .style(move |_| container::Style {
+                    background: Some(contrast_tint(palette, 0.03).into()),
+                    border: Border {
+                        color: if enabled {
+                            Color::from_rgba(
                                 palette.primary.r,
                                 palette.primary.g,
                                 palette.primary.b,
-                                0.35
-                            ),
-                            width: 1.0,
-                            radius: border::Radius::from(Radius::MD),
+                                0.35,
+                            )
+                        } else {
+                            contrast_tint(palette, 0.08)
                         },
-                        ..Default::default()
-                    }),
-                    column![
-                        text(title)
-                            .size(Typography::TITLE_SM)
-                            .font(corten_theme::NOTO_SANS_SEMIBOLD)
-                            .color(palette.text_primary.to_iced()),
-                        text(desc).size(12).color(palette.text_muted.to_iced()),
-                    ]
-                    .spacing(3),
-                ]
-                .spacing(Spacing::MD)
-                .align_y(Alignment::Center),
+                        width: 1.0,
+                        radius: border::Radius::from(Radius::MD),
+                    },
+                    ..Default::default()
+                }),
             )
-            .width(Length::Fill)
-            .padding(Spacing::MD)
-            .style(move |_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()),
-                border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
-                    width: 1.0,
-                    radius: border::Radius::from(Radius::MD),
-                },
-                ..Default::default()
-            })
+            .padding(0)
+            .width(Length::FillPortion(1))
+            .style(|_, _| button::Style::default())
+            .on_press(msg)
         };
 
         column![
             text(lang.tr_en(
-                "Central Capsule Dock & Standalone Launcher",
-                "Merkezi Kapsül Dock & Ayrı Başlatıcı",
+                "30-Second Workspace & Input Setup",
+                "30 Saniyelik Masaüstü & Giriş Kurulumu",
             ))
-            .size(26)
+            .size(24)
             .font(corten_theme::NOTO_SANS_BOLD)
             .color(palette.text_primary.to_iced()),
             text(lang.tr_en(
-                "The cleanest, most direct way to manage your desktop:",
-                "Masaüstünüzü yönetmenin en zarif ve doğrudan yolu:",
+                "Pick your starting desktop workflow preset and touchpad ergonomics (all live-synced to Settings):",
+                "Başlangıç masaüstü düzeninizi ve dokunmatik yüzey tercihlerinizi seçin (Ayarlar'a anında işlenir):",
             ))
-            .size(Typography::BODY)
+            .size(13)
             .color(palette.text_muted.to_iced()),
-            vertical_space().height(Spacing::SM),
-            card(
-                Icon::APP_WINDOW,
-                lang.tr_en(
-                    "Standalone Corten Launcher Orb",
-                    "Ayrı Corten Başlatıcı Butonu (Orb)",
+            vertical_space().height(Spacing::XS),
+            row![
+                preset_card(WelcomeLayoutPreset::CortenSignature),
+                preset_card(WelcomeLayoutPreset::ClassicTaskbar),
+            ]
+            .spacing(Spacing::MD)
+            .width(Length::Fill),
+            row![
+                preset_card(WelcomeLayoutPreset::StudioMinimal),
+                preset_card(WelcomeLayoutPreset::TilingPro),
+            ]
+            .spacing(Spacing::MD)
+            .width(Length::Fill),
+            vertical_space().height(Spacing::XS),
+            row![
+                ergo_toggle(
+                    Icon::ARROW_UP,
+                    lang.tr_en("Natural Scrolling", "Doğal Kaydırma"),
+                    lang.tr_en(
+                        "Content moves in finger direction",
+                        "İçerik parmak yönünde kayar",
+                    ),
+                    self.natural_scrolling,
+                    Message::ToggleNaturalScrolling(!self.natural_scrolling),
                 ),
-                lang.tr_en(
-                    "Click the standalone Corten orb to the left of the dock or press Super on your keyboard to open the center Spotlight launcher.",
-                    "Dock'un solundaki bağımsız Corten orb'una tıklayarak veya klavyenizdeki Super tuşuna basarak ekranın merkezinde açılan başlatıcıya erişin.",
+                ergo_toggle(
+                    Icon::SLIDERS,
+                    lang.tr_en("Tap-to-Click", "Dokunarak Tıklama"),
+                    lang.tr_en(
+                        "Light touchpad tap triggers left click",
+                        "Hafif dokunuşla sol tıklama",
+                    ),
+                    self.tap_to_click,
+                    Message::ToggleTapToClick(!self.tap_to_click),
                 ),
-            ),
-            card(
-                Icon::TERMINAL,
-                lang.tr_en(
-                    "Dynamic Scaling Capsule Dock",
-                    "Dinamik Boyutlanan Kapsül Dock",
-                ),
-                lang.tr_en(
-                    "Automatically resizes in sync with your pinned apps (Terminal, Files, Settings, Code Editor, Browser) and running windows.",
-                    "Sabitlenmiş uygulamalarınız (Terminal, Dosya Gezgini, Ayarlar, Kod Düzenleyici, Tarayıcı) ve çalışan pencerelerinizle senkronize şekilde boyutlanır.",
-                ),
-            ),
-            card(
-                Icon::CLOCK,
-                lang.tr_en("Modern Desktop Widgets", "Modern Masaüstü Desklet"),
-                lang.tr_en(
-                    "Minimalist glass widgets on your desktop let you monitor time, calendar, and live CPU/RAM metrics without clutter.",
-                    "Sağ üst köşedeki minimalist cam widget, saat, takvim ve CPU/RAM kullanımınızı kesintisiz izlemenizi sağlar.",
-                ),
-            ),
+            ]
+            .spacing(Spacing::MD)
+            .width(Length::Fill),
         ]
         .spacing(Spacing::SM)
         .align_x(Alignment::Start)
@@ -1243,9 +1704,9 @@ impl CortenWelcomeApp {
             .width(Length::FillPortion(1))
             .padding(Spacing::MD)
             .style(move |_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()),
+                background: Some(contrast_tint(palette, 0.04).into()),
                 border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                    color: contrast_tint(palette, 0.08),
                     width: 1.0,
                     radius: border::Radius::from(Radius::MD),
                 },
@@ -1355,9 +1816,9 @@ impl CortenWelcomeApp {
             .width(Length::Fill)
             .padding(Spacing::MD)
             .style(move |_| container::Style {
-                background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()),
+                background: Some(contrast_tint(palette, 0.04).into()),
                 border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                    color: contrast_tint(palette, 0.08),
                     width: 1.0,
                     radius: border::Radius::from(Radius::MD),
                 },
@@ -1380,12 +1841,12 @@ impl CortenWelcomeApp {
             card(
                 Icon::CPU,
                 lang.tr_en(
-                    "Pure Rust GGUF & HNSW Vector Engine (Super + Alt + Space)",
-                    "Saf Rust GGUF & HNSW Vektör Motoru (Super + Alt + Space)",
+                    "Pure Rust Agentic AI & Local Vector Search (Super + Alt + Space)",
+                    "Saf Rust Ajanik Yapay Zeka & Yerel Vektör Arama (Super + Alt + Space)",
                 ),
                 lang.tr_en(
-                    "Local GGUF inference via corten-llm and long-term WAL-backed vector memory with codebase RAG via corten-vector.",
-                    "corten-llm ve corten-vector ile yerel GGUF modelleri, WAL kalıcılıklı uzun süreli hafıza ve kod tabanı RAG araması.",
+                    "Local agentic inference via AURA-CORE and long-term WAL-backed vector memory with codebase RAG via corten-vector.",
+                    "AURA-CORE ile yerel ajanik çıkarım, corten-vector ile WAL kalıcılıklı uzun süreli hafıza ve kod tabanı RAG araması.",
                 ),
             ),
             card(
@@ -1506,6 +1967,43 @@ impl CortenWelcomeApp {
     }
 }
 
+fn contrast_tint(palette: Palette, alpha: f32) -> Color {
+    if palette.background.r < 0.5 {
+        Color::from_rgba(1.0, 1.0, 1.0, alpha)
+    } else {
+        Color::from_rgba(0.05, 0.07, 0.11, (alpha * 1.4).min(0.45))
+    }
+}
+
+fn make_oobe_setup_card<'a>(
+    title: &'static str,
+    body: Element<'a, Message>,
+    palette: Palette,
+) -> Element<'a, Message> {
+    container(
+        column![
+            text(title)
+                .size(12)
+                .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                .color(palette.text_muted.to_iced()),
+            body,
+        ]
+        .spacing(Spacing::SM),
+    )
+    .width(Length::FillPortion(1))
+    .padding(Spacing::MD)
+    .style(move |_| container::Style {
+        background: Some(contrast_tint(palette, 0.03).into()),
+        border: Border {
+            color: contrast_tint(palette, 0.08),
+            width: 1.0,
+            radius: border::Radius::from(Radius::MD),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1549,7 +2047,12 @@ mod tests {
 
     #[test]
     fn test_toggle_night_light_message() {
-        let mut app = CortenWelcomeApp::default();
+        let mut app = CortenWelcomeApp {
+            appearance_mgr: None,
+            display_mgr: None,
+            input_mgr: None,
+            ..Default::default()
+        };
         let initial = app.night_light;
         let _ = app.update(Message::ToggleNightLight(!initial));
         assert_eq!(app.night_light, !initial);
@@ -1573,5 +2076,19 @@ mod tests {
 
         let _ = app.update(Message::GoToSlide(Slide::Ready));
         assert_eq!(app.slide, Slide::Ready);
+    }
+
+    #[test]
+    fn test_welcome_layout_preset_specs_distinct_and_valid() {
+        assert_eq!(WelcomeLayoutPreset::ALL.len(), 4);
+        let sig = WelcomeLayoutPreset::CortenSignature.spec();
+        assert_eq!(sig.panel_style, "islands");
+        assert_eq!(sig.panel_height, 56);
+        assert_eq!(sig.layout_mode, "floating");
+
+        let tiling = WelcomeLayoutPreset::TilingPro.spec();
+        assert_eq!(tiling.panel_position, "top");
+        assert_eq!(tiling.layout_mode, "bsp");
+        assert_eq!(tiling.window_border_style, "copper");
     }
 }

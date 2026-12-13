@@ -1,35 +1,34 @@
 # Contributing to Corten Desktop
 
-Thank you for your interest in contributing to **Corten Desktop**! Corten is built in pure Rust with safety, modularity, and high-performance computing in mind. Whether you are reporting a hardware bug, implementing a Wayland protocol, or improving user interfaces, your contributions are warmly welcome.
+Thank you for your interest in contributing to **Corten Desktop**. Bug reports, Wayland protocol fixes, hardware testing logs, and pull requests are welcome.
 
 ---
 
-## 🛠 Development Workflow
+## Development Workflow
 
 ### 1. Workspace Layout
-The Corten repository is organized as a Cargo workspace with distinct, modular crates:
+The Corten repository is organized as a Cargo workspace:
 
 | Crate | Responsibilities |
 | :--- | :--- |
 | `corten-compositor` | Core Smithay Wayland compositor, DRM/KMS backends, Glow OpenGL ES shaders, window layouts, tablet engine, input handling. |
-| `corten-panel` | Acrylic status dock, StatusNotifierItem (SNI) tray, Polybar/Waybar-compatible JSON applet engine, audio/network widgets. |
-| `corten-settings` | Iced-based visual configuration hub: multi-monitor topology canvas, input devices, night light, accessibility. |
-| `corten-portal` | `xdg-desktop-portal-corten`: PipeWire screencast/screenshot portal and session inhibitor. |
-| `corten-launcher` | Fuzzy search desktop application launcher and calculator. |
-| `corten-files` | Dual-pane high-speed graphical file manager. |
-| `corten-lock` & `corten-greeter` | PAM-authenticated session locker and display manager greeter. |
-| `corten-polkit` | Modern authentication agent for PolicyKit privilege escalation. |
-| `corten-ai` | Local AI HUD, 20-tool ReAct agent (`aura.rs`), HITL security gate (`hitl_audit.log`), and hybrid inference dispatcher. |
-| `crates/vector` (`corten-vector`) | In-process HNSW-like vector database, JSONL Write-Ahead Log (`wal.rs`), metadata filtering, and LSH text embedder. |
-| `crates/llm` (`corten-llm`) | Zero-copy `memmap2` GGUF parser and CPU/Rayon quantized tensor runner (`Q4_K`, `Q6_K`, `Q5_0`, `Q8_0`, `F16`). |
-| `crates/services` (`corten-services`) | DRM HDR10 metadata serializer, CIE 1931 / ST.2084 PQ color management, ICC parser, and AT-SPI2 D-Bus tree. |
+| `corten-panel` | Status dock/bar, StatusNotifierItem (SNI) tray, Polybar/Waybar-compatible JSON applet runner, audio/network controls. |
+| `corten-settings` | Iced-based configuration UI: multi-monitor topology canvas, input devices, night light, theme and layout presets. |
+| `corten-portal` | `xdg-desktop-portal-corten`: Screencast, screenshot, and file chooser portal backend. |
+| `corten-launcher` | Fuzzy desktop application launcher, clipboard viewer, command palette, and calculator. |
+| `corten-files` | Graphical file manager with QuickLook preview and Git status badges. |
+| `corten-lock` & `corten-greeter` | PAM-authenticated session locker and `greetd` display manager greeter. |
+| `corten-polkit` | PolicyKit authentication agent. |
+| `corten-ai` | Local AI HUD, ReAct tool runner (`aura.rs`), HITL confirmation gate (`hitl_audit.log`), and local server client. |
+| `crates/vector` (`corten-vector`) | In-process vector store with JSONL Write-Ahead Log (`wal.rs`), metadata filtering, and feature-hash text embedder. |
+| `crates/services` (`corten-services`) | DRM HDR10 metadata serializer, color management helpers, ICC parser, and AT-SPI2 D-Bus tree. |
 | `crates/ipc` (`cortenctl`) | Unix Domain Socket JSON-RPC protocol and command-line management utility. |
 | `crates/config` | TOML deserialization and disk file watcher for hot-reloading configurations. |
-| `crates/theme` | Design tokens, color palettes, and WCAG AAA contrast calculations. |
+| `crates/theme` | Design tokens, color palettes, WCAG contrast helpers, and GTK/Qt theme bridge. |
 
 ---
 
-## 🧪 Testing & Code Quality
+## Testing & Code Quality
 
 Before opening a pull request, ensure your code passes formatting, linter, and unit tests:
 
@@ -44,11 +43,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-All 122+ unit and integration tests must pass cleanly.
+All workspace unit and integration tests must pass cleanly.
 
 ---
 
-## 🐛 Reporting Bugs
+## Reporting Bugs
 
 When filing an issue, please provide:
 1. **GPU & Driver:** e.g., AMD Radeon RX 6700 XT (Mesa 24.1), NVIDIA RTX 3080 (Driver 555.58.02), Intel Iris Xe.
@@ -61,17 +60,16 @@ When filing an issue, please provide:
 
 ---
 
-## 💡 Submitting Pull Requests
+## Submitting Pull Requests
 
 1. Fork the repository and create a new feature branch:
    ```bash
-   git checkout -b feature/my-cool-feature
+   git checkout -b feature/my-feature
    ```
-2. Write clean, idiomatic Rust. Prefer zero-allocation paths in rendering loops.
+2. Write clean, idiomatic Rust. Avoid unnecessary allocations in rendering loops.
 3. Add unit tests for newly introduced logic (layout calculations, IPC commands, state mutations).
-4. Keep commit messages clear and descriptive:
-   - `compositor: add support for ext-workspace-v1 protocol`
-   - `panel: fix tray icon pixmap alignment in statusnotifieritem`
-   - `settings: add slider for touchpad acceleration speed`
+4. Follow Conventional Commits (see `docs/commits.md`):
+   - `feat(compositor): add support for ext-workspace-v1 protocol`
+   - `fix(panel): fix tray icon pixmap alignment in statusnotifieritem`
+   - `feat(settings): add slider for touchpad acceleration speed`
 5. Submit your PR against the `main` branch.
-

@@ -35,7 +35,7 @@ pub fn main() -> Result<(), iced_sessionlock::Error> {
     info!("Starting corten-lock (Wayland ext-session-lock-v1)...");
 
     if std::env::var_os("ICED_PRESENT_MODE").is_none() {
-        // FIXME: Audit that the environment access only happens in single-threaded code.
+        // SAFETY: Called at the start of main() before Iced initializes worker threads.
         unsafe { std::env::set_var("ICED_PRESENT_MODE", "mailbox") };
     }
 
@@ -114,10 +114,18 @@ pub struct CortenLockApp {
     caret_visible: bool,
     shake_transition: Transition,
     entrance_transition: Transition,
+    unlock_transition: Option<Transition>,
     last_tick: Instant,
     last_status_poll: Instant,
     active_patina: PatinaVariant,
     language: Language,
+}
+
+pub fn unlock_dissolve_alpha(eased_progress: Option<f32>) -> f32 {
+    match eased_progress {
+        Some(p) => (1.0 - p.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        None => 1.0,
+    }
 }
 
 impl CortenLockApp {
@@ -384,17 +392,25 @@ impl CortenLockApp {
         }
     }
 
-    fn render_virtual_keyboard(&self, palette: &Palette) -> Element<'_, Message> {
+    fn render_virtual_keyboard(
+        &self,
+        palette: &Palette,
+        unlock_alpha: f32,
+    ) -> Element<'_, Message> {
         let pal = *palette;
         let v_shift = self.virtual_shift;
         let caps = self.caps_lock_on;
+        let fade_color = move |mut c: iced::Color| -> iced::Color {
+            c.a *= unlock_alpha;
+            c
+        };
 
         let make_key = move |normal: char, shifted: char| -> Element<'_, Message> {
             let ch = Self::resolve_virtual_key_char(normal, shifted, v_shift, caps);
             button(
                 text(ch.to_string())
                     .size(13.0)
-                    .color(pal.text_primary.to_iced()),
+                    .color(fade_color(pal.text_primary.to_iced())),
             )
             .width(Length::Fixed(35.0))
             .height(Length::Fixed(34.0))
@@ -403,13 +419,13 @@ impl CortenLockApp {
                     button::Status::Pressed => 0.24,
                     button::Status::Hovered => 0.16,
                     _ => 0.08,
-                };
+                } * unlock_alpha;
                 button::Style {
                     background: Some(iced::Background::Color(iced::Color::from_rgba(
                         1.0, 1.0, 1.0, bg_alpha,
                     ))),
                     border: iced::Border {
-                        color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.14),
+                        color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.14 * unlock_alpha),
                         width: 1.0,
                         radius: iced::border::Radius::from(6.0),
                     },
@@ -633,10 +649,12 @@ impl CortenLockApp {
         .on_press(Message::VirtualKeySpace);
         row4 = row4.push(space_btn);
 
+        let enter_btn_color = fade_color(pal.on_primary().to_iced());
+        let _ = enter_btn_color;
         let clear_btn = button(
             text(self.language.tr_en("Clear", "Temizle"))
                 .size(11.0)
-                .color(pal.danger.to_iced()),
+                .color(fade_color(pal.danger.to_iced())),
         )
         .width(Length::Fixed(58.0))
         .height(Length::Fixed(34.0))
@@ -645,7 +663,7 @@ impl CortenLockApp {
                 button::Status::Pressed => 0.28,
                 button::Status::Hovered => 0.20,
                 _ => 0.12,
-            };
+            } * unlock_alpha;
             button::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
                     pal.danger.r,
@@ -654,7 +672,12 @@ impl CortenLockApp {
                     alpha,
                 ))),
                 border: iced::Border {
-                    color: iced::Color::from_rgba(pal.danger.r, pal.danger.g, pal.danger.b, 0.35),
+                    color: iced::Color::from_rgba(
+                        pal.danger.r,
+                        pal.danger.g,
+                        pal.danger.b,
+                        0.35 * unlock_alpha,
+                    ),
                     width: 1.0,
                     radius: iced::border::Radius::from(6.0),
                 },
@@ -672,10 +695,18 @@ impl CortenLockApp {
         .padding([12, 16])
         .style(move |_| container::Style {
             background: Some(iced::Background::Color(iced::Color::from_rgba(
-                0.08, 0.09, 0.11, 0.95,
+                0.08,
+                0.09,
+                0.11,
+                0.95 * unlock_alpha,
             ))),
             border: iced::Border {
-                color: iced::Color::from_rgba(pal.primary.r, pal.primary.g, pal.primary.b, 0.40),
+                color: iced::Color::from_rgba(
+                    pal.primary.r,
+                    pal.primary.g,
+                    pal.primary.b,
+                    0.40 * unlock_alpha,
+                ),
                 width: 1.5,
                 radius: iced::border::Radius::from(14.0),
             },
@@ -808,6 +839,7 @@ impl MultiApplication for CortenLockApp {
                 caret_visible: true,
                 shake_transition: Transition::completed(360),
                 entrance_transition: Transition::completed(Motion::DURATION_EMPHASIZED_DECELERATE),
+                unlock_transition: None,
                 last_tick: now_inst,
                 last_status_poll: now_inst,
                 active_patina,
@@ -837,8 +869,11 @@ impl MultiApplication for CortenLockApp {
             | Event::Window(iced::window::Event::Opened { .. }) => Some(Message::IcedEvent(id, ev)),
             _ => None,
         });
-        let interval = if !self.shake_transition.is_complete() {
-            Duration::from_millis(33)
+        let interval = if self.unlock_transition.is_some()
+            || !self.shake_transition.is_complete()
+            || !self.entrance_transition.is_complete()
+        {
+            Duration::from_millis(16)
         } else {
             Duration::from_secs(1)
         };
@@ -861,6 +896,12 @@ impl MultiApplication for CortenLockApp {
                 }
                 if !self.entrance_transition.is_complete() {
                     self.entrance_transition.tick(dt_ms);
+                }
+                if let Some(ref mut tr) = self.unlock_transition {
+                    tr.tick(dt_ms);
+                    if tr.is_complete() {
+                        return Task::done(Message::Unlock);
+                    }
                 }
 
                 // Auto-dismiss power confirmation after timeout
@@ -922,12 +963,21 @@ impl MultiApplication for CortenLockApp {
             }
             Message::WallpaperReady(None) => {}
             Message::TogglePasswordReveal => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 self.show_password = !self.show_password;
             }
             Message::ToggleVirtualKeyboard => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 self.show_virtual_keyboard = !self.show_virtual_keyboard;
             }
             Message::VirtualKeyPress(ch) => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if self.auth.push_char(ch) {
                     self.auth_error_msg = None;
                     self.caret_visible = true;
@@ -937,25 +987,40 @@ impl MultiApplication for CortenLockApp {
                 }
             }
             Message::VirtualKeyBackspace => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if self.auth.pop_char() {
                     self.auth_error_msg = None;
                     self.caret_visible = true;
                 }
             }
             Message::VirtualKeyClear => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 self.auth.cancel_input();
                 self.auth_error_msg = None;
             }
             Message::VirtualKeyShift => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 self.virtual_shift = !self.virtual_shift;
             }
             Message::VirtualKeySpace => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if self.auth.push_char(' ') {
                     self.auth_error_msg = None;
                     self.caret_visible = true;
                 }
             }
             Message::SubmitPassword => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 let Some((user, pass)) = self.auth.begin_zeroized() else {
                     return Task::none();
                 };
@@ -968,8 +1033,10 @@ impl MultiApplication for CortenLockApp {
                 if success {
                     self.auth_error_msg = None;
                     corten_services::acoustic::play(corten_services::acoustic::AcousticCue::Unlock);
-                    info!("Authentication successful, unlocking Corten session!");
-                    return Task::done(Message::Unlock);
+                    info!("Authentication successful, starting smooth dissolve to desktop!");
+                    self.unlock_transition = Some(Transition::new(220));
+                    self.last_tick = Instant::now();
+                    return Task::none();
                 } else {
                     let attempts = self.auth.failed_attempts();
                     self.auth_error_msg = Some(match outcome {
@@ -1052,6 +1119,9 @@ impl MultiApplication for CortenLockApp {
                 );
             }
             Message::RequestPowerAction(action) => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if action.requires_confirmation() {
                     self.pending_power_confirm = Some((action, Instant::now()));
                 } else {
@@ -1062,6 +1132,9 @@ impl MultiApplication for CortenLockApp {
                 }
             }
             Message::ConfirmPowerAction => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if let Some((action, _)) = self.pending_power_confirm.take() {
                     let _ = std::process::Command::new("systemctl")
                         .arg(action.systemctl_arg())
@@ -1086,6 +1159,9 @@ impl MultiApplication for CortenLockApp {
                     ..
                 }),
             ) => {
+                if self.unlock_transition.is_some() {
+                    return Task::none();
+                }
                 if modifiers.control() {
                     match modified_key {
                         iced::keyboard::Key::Character(ref sm)
@@ -1168,15 +1244,17 @@ impl MultiApplication for CortenLockApp {
     fn view(&self, window: iced::window::Id) -> Element<'_, Self::Message> {
         let palette = Palette::for_mode(ThemeMode::Dark).with_patina(self.active_patina);
         let is_primary = self.primary_window.is_none_or(|id| id == window);
+        let unlock_alpha =
+            unlock_dissolve_alpha(self.unlock_transition.as_ref().map(|t| t.eased()));
 
         // ==================== TOP: CLOCK & DATE ====================
         let clock = text(&self.current_time)
             .size(80.0)
-            .color(iced::Color::from_rgb(0.96, 0.97, 0.98));
+            .color(iced::Color::from_rgba(0.96, 0.97, 0.98, unlock_alpha));
 
         let date = text(&self.current_date)
             .size(19.0)
-            .color(iced::Color::from_rgb(0.82, 0.84, 0.88));
+            .color(iced::Color::from_rgba(0.82, 0.84, 0.88, unlock_alpha));
 
         let time_section = iced::widget::column![clock, date]
             .spacing(4)
@@ -1189,9 +1267,12 @@ impl MultiApplication for CortenLockApp {
                 .height(Length::Fill)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
-                .style(|_| container::Style {
+                .style(move |_| container::Style {
                     background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        0.05, 0.06, 0.08, 0.70,
+                        0.05,
+                        0.06,
+                        0.08,
+                        0.70 * unlock_alpha,
                     ))),
                     ..Default::default()
                 });
@@ -1199,6 +1280,7 @@ impl MultiApplication for CortenLockApp {
                 let bg_img = image(handle.clone())
                     .width(Length::Fill)
                     .height(Length::Fill)
+                    .opacity(unlock_alpha)
                     .content_fit(iced::ContentFit::Cover);
                 stack![bg_img, secondary_overlay].into()
             } else {
@@ -1207,11 +1289,17 @@ impl MultiApplication for CortenLockApp {
         }
 
         // ==================== CENTER CARD: AVATAR & CREDENTIALS ====================
+        let is_unlocking = self.unlock_transition.is_some();
+        let fade_color = move |mut c: iced::Color| -> iced::Color {
+            c.a *= unlock_alpha;
+            c
+        };
         let avatar_content: Element<'_, Self::Message> =
             if let Some(ref handle) = self.avatar_handle {
                 image(handle.clone())
                     .width(Length::Fixed(68.0))
                     .height(Length::Fixed(68.0))
+                    .opacity(unlock_alpha)
                     .content_fit(iced::ContentFit::Cover)
                     .into()
             } else {
@@ -1224,7 +1312,7 @@ impl MultiApplication for CortenLockApp {
                     .to_uppercase();
                 text(initial_char.to_string())
                     .size(32.0)
-                    .color(palette.primary.to_iced())
+                    .color(fade_color(palette.primary.to_iced()))
                     .into()
             };
 
@@ -1232,9 +1320,9 @@ impl MultiApplication for CortenLockApp {
             .center_x(Length::Fixed(72.0))
             .center_y(Length::Fixed(72.0))
             .style(move |_| container::Style {
-                background: Some(iced::Background::Color(
+                background: Some(iced::Background::Color(fade_color(
                     palette.primary_container().to_iced(),
-                )),
+                ))),
                 border: iced::Border {
                     color: iced::Color::TRANSPARENT,
                     width: 0.0,
@@ -1249,29 +1337,33 @@ impl MultiApplication for CortenLockApp {
             self.auth.username()
         ))
         .size(17.0)
-        .color(palette.text_primary.to_iced());
+        .color(fade_color(palette.text_primary.to_iced()));
 
         let formatted_pass = Self::format_password_display(self.auth.secret(), self.show_password);
-        let caret = if !self.auth.is_pending() && self.caret_visible {
+        let caret = if !is_unlocking && !self.auth.is_pending() && self.caret_visible {
             "|"
         } else {
             ""
         };
-        let pass_display = if formatted_pass.is_empty() {
+        let pass_display = if is_unlocking {
+            text(self.language.tr_en("Verified", "Doğrulandı"))
+                .size(14.0)
+                .color(fade_color(palette.primary.to_iced()))
+        } else if formatted_pass.is_empty() {
             text(format!(
                 "{}{caret}",
                 self.language.tr_en("Enter password…", "Parola girin…")
             ))
             .size(14.0)
-            .color(palette.text_muted.to_iced())
+            .color(fade_color(palette.text_muted.to_iced()))
         } else if self.show_password {
             text(format!("{formatted_pass}{caret}"))
                 .size(15.0)
-                .color(palette.text_primary.to_iced())
+                .color(fade_color(palette.text_primary.to_iced()))
         } else {
             text(format!("{formatted_pass}{caret}"))
                 .size(13.0)
-                .color(palette.text_primary.to_iced())
+                .color(fade_color(palette.text_primary.to_iced()))
         };
 
         let eye_icon = if self.show_password {
@@ -1284,11 +1376,11 @@ impl MultiApplication for CortenLockApp {
             text(eye_icon)
                 .font(LUCIDE_FONT)
                 .size(14.0)
-                .color(if show_pw {
+                .color(fade_color(if show_pw {
                     palette.primary.to_iced()
                 } else {
                     palette.text_muted.to_iced()
-                }),
+                })),
         )
         .padding([6, 8])
         .style(move |_, status| {
@@ -1313,13 +1405,16 @@ impl MultiApplication for CortenLockApp {
         .on_press(Message::TogglePasswordReveal);
 
         let vkbd_open = self.show_virtual_keyboard;
-        let kbd_btn = button(text(Icon::KEYBOARD).font(LUCIDE_FONT).size(15.0).color(
-            if vkbd_open {
-                palette.primary.to_iced()
-            } else {
-                palette.text_muted.to_iced()
-            },
-        ))
+        let kbd_btn = button(
+            text(Icon::KEYBOARD)
+                .font(LUCIDE_FONT)
+                .size(15.0)
+                .color(fade_color(if vkbd_open {
+                    palette.primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                })),
+        )
         .padding([6, 8])
         .style(move |_, status| {
             let bg = match status {
@@ -1343,7 +1438,9 @@ impl MultiApplication for CortenLockApp {
         .on_press(Message::ToggleVirtualKeyboard);
 
         let is_pending = self.auth.is_pending();
-        let submit_icon = if is_pending {
+        let submit_icon = if is_unlocking {
+            Icon::LOCK
+        } else if is_pending {
             Icon::CLOCK
         } else {
             Icon::CHEVRON_RIGHT
@@ -1352,7 +1449,7 @@ impl MultiApplication for CortenLockApp {
             text(submit_icon)
                 .font(LUCIDE_FONT)
                 .size(16.0)
-                .color(palette.on_primary().to_iced()),
+                .color(fade_color(palette.on_primary().to_iced())),
         )
         .padding([8, 12])
         .style(move |_, status| {
@@ -1364,7 +1461,7 @@ impl MultiApplication for CortenLockApp {
                     button::Status::Hovered => 0.90,
                     _ => 1.0,
                 }
-            };
+            } * unlock_alpha;
             button::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
                     palette.primary.r,
@@ -1397,12 +1494,12 @@ impl MultiApplication for CortenLockApp {
         .width(Length::Fixed(350.0))
         .padding(4)
         .style(move |_| container::Style {
-            background: Some(iced::Background::Color(
+            background: Some(iced::Background::Color(fade_color(
                 palette.surface_container_high().to_iced(),
-            )),
+            ))),
             border: iced::Border {
                 color: if self.auth.has_failed() {
-                    palette.danger.to_iced()
+                    fade_color(palette.danger.to_iced())
                 } else {
                     iced::Color::TRANSPARENT
                 },
@@ -1425,7 +1522,12 @@ impl MultiApplication for CortenLockApp {
             left: (14.0 + shake_offset).max(0.0),
         });
 
-        let status_feedback: Element<'_, Self::Message> = if self.auth.is_pending() {
+        let status_feedback: Element<'_, Self::Message> = if is_unlocking {
+            text(self.language.tr_en("Unlocking…", "Kilit açılıyor…"))
+                .size(13.0)
+                .color(fade_color(palette.primary.to_iced()))
+                .into()
+        } else if self.auth.is_pending() {
             text(self.language.tr_en("Authenticating…", "Doğrulanıyor…"))
                 .size(13.0)
                 .color(palette.text_muted.to_iced())
@@ -1479,21 +1581,22 @@ impl MultiApplication for CortenLockApp {
                 text(Icon::LOCK)
                     .font(LUCIDE_FONT)
                     .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                    .color(fade_color(palette.text_muted.to_iced())),
                 text(
                     self.language
                         .tr_en("PAM Session Lock Active", "PAM Oturum Kilidi Aktif")
                 )
                 .size(11.0)
-                .color(palette.text_muted.to_iced()),
+                .color(fade_color(palette.text_muted.to_iced())),
             ]
             .spacing(5)
             .align_y(Alignment::Center)
             .into()
         };
 
-        // Smooth M3 emphasized-decelerate entrance slide-up offset
-        let entrance_offset: f32 = (1.0 - self.entrance_transition.emphasized_decelerate()) * 22.0;
+        // Smooth M3 emphasized-decelerate entrance + exit slide/dissolve
+        let entrance_offset: f32 = (1.0 - self.entrance_transition.emphasized_decelerate()) * 22.0
+            + (1.0 - unlock_alpha) * 14.0;
 
         let center_card = container(
             container(
@@ -1503,7 +1606,15 @@ impl MultiApplication for CortenLockApp {
             )
             .padding([28, 36])
             .width(Length::Fixed(396.0))
-            .style(move |_| acrylic_glass_style(palette, 24.0)),
+            .style(move |_| {
+                let mut st = acrylic_glass_style(palette, 24.0);
+                if let Some(iced::Background::Color(mut bg)) = st.background {
+                    bg.a *= unlock_alpha;
+                    st.background = Some(iced::Background::Color(bg));
+                }
+                st.border.color.a *= unlock_alpha;
+                st
+            }),
         )
         .padding(Padding {
             top: entrance_offset.max(0.0),
@@ -1545,39 +1656,80 @@ impl MultiApplication for CortenLockApp {
             };
 
             let prev_btn = button(
-                text(Icon::SKIP_BACK)
-                    .font(LUCIDE_FONT)
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                container(
+                    text(Icon::SKIP_BACK)
+                        .font(LUCIDE_FONT)
+                        .size(13.0)
+                        .color(fade_color(palette.text_primary.to_iced())),
+                )
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(28.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
             )
-            .padding([4, 6])
+            .padding(0)
             .style(media_btn_style)
             .on_press(Message::LockMediaPrevious(bus_prev));
 
             let play_btn = button(
-                text(play_icon)
-                    .font(LUCIDE_FONT)
-                    .size(14.0)
-                    .color(palette.primary.to_iced()),
+                container(
+                    text(play_icon)
+                        .font(LUCIDE_FONT)
+                        .size(14.0)
+                        .color(fade_color(palette.primary.to_iced())),
+                )
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(28.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
             )
-            .padding([4, 6])
-            .style(media_btn_style)
+            .padding(0)
+            .style(move |_, status| button::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    palette.primary.r,
+                    palette.primary.g,
+                    palette.primary.b,
+                    match status {
+                        button::Status::Hovered => 0.28,
+                        button::Status::Pressed => 0.36,
+                        _ => 0.16,
+                    } * unlock_alpha,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.32 * unlock_alpha,
+                    ),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(7.0),
+                },
+                ..Default::default()
+            })
             .on_press(Message::LockMediaPlayPause(bus));
 
             let next_btn = button(
-                text(Icon::SKIP_FORWARD)
-                    .font(LUCIDE_FONT)
-                    .size(13.0)
-                    .color(palette.text_primary.to_iced()),
+                container(
+                    text(Icon::SKIP_FORWARD)
+                        .font(LUCIDE_FONT)
+                        .size(13.0)
+                        .color(fade_color(palette.text_primary.to_iced())),
+                )
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(28.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
             )
-            .padding([4, 6])
+            .padding(0)
             .style(media_btn_style)
             .on_press(Message::LockMediaNext(bus_next));
 
             let mut info_col = iced::widget::column![
                 text(title_display)
                     .size(12.0)
-                    .color(palette.text_primary.to_iced())
+                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                    .color(fade_color(palette.text_primary.to_iced()))
             ];
 
             if !player.artist.is_empty() {
@@ -1589,33 +1741,63 @@ impl MultiApplication for CortenLockApp {
                 info_col = info_col.push(
                     text(artist_display)
                         .size(10.0)
-                        .color(palette.text_muted.to_iced()),
+                        .color(fade_color(palette.text_muted.to_iced())),
                 );
             }
 
+            let music_badge = container(
+                text(Icon::MUSIC)
+                    .font(LUCIDE_FONT)
+                    .size(14.0)
+                    .color(fade_color(palette.primary.to_iced())),
+            )
+            .width(Length::Fixed(30.0))
+            .height(Length::Fixed(30.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    palette.primary.r,
+                    palette.primary.g,
+                    palette.primary.b,
+                    0.14 * unlock_alpha,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.30 * unlock_alpha,
+                    ),
+                    width: 1.0,
+                    radius: iced::border::Radius::from(Radius::SM),
+                },
+                ..Default::default()
+            });
+
             container(
                 row![
-                    text(Icon::MUSIC)
-                        .font(LUCIDE_FONT)
-                        .size(15.0)
-                        .color(palette.primary.to_iced()),
+                    music_badge,
                     info_col.spacing(2),
                     row![prev_btn, play_btn, next_btn]
-                        .spacing(2)
+                        .spacing(4)
                         .align_y(Alignment::Center),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
-            .padding([6, 14])
+            .padding([8, 14])
             .style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
-                    0.09, 0.10, 0.12, 0.85,
+                    0.09,
+                    0.10,
+                    0.12,
+                    0.85 * unlock_alpha,
                 ))),
                 border: iced::Border {
-                    color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12),
+                    color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10 * unlock_alpha),
                     width: 1.0,
-                    radius: iced::border::Radius::from(14.0),
+                    radius: iced::border::Radius::from(12.0),
                 },
                 ..Default::default()
             })
@@ -1631,12 +1813,15 @@ impl MultiApplication for CortenLockApp {
             container(
                 text(&self.keyboard_layout)
                     .size(11.0)
-                    .color(palette.text_muted.to_iced()),
+                    .color(fade_color(palette.text_muted.to_iced())),
             )
             .padding([2, 6])
             .style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
-                    1.0, 1.0, 1.0, 0.08,
+                    1.0,
+                    1.0,
+                    1.0,
+                    0.08 * unlock_alpha,
                 ))),
                 border: iced::Border {
                     radius: iced::border::Radius::from(5.0),
@@ -1648,13 +1833,13 @@ impl MultiApplication for CortenLockApp {
 
         // Battery with charging bolt & low-battery alert
         if let Some((cap, charging)) = self.battery_info {
-            let bat_color = if charging {
+            let bat_color = fade_color(if charging {
                 palette.primary.to_iced()
             } else if cap <= 20 {
                 palette.danger.to_iced()
             } else {
                 palette.text_primary.to_iced()
-            };
+            });
             let mut bat_row = row![
                 text(Icon::BATTERY)
                     .font(LUCIDE_FONT)
@@ -1668,7 +1853,7 @@ impl MultiApplication for CortenLockApp {
                     text(Icon::ZAP)
                         .font(LUCIDE_FONT)
                         .size(12.0)
-                        .color(palette.warning.to_iced()),
+                        .color(fade_color(palette.warning.to_iced())),
                 );
             }
             bat_row = bat_row.push(text(format!("%{cap}")).size(12.0).color(bat_color));
@@ -1677,9 +1862,12 @@ impl MultiApplication for CortenLockApp {
 
         // Network state (Wi-Fi / Ethernet / Offline)
         let (net_icon, net_color) = match self.network_state {
-            NetworkState::Wifi => (Icon::WIFI, palette.text_primary.to_iced()),
-            NetworkState::Ethernet => (Icon::GLOBE, palette.text_primary.to_iced()),
-            NetworkState::Offline => (Icon::GLOBE, iced::Color::from_rgba(0.6, 0.6, 0.65, 0.40)),
+            NetworkState::Wifi => (Icon::WIFI, fade_color(palette.text_primary.to_iced())),
+            NetworkState::Ethernet => (Icon::GLOBE, fade_color(palette.text_primary.to_iced())),
+            NetworkState::Offline => (
+                Icon::GLOBE,
+                iced::Color::from_rgba(0.6, 0.6, 0.65, 0.40 * unlock_alpha),
+            ),
         };
         status_row = status_row.push(text(net_icon).font(LUCIDE_FONT).size(15.0).color(net_color));
 
@@ -1688,7 +1876,7 @@ impl MultiApplication for CortenLockApp {
             let confirm_btn = button(
                 text(self.language.tr_en("Yes", "Evet"))
                     .size(12.0)
-                    .color(palette.on_primary().to_iced()),
+                    .color(fade_color(palette.on_primary().to_iced())),
             )
             .padding([4, 10])
             .style(move |_, status| {
@@ -1696,7 +1884,7 @@ impl MultiApplication for CortenLockApp {
                     0.88
                 } else {
                     1.0
-                };
+                } * unlock_alpha;
                 button::Style {
                     background: Some(iced::Background::Color(iced::Color::from_rgba(
                         palette.danger.r,
@@ -1716,19 +1904,19 @@ impl MultiApplication for CortenLockApp {
             let cancel_btn = button(
                 text(self.language.tr_en("Cancel", "İptal"))
                     .size(12.0)
-                    .color(palette.text_primary.to_iced()),
+                    .color(fade_color(palette.text_primary.to_iced())),
             )
             .padding([4, 8])
-            .style(|_, status| button::Style {
+            .style(move |_, status| button::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
                     1.0,
                     1.0,
                     1.0,
-                    if matches!(status, button::Status::Hovered) {
+                    (if matches!(status, button::Status::Hovered) {
                         0.18
                     } else {
                         0.10
-                    },
+                    }) * unlock_alpha,
                 ))),
                 border: iced::Border {
                     radius: iced::border::Radius::from(6.0),
@@ -1742,7 +1930,7 @@ impl MultiApplication for CortenLockApp {
                 row![
                     text(action.confirm_prompt(self.language))
                         .size(12.0)
-                        .color(palette.warning.to_iced()),
+                        .color(fade_color(palette.warning.to_iced())),
                     confirm_btn,
                     cancel_btn,
                 ]
@@ -1750,13 +1938,13 @@ impl MultiApplication for CortenLockApp {
                 .align_y(Alignment::Center),
             );
         } else {
-            let icon_btn_style = |_: &iced::Theme, status: button::Status| button::Style {
+            let icon_btn_style = move |_: &iced::Theme, status: button::Status| button::Style {
                 background: match status {
                     button::Status::Hovered => Some(iced::Background::Color(
-                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12),
+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12 * unlock_alpha),
                     )),
                     button::Status::Pressed => Some(iced::Background::Color(
-                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.20),
+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.20 * unlock_alpha),
                     )),
                     _ => None,
                 },
@@ -1771,7 +1959,7 @@ impl MultiApplication for CortenLockApp {
                 text(Icon::MOON)
                     .font(LUCIDE_FONT)
                     .size(15.0)
-                    .color(palette.text_muted.to_iced()),
+                    .color(fade_color(palette.text_muted.to_iced())),
             )
             .padding([5, 7])
             .style(icon_btn_style)
@@ -1781,7 +1969,7 @@ impl MultiApplication for CortenLockApp {
                 text(Icon::REFRESH)
                     .font(LUCIDE_FONT)
                     .size(15.0)
-                    .color(palette.text_muted.to_iced()),
+                    .color(fade_color(palette.text_muted.to_iced())),
             )
             .padding([5, 7])
             .style(icon_btn_style)
@@ -1791,7 +1979,7 @@ impl MultiApplication for CortenLockApp {
                 text(Icon::POWER)
                     .font(LUCIDE_FONT)
                     .size(15.0)
-                    .color(palette.danger.to_iced()),
+                    .color(fade_color(palette.danger.to_iced())),
             )
             .padding([5, 7])
             .style(icon_btn_style)
@@ -1808,10 +1996,13 @@ impl MultiApplication for CortenLockApp {
                 .padding([8, 16])
                 .style(move |_| container::Style {
                     background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        0.09, 0.10, 0.12, 0.85,
+                        0.09,
+                        0.10,
+                        0.12,
+                        0.85 * unlock_alpha,
                     ))),
                     border: iced::Border {
-                        color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                        color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10 * unlock_alpha),
                         width: 1.0,
                         radius: iced::border::Radius::from(12.0),
                     },
@@ -1835,7 +2026,7 @@ impl MultiApplication for CortenLockApp {
         ];
 
         if self.show_virtual_keyboard {
-            main_items.push(self.render_virtual_keyboard(&palette));
+            main_items.push(self.render_virtual_keyboard(&palette, unlock_alpha));
         }
 
         main_items.push(iced::widget::vertical_space().into());
@@ -1852,9 +2043,12 @@ impl MultiApplication for CortenLockApp {
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill)
-            .style(|_| container::Style {
+            .style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgba(
-                    0.05, 0.06, 0.08, 0.65,
+                    0.05,
+                    0.06,
+                    0.08,
+                    0.65 * unlock_alpha,
                 ))),
                 ..Default::default()
             });
@@ -1863,6 +2057,7 @@ impl MultiApplication for CortenLockApp {
             let bg_img = image(handle.clone())
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .opacity(unlock_alpha)
                 .content_fit(iced::ContentFit::Cover);
 
             stack![bg_img, ui_overlay].into()
@@ -1978,5 +2173,16 @@ mod tests {
     #[test]
     fn test_resolve_source_wallpaper_non_panicking() {
         let _ = CortenLockApp::resolve_source_wallpaper();
+    }
+
+    #[test]
+    fn test_unlock_dissolve_alpha_eases_from_one_to_zero() {
+        assert!((unlock_dissolve_alpha(None) - 1.0).abs() < 1e-4);
+        assert!((unlock_dissolve_alpha(Some(0.0)) - 1.0).abs() < 1e-4);
+        let mut tr = Transition::new(220);
+        tr.tick(110);
+        let mid = unlock_dissolve_alpha(Some(tr.eased()));
+        assert!(mid > 0.0 && mid < 0.5);
+        assert!((unlock_dissolve_alpha(Some(1.0)) - 0.0).abs() < 1e-4);
     }
 }

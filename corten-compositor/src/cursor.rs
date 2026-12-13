@@ -15,6 +15,7 @@ pub struct LoadedCursor {
 }
 
 pub struct CursorThemeManager {
+    theme_name: String,
     theme: CursorTheme,
     target_size: u32,
     cache: HashMap<CursorIcon, Option<Arc<LoadedCursor>>>,
@@ -66,17 +67,28 @@ impl Default for CursorThemeManager {
     }
 }
 
+fn resolve_cursor_theme_name(requested: &str) -> String {
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() && trimmed != "auto" {
+        return trimmed.to_string();
+    }
+    if let Ok(env_theme) = std::env::var("XCURSOR_THEME")
+        && !env_theme.trim().is_empty()
+    {
+        return env_theme;
+    }
+    if std::path::Path::new("/usr/share/icons/breeze_cursors").exists() {
+        "breeze_cursors".into()
+    } else if std::path::Path::new("/usr/share/icons/Adwaita").exists() {
+        "Adwaita".into()
+    } else {
+        "default".into()
+    }
+}
+
 impl CursorThemeManager {
     pub fn new() -> Self {
-        let theme_name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| {
-            if std::path::Path::new("/usr/share/icons/breeze_cursors").exists() {
-                "breeze_cursors".into()
-            } else if std::path::Path::new("/usr/share/icons/Adwaita").exists() {
-                "Adwaita".into()
-            } else {
-                "default".into()
-            }
-        });
+        let theme_name = resolve_cursor_theme_name("auto");
         info!("CursorThemeManager: Loading XCursor theme '{}'", theme_name);
         let theme = CursorTheme::load(&theme_name);
         let target_size = std::env::var("XCURSOR_SIZE")
@@ -85,9 +97,23 @@ impl CursorThemeManager {
             .unwrap_or(24);
 
         Self {
+            theme_name,
             theme,
             target_size,
             cache: HashMap::new(),
+        }
+    }
+
+    pub fn set_theme(&mut self, requested: &str) {
+        let resolved = resolve_cursor_theme_name(requested);
+        if self.theme_name != resolved {
+            info!(
+                "CursorThemeManager: Switching XCursor theme '{}' -> '{}'",
+                self.theme_name, resolved
+            );
+            self.theme_name = resolved.clone();
+            self.theme = CursorTheme::load(&resolved);
+            self.cache.clear();
         }
     }
 

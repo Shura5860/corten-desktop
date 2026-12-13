@@ -1,6 +1,6 @@
 [Unit]
 Description=Corten AURA-CORE Native Rust AI Agent & D-Bus Service
-Documentation=https://github.com/corten-desktop/corten-core
+Documentation=https://github.com/Shura5860/corten-desktop
 PartOf=graphical-session.target
 After=graphical-session.target
 

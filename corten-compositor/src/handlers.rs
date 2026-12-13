@@ -57,6 +57,7 @@ use crate::state::CortenCompositor;
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 }
 
 impl ClientData for ClientState {
@@ -173,6 +174,17 @@ impl CompositorHandler for CortenCompositor {
         }
         let mut metadata_changed = false;
         for win in &matched_windows {
+            let restored = self.apply_restored_session_for_window(win);
+            if restored {
+                metadata_changed = true;
+            }
+            if !restored && self.layout.floating_geometry(win).is_some() {
+                let usable = self.usable_area_for_window(win);
+                if let Some(recalled) = self.recall_app_geometry_for_window(win, usable) {
+                    self.layout.set_floating_geometry(win, recalled);
+                    crate::layout::configure_window_geometry(win, recalled);
+                }
+            }
             if let Some(toplevel) = win.toplevel()
                 && !crate::layout::toplevel_initial_configure_sent(toplevel)
             {
@@ -197,6 +209,7 @@ impl CompositorHandler for CortenCompositor {
         });
         if metadata_changed {
             self.sync_foreign_toplevels();
+            self.maybe_autosave_window_session();
             self.sync_ipc_snapshot();
         }
 
@@ -331,7 +344,8 @@ impl XdgShellHandler for CortenCompositor {
 
         // Determine smart initial geometry so the window never starts with a 0x0 buffer or overlaps
         let initial_rect = if is_floating {
-            let geo = self.layout.floating_geometry(&window);
+            let recalled = self.recall_app_geometry_for_window(&window, usable_area);
+            let geo = recalled.or_else(|| self.layout.floating_geometry(&window));
             let rect = geo.unwrap_or_else(|| {
                 let existing = self.layout.floating_windows();
                 let count = existing.len();
@@ -416,6 +430,7 @@ impl XdgShellHandler for CortenCompositor {
             .cloned();
 
         if let Some(window) = to_remove {
+            self.remember_window_geometry_for_window(&window);
             self.clear_window_grabs(&window);
             self.remove_window_from_all_outputs(&window);
             if let Some(new_active) = self.layout.active_window().cloned()
@@ -805,6 +820,7 @@ impl SessionLockHandler for CortenCompositor {
         info!("Compositor: ext-session-lock request received");
         self.pending_lock = Some(confirmation);
         self.session_locked = true;
+        self.sync_ipc_snapshot();
     }
 
     fn unlock(&mut self) {
@@ -812,6 +828,7 @@ impl SessionLockHandler for CortenCompositor {
         self.session_locked = false;
         self.pending_lock = None;
         self.lock_surfaces.clear();
+        self.sync_ipc_snapshot();
 
         // Restore keyboard focus to the currently active window on unlock.
         let target_surface = self
@@ -1327,6 +1344,77 @@ impl XWaylandKeyboardGrabHandler for CortenCompositor {
     }
 }
 
+impl smithay::wayland::security_context::SecurityContextHandler for CortenCompositor {
+    fn context_created(
+        &mut self,
+        source: smithay::wayland::security_context::SecurityContextListenerSource,
+        context: smithay::wayland::security_context::SecurityContext,
+    ) {
+        info!(
+            app_id = ?context.app_id,
+            sandbox_engine = ?context.sandbox_engine,
+            "Compositor: wp_security_context_v1 context created"
+        );
+        if let Some(ref handle) = self.loop_handle {
+            let mut dh = self.display_handle.clone();
+            let ctx = context.clone();
+            if let Err(err) = handle.insert_source(source, move |stream, _, _state| {
+                let client_data = std::sync::Arc::new(ClientState {
+                    compositor_state: CompositorClientState::default(),
+                    security_context: Some(ctx.clone()),
+                });
+                if let Err(insert_err) = dh.insert_client(stream, client_data) {
+                    tracing::warn!(?insert_err, "Failed to insert sandboxed Wayland client");
+                }
+            }) {
+                tracing::warn!(?err, "Failed to register SecurityContextListenerSource");
+            }
+        }
+    }
+}
+
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for CortenCompositor {
+    fn modal_changed(&mut self, toplevel: ToplevelSurface, is_modal: bool) {
+        let wl = toplevel.wl_surface();
+        if let Some(win) = self
+            .layout
+            .windows()
+            .iter()
+            .chain(self.layout.floating_windows().iter())
+            .find(|w| crate::layout::window_wl_surface(w).as_ref() == Some(wl))
+            .cloned()
+        {
+            if is_modal {
+                let usable = self.usable_area_for_window(&win);
+                let size = win.geometry().size;
+                let w = size.w.clamp(320, usable.size.w.max(320));
+                let h = size.h.clamp(200, usable.size.h.max(200));
+                let rect = Rectangle::new(
+                    Point::from((
+                        usable.loc.x + (usable.size.w - w) / 2,
+                        usable.loc.y + (usable.size.h - h) / 2,
+                    )),
+                    Size::from((w, h)),
+                );
+                self.layout.set_floating_geometry(&win, rect);
+                crate::layout::configure_window_geometry(&win, rect);
+                self.sync_ipc_snapshot();
+            }
+            info!(
+                modal = is_modal,
+                "Compositor: xdg-dialog-v1 modal state changed"
+            );
+        }
+    }
+}
+
+impl smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler for CortenCompositor {}
+
+smithay::delegate_security_context!(CortenCompositor);
+smithay::delegate_xdg_dialog!(CortenCompositor);
+smithay::delegate_xdg_toplevel_icon!(CortenCompositor);
+smithay::delegate_fifo!(CortenCompositor);
+smithay::delegate_commit_timing!(CortenCompositor);
 smithay::delegate_xwayland_keyboard_grab!(CortenCompositor);
 smithay::delegate_drm_syncobj!(CortenCompositor);
 smithay::delegate_idle_notify!(CortenCompositor);

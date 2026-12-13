@@ -49,7 +49,7 @@ use crate::state::CortenCompositor;
 use crate::{
     CompositorConfig, CustomRenderElement, apply_display_settings, binding_matches, draw_glow_ring,
     draw_semantic_cursor, draw_window_titlebar, secondary_display_settings,
-    secondary_output_location, send_frames_surface_tree,
+    secondary_output_location_with_geometry, send_frames_surface_tree,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,24 +215,59 @@ fn configured_drm_mode(
     specification: &str,
     modes: &[smithay::reexports::drm::control::Mode],
 ) -> Option<smithay::reexports::drm::control::Mode> {
-    let (size, refresh) = specification.split_once('@')?;
-    let (width, height) = size.split_once('x')?;
-    let width = width.parse::<u16>().ok()?;
-    let height = height.parse::<u16>().ok()?;
-    let refresh = refresh
-        .strip_suffix("Hz")
-        .unwrap_or(refresh)
-        .parse::<f64>()
-        .ok()?;
-    modes
-        .iter()
-        .find(|mode| {
-            let (mode_width, mode_height) = mode.size();
-            mode_width == width
-                && mode_height == height
-                && (f64::from(mode.vrefresh()) - refresh).abs() < 0.5
-        })
-        .cloned()
+    let spec = specification.trim();
+    if spec.is_empty() || spec.eq_ignore_ascii_case("auto") {
+        return None;
+    }
+
+    let (size_part, refresh_opt) = if let Some((size, refresh)) = spec.split_once('@') {
+        let r = refresh.trim();
+        let r_num = r
+            .strip_suffix("Hz")
+            .or_else(|| r.strip_suffix("hz"))
+            .or_else(|| r.strip_suffix("HZ"))
+            .unwrap_or(r)
+            .trim()
+            .parse::<f64>()
+            .ok()?;
+        (size.trim(), Some(r_num))
+    } else {
+        (spec, None)
+    };
+
+    let (w_str, h_str) = size_part
+        .split_once('x')
+        .or_else(|| size_part.split_once('X'))?;
+    let width = w_str.trim().parse::<u16>().ok()?;
+    let height = h_str.trim().parse::<u16>().ok()?;
+
+    let matched = match refresh_opt {
+        Some(refresh) => modes
+            .iter()
+            .filter(|mode| {
+                let (mw, mh) = mode.size();
+                mw == width && mh == height && (f64::from(mode.vrefresh()) - refresh).abs() <= 1.5
+            })
+            .min_by(|a, b| {
+                let da = (f64::from(a.vrefresh()) - refresh).abs();
+                let db = (f64::from(b.vrefresh()) - refresh).abs();
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .cloned(),
+        None => modes
+            .iter()
+            .filter(|mode| {
+                let (mw, mh) = mode.size();
+                mw == width && mh == height
+            })
+            .max_by_key(|mode| mode.vrefresh())
+            .cloned(),
+    };
+
+    if matched.is_none() {
+        tracing::warn!("DRM mode '{}' is not supported by primary output", spec);
+    }
+    matched
 }
 
 fn spawn_first_terminal() -> std::io::Result<()> {
@@ -374,7 +409,34 @@ fn build_secondary_scene(
             for layer_surface in layer_map.layers_on(layer) {
                 let loc = layer_map
                     .layer_geometry(layer_surface)
-                    .map(|geometry| geometry.loc.to_physical_precise_round(fractional_scale))
+                    .map(|geometry| {
+                        let cached = layer_surface.cached_state();
+                        let bbox = layer_surface.bbox();
+                        let mut logical_loc = geometry.loc;
+                        if bbox.size.w > 0
+                            && bbox.size.w != geometry.size.w
+                            && cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::RIGHT)
+                            && !cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::LEFT)
+                        {
+                            logical_loc.x = geometry.loc.x + geometry.size.w - bbox.size.w;
+                        }
+                        if bbox.size.h > 0
+                            && bbox.size.h != geometry.size.h
+                            && cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM)
+                            && !cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::TOP)
+                        {
+                            logical_loc.y = geometry.loc.y + geometry.size.h - bbox.size.h;
+                        }
+                        logical_loc.to_physical_precise_round(fractional_scale)
+                    })
                     .unwrap_or_else(|| (0, 0).into());
                 let surfaces: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
                     render_elements_from_surface_tree(
@@ -454,6 +516,7 @@ fn build_secondary_scene(
                 &tabs,
                 None,
                 false,
+                "hidden",
             );
         }
 
@@ -489,7 +552,34 @@ fn build_secondary_scene(
             for layer_surface in layer_map.layers_on(layer) {
                 let loc = layer_map
                     .layer_geometry(layer_surface)
-                    .map(|geometry| geometry.loc.to_physical_precise_round(fractional_scale))
+                    .map(|geometry| {
+                        let cached = layer_surface.cached_state();
+                        let bbox = layer_surface.bbox();
+                        let mut logical_loc = geometry.loc;
+                        if bbox.size.w > 0
+                            && bbox.size.w != geometry.size.w
+                            && cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::RIGHT)
+                            && !cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::LEFT)
+                        {
+                            logical_loc.x = geometry.loc.x + geometry.size.w - bbox.size.w;
+                        }
+                        if bbox.size.h > 0
+                            && bbox.size.h != geometry.size.h
+                            && cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM)
+                            && !cached
+                                .anchor
+                                .contains(smithay::wayland::shell::wlr_layer::Anchor::TOP)
+                        {
+                            logical_loc.y = geometry.loc.y + geometry.size.h - bbox.size.h;
+                        }
+                        logical_loc.to_physical_precise_round(fractional_scale)
+                    })
                     .unwrap_or_else(|| (0, 0).into());
                 let surfaces: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
                     render_elements_from_surface_tree(
@@ -534,7 +624,11 @@ where
 {
     let mut frame = AxisFrame::new((event.time_usec() / 1000) as u32).source(source);
     for axis in [Axis::Horizontal, Axis::Vertical] {
-        let mut amount = event.scroll_value(axis.into());
+        let li_axis = axis.into();
+        if !event.has_axis(li_axis) {
+            continue;
+        }
+        let mut amount = event.scroll_value(li_axis);
         if natural_scrolling {
             amount = -amount;
         }
@@ -898,9 +992,9 @@ pub fn run_drm(
     }
 
     let (conn_info, conn_handle, preferred_mode) = connected_monitors.remove(0);
-    let screen_w = preferred_mode.size().0 as i32;
-    let screen_h = preferred_mode.size().1 as i32;
-    let initial_size = Size::from((screen_w, screen_h));
+    let mut screen_w = preferred_mode.size().0 as i32;
+    let mut screen_h = preferred_mode.size().1 as i32;
+    let mut initial_size = Size::from((screen_w, screen_h));
     info!(
         "Selected PRIMARY DRM Output ({:?}): Mode {}x{} @ {}mHz",
         conn_info.interface(),
@@ -916,7 +1010,7 @@ pub fn run_drm(
     state.a11y_bridge.tree = shared_a11y_tree;
     state.event_broadcaster = Some(event_broadcaster);
     state.sync_ipc_snapshot();
-    apply_display_settings(&mut state);
+    crate::apply_display_settings_with_save(&mut state, false);
 
     let mut input_settings = ConfigManager::<InputSettingsConfig>::load_or_default("input")
         .map(|config| config.get().clone())
@@ -1054,6 +1148,8 @@ pub fn run_drm(
     let mut drm_mode_lists = vec![conn_info.modes().to_vec()];
     let mut next_output_x = screen_w;
     let mut next_left_x = 0;
+    let mut next_top_y = 0;
+    let mut next_bottom_y = screen_h;
     for (info, handle, mode) in connected_monitors.iter() {
         let Some(crtc) = res_handles
             .crtcs()
@@ -1074,12 +1170,15 @@ pub fn run_drm(
             size: Size::from((width as i32, height as i32)),
             refresh: (mode.vrefresh() * 1000) as i32,
         };
-        let location = Point::from(secondary_output_location(
+        let location = Point::from(secondary_output_location_with_geometry(
             &arrangement,
-            screen_w,
+            (screen_w, screen_h),
+            (width as i32, height as i32),
             &mut next_left_x,
             &mut next_output_x,
-            width as i32,
+            &mut next_top_y,
+            &mut next_bottom_y,
+            init_disp_config.offset_x,
             offset_y,
         ));
         let output = state.create_output_with_physical_size(
@@ -1137,6 +1236,8 @@ pub fn run_drm(
             drm_outputs.len()
         );
     }
+    crate::restore_monitor_profile_if_saved(&mut state);
+    apply_display_settings(&mut state);
 
     // Register Dmabuf Global so Wayland clients (Iced, Alacritty, Mesa, etc.) can allocate GPU dmabufs
     let dmabuf_formats = renderer
@@ -1190,16 +1291,30 @@ pub fn run_drm(
     let loop_handle = event_loop.handle();
     state.loop_handle = Some(loop_handle.clone());
     let _xwayland_guard = crate::xwayland::start_xwayland(&display.handle(), &loop_handle);
-    let _session_source = loop_handle
-        .insert_source(drm_state.notifier, |event, _, _| {
-            info!("LibSeat session event received: {:?}", event);
-        })
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to register LibSeatSessionNotifier in event loop: {:?}",
-                e
-            )
-        })?;
+    let session_paused_event = std::rc::Rc::new(std::cell::Cell::new(false));
+    let session_resumed_event = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _session_source = {
+        let paused_flag = session_paused_event.clone();
+        let resumed_flag = session_resumed_event.clone();
+        loop_handle
+            .insert_source(drm_state.notifier, move |event, _, _| {
+                info!("LibSeat session event received: {:?}", event);
+                match event {
+                    smithay::backend::session::Event::PauseSession => {
+                        paused_flag.set(true);
+                    }
+                    smithay::backend::session::Event::ActivateSession => {
+                        resumed_flag.set(true);
+                    }
+                }
+            })
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to register LibSeatSessionNotifier in event loop: {:?}",
+                    e
+                )
+            })?
+    };
 
     // VBlank events carry the CRTC that completed. Keep that identity so a
     // multi-output swapchain only receives frame_submitted() for its own CRTC.
@@ -1231,14 +1346,23 @@ pub fn run_drm(
             }
         });
     }
-    let mut pending_crtcs = Vec::new();
+    let mut pending_crtcs: std::collections::HashMap<
+        smithay::reexports::drm::control::crtc::Handle,
+        Instant,
+    > = std::collections::HashMap::new();
+    let mut drm_session_paused = false;
 
     // 9. Main Compositor TTY DRM Loop
     let mut clients = Vec::new();
+    let mut libinput_devices: Vec<smithay::reexports::input::Device> = Vec::new();
     let start_time = Instant::now();
     let (mut theme_mode, mut active_patina) = (ThemeMode::Dark, PatinaVariant::Rust);
+    let mut custom_accent = String::new();
     let mut window_corner_radius: f32 = 10.0;
     let mut window_border_style: String = "subtle".to_string();
+    let mut titlebar_buttons_layout: String = "right".to_string();
+    let mut configured_cursor_size: u32 = 24;
+    let mut initial_cursor_theme: String = "auto".to_string();
     let mut appearance_rx = None;
     if let Ok(app_cfg) = ConfigManager::<AppearanceConfig>::load_or_default("appearance") {
         theme_mode = match app_cfg.get().theme_mode {
@@ -1246,8 +1370,12 @@ pub fn run_drm(
             corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
         };
         active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+        custom_accent = app_cfg.get().accent_color.clone();
         window_corner_radius = app_cfg.get().window_corner_radius as f32;
         window_border_style = app_cfg.get().window_border_style.clone();
+        titlebar_buttons_layout = app_cfg.get().titlebar_buttons_layout.clone();
+        configured_cursor_size = app_cfg.get().cursor_size.clamp(16, 64);
+        initial_cursor_theme = app_cfg.get().cursor_theme.clone();
         state.set_gap_for_all_outputs(app_cfg.get().window_gap);
         if let Ok((_watcher, rx)) = app_cfg.spawn_watcher() {
             std::mem::forget(_watcher);
@@ -1267,7 +1395,9 @@ pub fn run_drm(
     let mut palette = if state.accessibility.high_contrast {
         Palette::high_contrast_dark()
     } else {
-        Palette::for_mode(theme_mode).with_patina(active_patina)
+        Palette::for_mode(theme_mode)
+            .with_patina(active_patina)
+            .with_custom_accent(&custom_accent)
     }
     .with_color_filter(match state.accessibility.color_filter {
         corten_config::ColorFilterChoice::None => corten_theme::ColorFilterMode::None,
@@ -1301,6 +1431,12 @@ pub fn run_drm(
     let cursor_outline_id = Id::new();
     let mut cursor_commit = CommitCounter::default();
     let mut cursor_theme_manager = crate::cursor::CursorThemeManager::new();
+    cursor_theme_manager.set_theme(&initial_cursor_theme);
+    cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
+        configured_cursor_size.max(40)
+    } else {
+        configured_cursor_size
+    });
 
     info!("Corten Compositor: Standalone TTY DRM engine running!");
 
@@ -1314,28 +1450,33 @@ pub fn run_drm(
                     corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                 };
                 active_patina = PatinaVariant::from_code(&new_cfg.patina);
+                custom_accent = new_cfg.accent_color.clone();
                 window_corner_radius = new_cfg.window_corner_radius as f32;
                 window_border_style = new_cfg.window_border_style.clone();
-                state.set_gap_for_all_outputs(new_cfg.window_gap);
+                titlebar_buttons_layout = new_cfg.titlebar_buttons_layout.clone();
+                configured_cursor_size = new_cfg.cursor_size.clamp(16, 64);
+                cursor_theme_manager.set_theme(&new_cfg.cursor_theme);
                 palette_dirty = true;
             }
         }
         if let Some(ref rx) = a11y_rx {
             while let Ok(new_a11y) = rx.try_recv() {
                 state.accessibility = new_a11y;
-                cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
-                    48
-                } else {
-                    24
-                });
                 palette_dirty = true;
             }
         }
         if palette_dirty {
+            cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
+                configured_cursor_size.max(40)
+            } else {
+                configured_cursor_size
+            });
             palette = if state.accessibility.high_contrast {
                 Palette::high_contrast_dark()
             } else {
-                Palette::for_mode(theme_mode).with_patina(active_patina)
+                Palette::for_mode(theme_mode)
+                    .with_patina(active_patina)
+                    .with_custom_accent(&custom_accent)
             }
             .with_color_filter(match state.accessibility.color_filter {
                 corten_config::ColorFilterChoice::None => corten_theme::ColorFilterMode::None,
@@ -1363,6 +1504,27 @@ pub fn run_drm(
         // Dispatch session and XWayland events (processes VT switch requests and X11Wm events)
         let _ = event_loop.dispatch(Some(std::time::Duration::from_millis(0)), &mut state);
 
+        if session_paused_event.replace(false) {
+            info!("LibSeat PauseSession: suspending libinput and DRM device");
+            libinput_ctx.suspend();
+            output_manager.pause();
+            pending_crtcs.clear();
+            drm_session_paused = true;
+        }
+        if session_resumed_event.replace(false) {
+            info!("LibSeat ActivateSession: resuming libinput and DRM device");
+            let _ = libinput_ctx.resume();
+            if let Err(err) = output_manager.activate(false) {
+                tracing::warn!(?err, "DRM activate failed on session resume");
+            }
+            pending_crtcs.clear();
+            drm_session_paused = false;
+        }
+        if drm_session_paused {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            continue;
+        }
+
         // Process runtime DRM connector hotplug events (HDMI / DisplayPort plug & unplug)
         if hotplug_pending.replace(false)
             && let Ok(handles) = output_manager.device().resource_handles()
@@ -1388,6 +1550,8 @@ pub fn run_drm(
                 }
             }
 
+            let mut topology_changed = false;
+
             // 1. Remove any secondary outputs whose connector was unplugged
             let mut idx = 1;
             while idx < active_connectors.len() {
@@ -1402,14 +1566,15 @@ pub fn run_drm(
                     let removed_output = drm_outputs.remove(idx);
                     let removed_crtc = removed_output.crtc();
                     used_crtcs.retain(|&c| c != removed_crtc);
-                    pending_crtcs.retain(|&c| c != removed_crtc);
-                    if idx <= drm_mode_lists.len() {
-                        drm_mode_lists.remove(idx - 1);
+                    pending_crtcs.remove(&removed_crtc);
+                    if idx < drm_mode_lists.len() {
+                        drm_mode_lists.remove(idx);
                     }
                     if idx - 1 < state.additional_outputs.len() {
                         let wayland_out = state.additional_outputs.get(idx - 1).cloned();
                         if let Some(out) = wayland_out {
                             state.rescue_orphan_windows(&out.name());
+                            topology_changed = true;
                         }
                     }
                 } else {
@@ -1419,6 +1584,12 @@ pub fn run_drm(
 
             // 2. Initialize any newly plugged-in secondary connectors
             let (secondary_scale_pct, arrangement, _, offset_y) = secondary_display_settings();
+            let hotplug_offset_x =
+                ConfigManager::<corten_config::DisplaySettingsConfig>::load_or_default("displays")
+                    .map(|c| c.get().offset_x)
+                    .unwrap_or(0);
+            let mut next_top_y = 0;
+            let mut next_bottom_y = screen_h;
             for (info, ch, mode) in current_connected {
                 if active_connectors.contains(&ch) {
                     continue;
@@ -1440,12 +1611,15 @@ pub fn run_drm(
                     size: Size::from((width as i32, height as i32)),
                     refresh: (mode.vrefresh() * 1000) as i32,
                 };
-                let location = Point::from(secondary_output_location(
+                let location = Point::from(secondary_output_location_with_geometry(
                     &arrangement,
-                    screen_w,
+                    (screen_w, screen_h),
+                    (width as i32, height as i32),
                     &mut next_left_x,
                     &mut next_output_x,
-                    width as i32,
+                    &mut next_top_y,
+                    &mut next_bottom_y,
+                    hotplug_offset_x,
                     offset_y,
                 ));
                 let output = state.create_output_with_physical_size(
@@ -1478,6 +1652,7 @@ pub fn run_drm(
                     drm_outputs.push(secondary);
                     drm_mode_lists.push(info.modes().to_vec());
                     state.sync_ipc_snapshot();
+                    topology_changed = true;
                     let lang = crate::current_language();
                     let body = if lang == corten_i18n::Language::Tr {
                         format!("{} ({}x{}) aktif", output_name, width, height)
@@ -1502,6 +1677,10 @@ pub fn run_drm(
                         info.interface()
                     );
                 }
+            }
+
+            if topology_changed {
+                crate::restore_monitor_profile_if_saved(&mut state);
             }
         }
 
@@ -1552,6 +1731,9 @@ pub fn run_drm(
                 input_settings = config.get().clone();
                 state.tablet_pressure_curve = input_settings.tablet_pressure_curve.clone();
                 state.tablet_left_handed = input_settings.tablet_left_handed;
+                for dev in &mut libinput_devices {
+                    apply_libinput_device_settings(dev, &input_settings);
+                }
                 let options = if input_settings.remap_caps_to_ctrl {
                     "terminate:ctrl_alt_bksp,caps:ctrl_modifier".to_string()
                 } else {
@@ -1569,8 +1751,59 @@ pub fn run_drm(
                     info!("Compositor: keyboard/input settings applied");
                 }
             }
-            apply_display_settings(&mut state);
-            crate::apply_power_settings(&mut state);
+            if let Ok(app_cfg) = ConfigManager::<AppearanceConfig>::load_or_default("appearance") {
+                theme_mode = match app_cfg.get().theme_mode {
+                    corten_config::ThemeModeChoice::Light => ThemeMode::Light,
+                    corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
+                };
+                active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+                custom_accent = app_cfg.get().accent_color.clone();
+                window_corner_radius = app_cfg.get().window_corner_radius as f32;
+                window_border_style = app_cfg.get().window_border_style.clone();
+                titlebar_buttons_layout = app_cfg.get().titlebar_buttons_layout.clone();
+                configured_cursor_size = app_cfg.get().cursor_size.clamp(16, 64);
+                cursor_theme_manager.set_theme(&app_cfg.get().cursor_theme);
+            }
+            if let Ok(a11y_cfg) =
+                ConfigManager::<corten_config::AccessibilityConfig>::load_or_default(
+                    "accessibility",
+                )
+            {
+                state.accessibility = a11y_cfg.get().clone();
+            }
+            cursor_theme_manager.set_target_size(if state.accessibility.large_cursor {
+                configured_cursor_size.max(40)
+            } else {
+                configured_cursor_size
+            });
+            palette = if state.accessibility.high_contrast {
+                Palette::high_contrast_dark()
+            } else {
+                Palette::for_mode(theme_mode)
+                    .with_patina(active_patina)
+                    .with_custom_accent(&custom_accent)
+            }
+            .with_color_filter(match state.accessibility.color_filter {
+                corten_config::ColorFilterChoice::None => corten_theme::ColorFilterMode::None,
+                corten_config::ColorFilterChoice::Protanopia => {
+                    corten_theme::ColorFilterMode::Protanopia
+                }
+                corten_config::ColorFilterChoice::Deuteranopia => {
+                    corten_theme::ColorFilterMode::Deuteranopia
+                }
+                corten_config::ColorFilterChoice::Tritanopia => {
+                    corten_theme::ColorFilterMode::Tritanopia
+                }
+                corten_config::ColorFilterChoice::Monochrome => {
+                    corten_theme::ColorFilterMode::Monochrome
+                }
+            });
+            bg_color = Color32F::new(
+                palette.background.r,
+                palette.background.g,
+                palette.background.b,
+                1.0,
+            );
             if let Ok(display_config) =
                 ConfigManager::<crate::DisplaySettingsConfig>::load_or_default("displays")
             {
@@ -1578,23 +1811,42 @@ pub fn run_drm(
                     configured_drm_mode(&display_config.get().resolution, &drm_mode_lists[0])
                 {
                     let output_mode = OutputMode::from(mode);
-                    match output_manager.use_mode(
-                        &drm_outputs[0].crtc(),
-                        mode,
-                        &mut renderer,
-                        &drm_render_elements,
-                    ) {
-                        Ok(()) => {
-                            state
-                                .output
-                                .change_current_state(Some(output_mode), None, None, None);
-                            state.output.set_preferred(output_mode);
-                            info!(
-                                "DRM primary output mode changed to {}",
-                                display_config.get().resolution
-                            );
+                    if state.output.current_mode() != Some(output_mode) {
+                        match output_manager.use_mode(
+                            &drm_outputs[0].crtc(),
+                            mode,
+                            &mut renderer,
+                            &drm_render_elements,
+                        ) {
+                            Ok(()) => {
+                                state.output.change_current_state(
+                                    Some(output_mode),
+                                    None,
+                                    None,
+                                    None,
+                                );
+                                let logical_size =
+                                    Size::from((output_mode.size.w, output_mode.size.h));
+                                state.output_size = logical_size;
+                                screen_w = logical_size.w;
+                                screen_h = logical_size.h;
+                                initial_size = output_mode.size;
+                                {
+                                    let mut map = layer_map_for_output(&state.output);
+                                    map.arrange();
+                                }
+                                info!(
+                                    "DRM primary output mode changed to {} ({}x{}@{}mHz)",
+                                    display_config.get().resolution,
+                                    output_mode.size.w,
+                                    output_mode.size.h,
+                                    output_mode.refresh
+                                );
+                            }
+                            Err(error) => {
+                                tracing::warn!(?error, "Failed to apply configured DRM mode")
+                            }
                         }
-                        Err(error) => tracing::warn!(?error, "Failed to apply configured DRM mode"),
                     }
                 }
                 for &ch in &active_connectors {
@@ -1605,6 +1857,8 @@ pub fn run_drm(
                     );
                 }
             }
+            apply_display_settings(&mut state);
+            crate::apply_power_settings(&mut state);
         }
 
         // Accept new Wayland clients
@@ -1629,6 +1883,23 @@ pub fn run_drm(
         for event in events {
             state.note_input();
             match event {
+                smithay::reexports::input::Event::Device(dev_event) => {
+                    use smithay::reexports::input::event::DeviceEvent;
+                    match dev_event {
+                        DeviceEvent::Added(added) => {
+                            let mut dev = added.device();
+                            apply_libinput_device_settings(&mut dev, &input_settings);
+                            if !libinput_devices.contains(&dev) {
+                                libinput_devices.push(dev);
+                            }
+                        }
+                        DeviceEvent::Removed(removed) => {
+                            let dev = removed.device();
+                            libinput_devices.retain(|d| d != &dev);
+                        }
+                        _ => {}
+                    }
+                }
                 smithay::reexports::input::Event::Keyboard(kb_event) => {
                     use smithay::reexports::input::event::KeyboardEvent;
                     let key = match &kb_event {
@@ -2089,7 +2360,19 @@ pub fn run_drm(
                                     ) => {
                                         return FilterResult::Intercept(());
                                     }
-                                    _ => {}
+                                    _ => {
+                                        if let Some(cmd) = crate::match_custom_binding(
+                                            &keybindings,
+                                            sym,
+                                            modifiers.logo,
+                                            modifiers.ctrl,
+                                            modifiers.alt,
+                                            modifiers.shift,
+                                        ) {
+                                            crate::spawn_custom_binding_command(cmd);
+                                            return FilterResult::Intercept(());
+                                        }
+                                    }
                                 }
                             }
                             if key_state == KeyState::Pressed {
@@ -2145,8 +2428,6 @@ pub fn run_drm(
                     );
                 }
                 smithay::reexports::input::Event::Pointer(ptr_event) => {
-                    let mut device = ptr_event.device();
-                    apply_libinput_device_settings(&mut device, &input_settings);
                     use smithay::reexports::input::event::PointerEvent;
                     match ptr_event {
                         PointerEvent::Motion(m) => {
@@ -2176,7 +2457,11 @@ pub fn run_drm(
 
                             let focused_surface = find_surface_under_loc(&mut state, loc);
 
-                            handle_pointer_motion_interactions(&mut state, loc);
+                            handle_pointer_motion_interactions(
+                                &mut state,
+                                loc,
+                                &titlebar_buttons_layout,
+                            );
 
                             let rel_event = RelativeMotionEvent {
                                 delta: (m.dx(), m.dy()).into(),
@@ -2202,7 +2487,11 @@ pub fn run_drm(
                             let loc = state.apply_pointer_constraint(loc);
                             state.cursor_location = loc;
                             state.note_pointer_motion();
-                            handle_pointer_motion_interactions(&mut state, loc);
+                            handle_pointer_motion_interactions(
+                                &mut state,
+                                loc,
+                                &titlebar_buttons_layout,
+                            );
 
                             let serial = SERIAL_COUNTER.next_serial();
                             let time = (m.time_usec() / 1000) as u32;
@@ -2333,6 +2622,27 @@ pub fn run_drm(
                                         map.arrange();
                                         map.non_exclusive_zone()
                                     };
+                                    if state.overview_mode && target_output == state.output {
+                                        let slots = crate::layout::compute_overview_workspace_slots(
+                                            usable_area,
+                                            state.active_workspace_for_output(&target_output),
+                                            &state
+                                                .layout_for_output(&target_output)
+                                                .workspace_window_counts(),
+                                        );
+                                        if let Some(target_ws) =
+                                            crate::layout::hit_test_overview_workspace_slot(
+                                                &slots,
+                                                out_rel_loc,
+                                            )
+                                        {
+                                            state.switch_workspace_on_output(
+                                                &target_output.name(),
+                                                target_ws,
+                                            );
+                                            continue;
+                                        }
+                                    }
                                     let window_rects = if state.overview_mode {
                                         state
                                             .layout_for_output_mut(&target_output)
@@ -2350,8 +2660,21 @@ pub fn run_drm(
 
                                     if let Some((window, rect)) = clicked {
                                         if state.overview_mode {
-                                            state.overview_mode = false;
+                                            if b.button() == 272 {
+                                                // Defer closing Overview until pointer release so the user can drag-drop windows onto workspace slots.
+                                                state.dragged_window = Some((
+                                                    window.clone(),
+                                                    state.cursor_location,
+                                                    rect,
+                                                ));
+                                            }
+                                            continue;
                                         }
+                                        let eff_buttons_layout = if target_output == state.output {
+                                            titlebar_buttons_layout.as_str()
+                                        } else {
+                                            "hidden"
+                                        };
                                         state
                                             .layout_for_output_mut(&target_output)
                                             .set_active_window(&window);
@@ -2383,6 +2706,7 @@ pub fn run_drm(
                                                     crate::layout::hit_test_snap_flyout(
                                                         rect,
                                                         out_rel_loc,
+                                                        eff_buttons_layout,
                                                     )
                                             {
                                                 let usable_area = {
@@ -2435,6 +2759,7 @@ pub fn run_drm(
                                                         rect,
                                                         tabs.len(),
                                                         out_rel_loc,
+                                                        eff_buttons_layout,
                                                     )
                                                 {
                                                     let target_tab_id = tabs[tab_idx].0;
@@ -2456,54 +2781,20 @@ pub fn run_drm(
                                                     state.sync_ipc_snapshot();
                                                     continue;
                                                 }
-                                                if rel_win_x >= (w_f64 - 32.0) && rel_win_x <= w_f64
-                                                {
-                                                    // Close button clicked
-                                                    info!(
-                                                        "Window Titlebar: Close clicked on {:?}",
-                                                        window
-                                                    );
-                                                    crate::layout::close_window(&window);
-                                                    continue;
-                                                } else if rel_win_x >= (w_f64 - 58.0)
-                                                    && rel_win_x < (w_f64 - 32.0)
-                                                {
-                                                    // Maximize / Restore toggle clicked
-                                                    let usable_area = {
-                                                        let mut map =
-                                                            layer_map_for_output(&target_output);
-                                                        map.arrange();
-                                                        map.non_exclusive_zone()
-                                                    };
-                                                    info!(
-                                                        "Window Titlebar: Maximize toggle clicked on {:?}",
-                                                        window
-                                                    );
-                                                    state
-                                                        .layout_for_output_mut(&target_output)
-                                                        .toggle_maximize(&window, usable_area);
-                                                    state.sync_ipc_snapshot();
-                                                    continue;
-                                                } else if rel_win_x >= (w_f64 - 88.0)
-                                                    && rel_win_x < (w_f64 - 58.0)
-                                                {
-                                                    // Minimize clicked
-                                                    info!(
-                                                        "Window Titlebar: Minimize clicked on {:?}",
-                                                        window
-                                                    );
-                                                    state
-                                                        .layout_for_output_mut(&target_output)
-                                                        .minimize_window(&window);
-                                                    state.sync_ipc_snapshot();
-                                                    continue;
-                                                } else {
-                                                    // Check double click to maximize / restore
-                                                    if let Some((prev_win, prev_instant)) =
-                                                        state.last_titlebar_click.take()
-                                                        && prev_win == window
-                                                        && prev_instant.elapsed().as_millis() < 320
-                                                    {
+                                                match crate::hit_test_titlebar_button(
+                                                    rel_win_x,
+                                                    w_f64,
+                                                    eff_buttons_layout,
+                                                ) {
+                                                    Some(crate::TitlebarButton::Close) => {
+                                                        info!(
+                                                            "Window Titlebar: Close clicked on {:?}",
+                                                            window
+                                                        );
+                                                        crate::layout::close_window(&window);
+                                                        continue;
+                                                    }
+                                                    Some(crate::TitlebarButton::Maximize) => {
                                                         let usable_area = {
                                                             let mut map = layer_map_for_output(
                                                                 &target_output,
@@ -2512,7 +2803,7 @@ pub fn run_drm(
                                                             map.non_exclusive_zone()
                                                         };
                                                         info!(
-                                                            "Window Titlebar: Double-click maximize toggle on {:?}",
+                                                            "Window Titlebar: Maximize toggle clicked on {:?}",
                                                             window
                                                         );
                                                         state
@@ -2521,59 +2812,108 @@ pub fn run_drm(
                                                         state.sync_ipc_snapshot();
                                                         continue;
                                                     }
-                                                    state.last_titlebar_click = Some((
-                                                        window.clone(),
-                                                        std::time::Instant::now(),
-                                                    ));
-
-                                                    // Dragging anywhere else on the titlebar moves the window
-                                                    let mut drag_rect = rect;
-                                                    if state
-                                                        .layout_for_output_mut(&target_output)
-                                                        .is_maximized(&window)
-                                                    {
-                                                        let usable_area = {
-                                                            let mut map = layer_map_for_output(
-                                                                &target_output,
-                                                            );
-                                                            map.arrange();
-                                                            map.non_exclusive_zone()
-                                                        };
-                                                        let restored = state
-                                                            .layout_for_output_mut(&target_output)
-                                                            .set_maximized(
-                                                                &window,
-                                                                usable_area,
-                                                                false,
-                                                            );
-                                                        let new_x = (state.cursor_location.x
-                                                            - (restored.size.w as f64 * 0.5))
-                                                            .round()
-                                                            as i32;
-                                                        let new_y = state.cursor_location.y.round()
-                                                            as i32
-                                                            - 12;
-                                                        drag_rect = smithay::utils::Rectangle::new(
-                                                            smithay::utils::Point::from((
-                                                                new_x, new_y,
-                                                            )),
-                                                            restored.size,
+                                                    Some(crate::TitlebarButton::Minimize) => {
+                                                        info!(
+                                                            "Window Titlebar: Minimize clicked on {:?}",
+                                                            window
                                                         );
                                                         state
                                                             .layout_for_output_mut(&target_output)
-                                                            .set_floating_geometry(
+                                                            .minimize_window(&window);
+                                                        state.sync_ipc_snapshot();
+                                                        continue;
+                                                    }
+                                                    None => {
+                                                        // Check double click to maximize / restore
+                                                        if let Some((prev_win, prev_instant)) =
+                                                            state.last_titlebar_click.take()
+                                                            && prev_win == window
+                                                            && prev_instant.elapsed().as_millis()
+                                                                < 320
+                                                        {
+                                                            let usable_area = {
+                                                                let mut map = layer_map_for_output(
+                                                                    &target_output,
+                                                                );
+                                                                map.arrange();
+                                                                map.non_exclusive_zone()
+                                                            };
+                                                            info!(
+                                                                "Window Titlebar: Double-click maximize toggle on {:?}",
+                                                                window
+                                                            );
+                                                            state
+                                                                .layout_for_output_mut(
+                                                                    &target_output,
+                                                                )
+                                                                .toggle_maximize(
+                                                                    &window,
+                                                                    usable_area,
+                                                                );
+                                                            state.sync_ipc_snapshot();
+                                                            continue;
+                                                        }
+                                                        // Fall through to titlebar drag below
+                                                        state.last_titlebar_click = Some((
+                                                            window.clone(),
+                                                            std::time::Instant::now(),
+                                                        ));
+
+                                                        // Dragging anywhere else on the titlebar moves the window
+                                                        let mut drag_rect = rect;
+                                                        if state
+                                                            .layout_for_output_mut(&target_output)
+                                                            .is_maximized(&window)
+                                                        {
+                                                            let usable_area = {
+                                                                let mut map = layer_map_for_output(
+                                                                    &target_output,
+                                                                );
+                                                                map.arrange();
+                                                                map.non_exclusive_zone()
+                                                            };
+                                                            let restored = state
+                                                                .layout_for_output_mut(
+                                                                    &target_output,
+                                                                )
+                                                                .set_maximized(
+                                                                    &window,
+                                                                    usable_area,
+                                                                    false,
+                                                                );
+                                                            let new_x = (state.cursor_location.x
+                                                                - (restored.size.w as f64 * 0.5))
+                                                                .round()
+                                                                as i32;
+                                                            let new_y =
+                                                                state.cursor_location.y.round()
+                                                                    as i32
+                                                                    - 12;
+                                                            drag_rect =
+                                                                smithay::utils::Rectangle::new(
+                                                                    smithay::utils::Point::from((
+                                                                        new_x, new_y,
+                                                                    )),
+                                                                    restored.size,
+                                                                );
+                                                            state
+                                                                .layout_for_output_mut(
+                                                                    &target_output,
+                                                                )
+                                                                .set_floating_geometry(
+                                                                    &window, drag_rect,
+                                                                );
+                                                            crate::layout::configure_window_geometry(
                                                                 &window, drag_rect,
                                                             );
-                                                        crate::layout::configure_window_geometry(
-                                                            &window, drag_rect,
-                                                        );
+                                                        }
+                                                        state.dragged_window = Some((
+                                                            window.clone(),
+                                                            state.cursor_location,
+                                                            drag_rect,
+                                                        ));
+                                                        continue;
                                                     }
-                                                    state.dragged_window = Some((
-                                                        window.clone(),
-                                                        state.cursor_location,
-                                                        drag_rect,
-                                                    ));
-                                                    continue;
                                                 }
                                             } else if titlebar_h > 0.0
                                                 && let Some(edge) =
@@ -2607,24 +2947,57 @@ pub fn run_drm(
                                                 crate::layout::ResizeEdge::BottomRight,
                                             ));
                                         }
-                                    } else if !logo_held && b.button() == 272 {
-                                        // Left click on empty desktop canvas: initiate rubberband selection marquee!
-                                        state.selection_box =
-                                            Some((state.cursor_location, state.cursor_location));
-                                    } else if !logo_held && b.button() == 273 {
-                                        // Right click on empty desktop canvas: trigger Desktop Context Menu at cursor
-                                        info!(
-                                            "Desktop Canvas Right-Click: Spawning Corten Desktop Context Menu at cursor"
-                                        );
-                                        let cur_x = state.cursor_location.x.round() as i32;
-                                        let cur_y = state.cursor_location.y.round() as i32;
-                                        crate::state::spawn_desktop_context_menu_async(
-                                            cur_x, cur_y,
-                                        );
+                                    } else {
+                                        let bottom_hit = {
+                                            let layer_map = layer_map_for_output(&target_output);
+                                            let mut hit = None;
+                                            for ls in layer_map.layers_on(Layer::Bottom).rev() {
+                                                if let Some(geo) = layer_map.layer_geometry(ls)
+                                                    && geo.to_f64().contains(out_rel_loc)
+                                                {
+                                                    let rel_point = out_rel_loc - geo.loc.to_f64();
+                                                    if let Some((surface, _)) = ls.surface_under(
+                                                        rel_point,
+                                                        WindowSurfaceType::all(),
+                                                    ) {
+                                                        let kb_interactivity = ls
+                                                            .cached_state()
+                                                            .keyboard_interactivity;
+                                                        hit = Some((surface, kb_interactivity));
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            hit
+                                        };
+                                        if let Some((surface, kb_interactivity)) = bottom_hit {
+                                            if kb_interactivity
+                                                != smithay::wayland::shell::wlr_layer::KeyboardInteractivity::None
+                                                && let Some(kb) = state.seat.get_keyboard()
+                                            {
+                                                kb.set_focus(&mut state, Some(surface), serial);
+                                            }
+                                        } else if !logo_held && b.button() == 272 {
+                                            // Left click on empty desktop canvas: initiate rubberband selection marquee!
+                                            state.selection_box = Some((
+                                                state.cursor_location,
+                                                state.cursor_location,
+                                            ));
+                                        } else if !logo_held && b.button() == 273 {
+                                            // Right click on empty desktop canvas: trigger Desktop Context Menu at cursor
+                                            info!(
+                                                "Desktop Canvas Right-Click: Spawning Corten Desktop Context Menu at cursor"
+                                            );
+                                            let cur_x = state.cursor_location.x.round() as i32;
+                                            let cur_y = state.cursor_location.y.round() as i32;
+                                            crate::state::spawn_desktop_context_menu_async(
+                                                cur_x, cur_y,
+                                            );
+                                        }
                                     }
                                 }
                             } else if button_state == ButtonState::Released {
-                                if let Some((window, _, _)) = state.dragged_window.take() {
+                                if let Some((window, drag_start, _)) = state.dragged_window.take() {
                                     let target_output = state.output_at(state.cursor_location);
                                     let usable_area = {
                                         let mut map = layer_map_for_output(&target_output);
@@ -2636,6 +3009,55 @@ pub fn run_drm(
                                         state.cursor_location.x - out_loc.x as f64,
                                         state.cursor_location.y - out_loc.y as f64,
                                     ));
+                                    if state.overview_mode {
+                                        if target_output == state.output {
+                                            let slots =
+                                                crate::layout::compute_overview_workspace_slots(
+                                                    usable_area,
+                                                    state.active_workspace_for_output(
+                                                        &target_output,
+                                                    ),
+                                                    &state
+                                                        .layout_for_output(&target_output)
+                                                        .workspace_window_counts(),
+                                                );
+                                            if let Some(target_ws) =
+                                                crate::layout::hit_test_overview_workspace_slot(
+                                                    &slots,
+                                                    out_rel_loc,
+                                                )
+                                            {
+                                                let layout =
+                                                    state.layout_for_output_mut(&target_output);
+                                                layout.set_active_window(&window);
+                                                let _ = layout.move_active_to_workspace(target_ws);
+                                                state.snap_preview = None;
+                                                state.sync_ipc_snapshot();
+                                                continue;
+                                            }
+                                        }
+                                        let drag_dist = (state.cursor_location.x - drag_start.x)
+                                            .hypot(state.cursor_location.y - drag_start.y);
+                                        if drag_dist < 12.0 {
+                                            // Click-and-release without dragging focuses the window and exits Overview
+                                            state.overview_mode = false;
+                                            state
+                                                .layout_for_output_mut(&target_output)
+                                                .set_active_window(&window);
+                                            if let Some(x11) = window.x11_surface() {
+                                                let _ = x11.set_activated(true);
+                                            }
+                                            if let Some(surface) =
+                                                crate::layout::window_wl_surface(&window)
+                                                && let Some(kb) = state.seat.get_keyboard()
+                                            {
+                                                kb.set_focus(&mut state, Some(surface), serial);
+                                            }
+                                        }
+                                        state.snap_preview = None;
+                                        state.sync_ipc_snapshot();
+                                        continue;
+                                    }
                                     let window_rects = state
                                         .layout_for_output_mut(&target_output)
                                         .arrange_animated(usable_area);
@@ -2680,6 +3102,10 @@ pub fn run_drm(
                                         state.snap_preview = None;
                                         state.sync_ipc_snapshot();
                                     } else if let Some(snap_rect) = state.snap_preview.take() {
+                                        let dragged_cur_rect = window_rects
+                                            .iter()
+                                            .find(|(w, _)| w == &window)
+                                            .map(|(_, r)| *r);
                                         let is_dragged_tiled = state
                                             .layout_for_output(&target_output)
                                             .is_window_tiled(&window);
@@ -2715,6 +3141,9 @@ pub fn run_drm(
                                             let is_full_max = snap_rect == usable_area;
                                             let layout =
                                                 state.layout_for_output_mut(&target_output);
+                                            if let Some(cur_rect) = dragged_cur_rect {
+                                                layout.seed_window_rect(&window, cur_rect);
+                                            }
                                             layout.set_fullscreen(&window, false);
                                             if is_full_max {
                                                 layout.set_maximized(&window, usable_area, true);
@@ -2844,6 +3273,7 @@ pub fn run_drm(
                         GestureEvent::Swipe(swipe_event) => match swipe_event {
                             GestureSwipeEvent::Begin(begin) => {
                                 if begin.finger_count() >= 3 {
+                                    state.gesture_active = true;
                                     state.gesture_swipe_dx = 0.0;
                                     state.gesture_swipe_dy = 0.0;
                                     state.gesture_samples.clear();
@@ -2936,6 +3366,7 @@ pub fn run_drm(
                                                         vx
                                                     );
                                                     state.switch_workspace(target_ws);
+                                                    state.layout.clear_workspace_slide();
                                                     let entry_offset =
                                                         if go_next { 130.0 } else { -130.0 };
                                                     state.gesture_swipe_dx = entry_offset;
@@ -2954,8 +3385,8 @@ pub fn run_drm(
                                             } else {
                                                 dy < 0.0
                                             };
-                                            if end.finger_count() >= 4
-                                                && configured_action != "overview"
+                                            if configured_action != "overview"
+                                                && configured_action != "workspace"
                                                 && !configured_action.is_empty()
                                             {
                                                 state.dispatch_configured_swipe_action(
@@ -2985,6 +3416,7 @@ pub fn run_drm(
                                         // Cancelled: elastic spring back
                                         state.start_gesture_kinetic(0.0);
                                     }
+                                    state.gesture_active = false;
                                     state.gesture_samples.clear();
                                     state.gesture_swipe_dy = 0.0;
                                 } else {
@@ -3189,8 +3621,25 @@ pub fn run_drm(
                 {
                     tracing::warn!(?crtc, "DRM frame_submitted error: {:?}", err);
                 }
-                pending_crtcs.retain(|pending| *pending != crtc);
+                pending_crtcs.remove(&crtc);
             }
+        }
+        let timed_out_crtcs: Vec<_> = pending_crtcs
+            .iter()
+            .filter_map(|(&crtc, &queued_at)| {
+                (queued_at.elapsed() >= std::time::Duration::from_millis(250)).then_some(crtc)
+            })
+            .collect();
+        let vblank_recovered = !timed_out_crtcs.is_empty();
+        for crtc in timed_out_crtcs {
+            tracing::warn!(
+                ?crtc,
+                "DRM VBlank watchdog timeout (>250ms); recovering output"
+            );
+            if let Some(drm_output) = drm_outputs.iter().find(|output| output.crtc() == crtc) {
+                let _ = drm_output.frame_submitted();
+            }
+            pending_crtcs.remove(&crtc);
         }
         let any_output_ready = drm_outputs.iter().enumerate().any(|(idx, drm_out)| {
             let crtc = drm_out.crtc();
@@ -3202,14 +3651,14 @@ pub fn run_drm(
                     .get(idx - 1)
                     .unwrap_or(&state.output)
             };
-            !pending_crtcs.contains(&crtc) || state.is_tearing_allowed_for_output(output_ref)
+            !pending_crtcs.contains_key(&crtc) || state.is_tearing_allowed_for_output(output_ref)
         });
         if !drm_outputs.is_empty() && !any_output_ready {
             std::thread::sleep(std::time::Duration::from_millis(2));
             continue;
         }
         let tearing_allowed = state.is_tearing_allowed_for_output(&state.output);
-        let mut send_callbacks = vblank_got || tearing_allowed;
+        let mut send_callbacks = vblank_got || vblank_recovered || tearing_allowed;
 
         // Arrange tiled windows with spring physics animations
         let usable_area = {
@@ -3259,6 +3708,7 @@ pub fn run_drm(
 
         // Build render elements for display frame in FRONT-TO-BACK order
         // (Smithay's OutputDamageTracker requires front-to-back ordering for correct occlusion culling)
+        state.record_frame_time();
         let mut elements: Vec<CustomRenderElement> = Vec::new();
         state.step_visual_animations();
         let output_scale = state.output.current_scale();
@@ -3350,6 +3800,81 @@ pub fn run_drm(
                     }
                 }
             }
+        }
+
+        // 0.25. Built-in Live Diagnostic HUD (Super+Shift+F12)
+        if state.diagnostic_hud_enabled {
+            let hud_scale = fractional_scale.round().max(1.0) as i32;
+            let hud_w = 380 * hud_scale;
+            let hud_h = 112 * hud_scale;
+            let margin = 18 * hud_scale;
+            let border_px = hud_scale;
+            let hud_x = (screen_w - hud_w - margin).max(margin);
+            let hud_y = margin;
+
+            let mut hud_elements: Vec<CustomRenderElement> = Vec::new();
+            // Outer 1px border frame
+            hud_elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                Id::new(),
+                Rectangle::new(
+                    Point::from((hud_x - border_px, hud_y - border_px)),
+                    (hud_w + border_px * 2, hud_h + border_px * 2).into(),
+                ),
+                CommitCounter::default(),
+                Color32F::new(1.0, 1.0, 1.0, 0.14),
+                Kind::Unspecified,
+            )));
+            // Smoked acrylic dark background plate
+            hud_elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                Id::new(),
+                Rectangle::new(Point::from((hud_x, hud_y)), (hud_w, hud_h).into()),
+                CommitCounter::default(),
+                Color32F::new(0.06, 0.07, 0.09, 0.88),
+                Kind::Unspecified,
+            )));
+            // Top 2px Patina primary accent line
+            hud_elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                Id::new(),
+                Rectangle::new(Point::from((hud_x, hud_y)), (hud_w, 2 * hud_scale).into()),
+                CommitCounter::default(),
+                Color32F::new(
+                    palette.primary.r,
+                    palette.primary.g,
+                    palette.primary.b,
+                    0.95,
+                ),
+                Kind::Unspecified,
+            )));
+
+            let lines = state.format_diagnostic_hud_lines();
+            let pad_x = 14 * hud_scale;
+            let top_pad = 13 * hud_scale;
+            let row_step = 23 * hud_scale;
+            for (row_idx, line) in lines.iter().enumerate() {
+                let text_color = if row_idx == 0 {
+                    [248, 250, 252]
+                } else {
+                    [208, 216, 228]
+                };
+                if let Some((buf, _tw, _th)) =
+                    crate::render_title_text_to_buffer(line, fractional_scale, text_color)
+                {
+                    let tx = hud_x + pad_x;
+                    let ty = hud_y + top_pad + (row_idx as i32 * row_step);
+                    if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                        &mut renderer,
+                        Point::from((tx as f64, ty as f64)),
+                        &buf,
+                        None,
+                        None,
+                        None,
+                        Kind::Unspecified,
+                    ) {
+                        hud_elements.push(CustomRenderElement::from(elem));
+                    }
+                }
+            }
+            elements.extend(hud_elements.into_iter().rev());
         }
 
         // 0.5. Alt + Tab Interactive OSD Switcher Card (Rendered in center of screen)
@@ -3472,6 +3997,89 @@ pub fn run_drm(
             }
         }
 
+        // 0.6. Live Spatial Overview Workspace Strip (Top centered workspace cards)
+        if state.overview_mode {
+            let slots = crate::layout::compute_overview_workspace_slots(
+                usable_area,
+                state.active_workspace,
+                &state.layout.workspace_window_counts(),
+            );
+            let mut strip_elems: Vec<CustomRenderElement> = Vec::new();
+            let scale_i = fractional_scale.round().max(1.0) as i32;
+            for slot in slots {
+                let phys_x = (slot.rect.loc.x as f64 * fractional_scale).round() as i32;
+                let phys_y = (slot.rect.loc.y as f64 * fractional_scale).round() as i32;
+                let phys_w = (slot.rect.size.w as f64 * fractional_scale).round() as i32;
+                let phys_h = (slot.rect.size.h as f64 * fractional_scale).round() as i32;
+                let border_px = scale_i;
+
+                let border_col = if slot.is_active {
+                    Color32F::new(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.90,
+                    )
+                } else {
+                    Color32F::new(1.0, 1.0, 1.0, 0.14)
+                };
+                strip_elems.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                    Id::new(),
+                    Rectangle::new(
+                        Point::from((phys_x - border_px, phys_y - border_px)),
+                        (phys_w + border_px * 2, phys_h + border_px * 2).into(),
+                    ),
+                    CommitCounter::default(),
+                    border_col,
+                    Kind::Unspecified,
+                )));
+                strip_elems.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                    Id::new(),
+                    Rectangle::new(Point::from((phys_x, phys_y)), (phys_w, phys_h).into()),
+                    CommitCounter::default(),
+                    if slot.is_active {
+                        Color32F::new(0.12, 0.14, 0.19, 0.94)
+                    } else {
+                        Color32F::new(0.08, 0.09, 0.12, 0.88)
+                    },
+                    Kind::Unspecified,
+                )));
+                if slot.is_active {
+                    strip_elems.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                        Id::new(),
+                        Rectangle::new(Point::from((phys_x, phys_y)), (phys_w, 3 * scale_i).into()),
+                        CommitCounter::default(),
+                        Color32F::new(palette.primary.r, palette.primary.g, palette.primary.b, 1.0),
+                        Kind::Unspecified,
+                    )));
+                }
+                let label = format!("WS {}  ({})", slot.workspace, slot.window_count);
+                let txt_col = if slot.is_active {
+                    [255, 255, 255]
+                } else {
+                    [200, 208, 220]
+                };
+                if let Some((buf, tw, th)) =
+                    crate::render_title_text_to_buffer(&label, fractional_scale, txt_col)
+                {
+                    let tx = phys_x + (phys_w - tw).max(0) / 2;
+                    let ty = phys_y + (phys_h - th).max(0) / 2;
+                    if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                        &mut renderer,
+                        Point::from((tx as f64, ty as f64)),
+                        &buf,
+                        None,
+                        None,
+                        None,
+                        Kind::Unspecified,
+                    ) {
+                        strip_elems.push(CustomRenderElement::from(elem));
+                    }
+                }
+            }
+            elements.extend(strip_elems.into_iter().rev());
+        }
+
         // 1. Layer::Overlay surfaces (macOS Dock panel, System popups, Notifications, Lock screens)
         {
             let layer_map = layer_map_for_output(&state.output);
@@ -3589,7 +4197,6 @@ pub fn run_drm(
 
         // 3. Windows with 1:1 Touchpad Gesture tracking, Kinetic Momentum & Direct Scanout optimization
         state.step_gesture_kinetic();
-        let gesture_offset_x = (state.gesture_swipe_dx * 1.4).round() as i32;
 
         for (window, rect) in layouts.iter().rev() {
             if !crate::layout::is_window_mapped(window) {
@@ -3601,8 +4208,13 @@ pub fn run_drm(
                 continue;
             }
 
-            let mut shifted_rect = *rect;
-            shifted_rect.loc.x += gesture_offset_x;
+            let shifted_rect = crate::render::apply_gesture_window_transform(
+                *rect,
+                state.gesture_swipe_dx,
+                state.gesture_swipe_dy,
+                state.gesture_active,
+            );
+            let focus_t = state.layout.window_focus_factor(window);
 
             let is_active = active_window.as_ref() == Some(window);
             let phys_rect = Rectangle::new(
@@ -3658,29 +4270,8 @@ pub fn run_drm(
                 let tabs = state.layout.window_tabs_metadata(win_id);
                 let (app_id, title) = crate::layout::window_metadata(window);
                 let rounded_header = glow_shader.as_ref().map(|manager| {
-                    let (header_bg, _, _) =
-                        crate::render::compute_titlebar_colors(&palette, is_active, false);
-                    let bg_top = if is_active {
-                        [
-                            (header_bg.r() + 0.035).min(1.0),
-                            (header_bg.g() + 0.038).min(1.0),
-                            (header_bg.b() + 0.048).min(1.0),
-                            0.98,
-                        ]
-                    } else {
-                        [
-                            (header_bg.r() + 0.018).min(1.0),
-                            (header_bg.g() + 0.020).min(1.0),
-                            (header_bg.b() + 0.025).min(1.0),
-                            0.95,
-                        ]
-                    };
-                    let bg_bottom = [header_bg.r(), header_bg.g(), header_bg.b(), 0.98];
-                    let rim = if is_active {
-                        [1.0, 1.0, 1.0, 0.16]
-                    } else {
-                        [1.0, 1.0, 1.0, 0.07]
-                    };
+                    let (bg_top, bg_bottom, rim) =
+                        crate::render::titlebar_gradient_plates(&palette, focus_t);
                     let header_log = Rectangle::new(
                         glow_rect.loc,
                         smithay::utils::Size::from((glow_rect.size.w, titlebar_h)),
@@ -3710,6 +4301,7 @@ pub fn run_drm(
                     &tabs,
                     rounded_header,
                     state.snap_flyout_window == Some(win_id),
+                    &titlebar_buttons_layout,
                 );
             }
 
@@ -3740,10 +4332,10 @@ pub fn run_drm(
             }
 
             // 4. Clean Elevation Shadow & Subtle Glass Rim (Behind window content in front-to-back ordering)
-            if is_active && !is_fs {
+            if !is_fs {
                 let is_high_vis =
                     state.accessibility.high_vis_focus_ring || state.accessibility.high_contrast;
-                let (border_alpha, border_w, halo_radiance) = if is_high_vis {
+                let (active_border_alpha, active_border_w, active_halo) = if is_high_vis {
                     (0.95_f32, 2.0_f32, 0.16_f32)
                 } else {
                     match window_border_style.as_str() {
@@ -3752,60 +4344,42 @@ pub fn run_drm(
                         _ => (0.48, 1.25, 0.0),
                     }
                 };
-                let (ring_width, ring_color) = if is_high_vis {
-                    (
-                        3,
-                        Color32F::new(
-                            palette.primary.r,
-                            palette.primary.g,
-                            palette.primary.b,
-                            0.95,
-                        ),
-                    )
-                } else {
-                    (
-                        1,
-                        Color32F::new(
-                            palette.primary.r,
-                            palette.primary.g,
-                            palette.primary.b,
-                            border_alpha,
-                        ),
-                    )
-                };
-                if let Some(manager) = glow_shader.as_ref() {
-                    let halo_color = [
-                        palette.primary.r,
-                        palette.primary.g,
-                        palette.primary.b,
-                        halo_radiance,
-                    ];
-                    let border_color = [
-                        palette.primary.r,
-                        palette.primary.g,
-                        palette.primary.b,
-                        border_alpha,
-                    ];
-                    let glow_elem = manager.create_styled_element(
-                        glow_rect,
-                        38,
-                        corner_radii,
-                        halo_color,
-                        border_color,
-                        border_w,
+                let (glow_size, halo_color, border_color, border_w) =
+                    crate::render::compute_blended_window_rim(
+                        &palette,
+                        focus_t,
+                        active_border_alpha,
+                        active_border_w,
+                        active_halo,
                     );
-                    elements.push(CustomRenderElement::from(glow_elem));
-                } else if border_alpha > 0.01 {
+                if let Some(manager) = glow_shader.as_ref() {
+                    if focus_t > 0.02 || active_border_alpha > 0.01 {
+                        let glow_elem = manager.create_styled_element(
+                            glow_rect,
+                            glow_size,
+                            corner_radii,
+                            halo_color,
+                            border_color,
+                            border_w,
+                        );
+                        elements.push(CustomRenderElement::from(glow_elem));
+                    } else {
+                        let shadow_elem = manager.create_inactive_shadow_element(
+                            glow_rect,
+                            corner_radii,
+                            [1.0, 1.0, 1.0, 0.09],
+                        );
+                        elements.push(CustomRenderElement::from(shadow_elem));
+                    }
+                } else if focus_t > 0.05 && active_border_alpha > 0.01 {
+                    let ring_width = if is_high_vis { 3 } else { 1 };
+                    let ring_color = Color32F::new(
+                        border_color[0],
+                        border_color[1],
+                        border_color[2],
+                        border_color[3],
+                    );
                     draw_glow_ring(&mut elements, phys_rect, 0, ring_width, ring_color, 2);
-                }
-            } else if !is_fs {
-                if let Some(manager) = glow_shader.as_ref() {
-                    let shadow_elem = manager.create_inactive_shadow_element(
-                        glow_rect,
-                        corner_radii,
-                        [1.0, 1.0, 1.0, 0.09],
-                    );
-                    elements.push(CustomRenderElement::from(shadow_elem));
                 } else {
                     let inactive_color = Color32F::new(1.0, 1.0, 1.0, 0.12);
                     draw_glow_ring(&mut elements, phys_rect, 0, 1, inactive_color, 2);
@@ -3813,6 +4387,66 @@ pub fn run_drm(
             }
         }
 
+        // Render closing/minimizing ghost window cards (smooth scale-down & fade)
+        for closing in state.layout.closing_windows() {
+            let closing_rect = closing.logical_rect();
+            let ghost_rect = crate::state::compute_zoomed_glow_rect(
+                closing_rect,
+                state.zoom_level,
+                zoom_pan,
+                base_scale,
+            );
+            if let Some(manager) = glow_shader.as_ref() {
+                let header_elem = manager.create_rounded_header_element(
+                    ghost_rect,
+                    10.0,
+                    [
+                        palette.surface.r,
+                        palette.surface.g,
+                        palette.surface.b,
+                        0.55 * closing.alpha,
+                    ],
+                    [
+                        palette.background.r,
+                        palette.background.g,
+                        palette.background.b,
+                        0.65 * closing.alpha,
+                    ],
+                    [1.0, 1.0, 1.0, 0.14 * closing.alpha],
+                );
+                elements.push(CustomRenderElement::from(header_elem));
+                let shadow_elem = manager.create_styled_element(
+                    ghost_rect,
+                    22,
+                    (10.0, 10.0),
+                    [0.0; 4],
+                    [1.0, 1.0, 1.0, 0.14 * closing.alpha],
+                    1.0,
+                );
+                elements.push(CustomRenderElement::from(shadow_elem));
+            } else {
+                let phys_closing = Rectangle::new(
+                    closing_rect.loc.to_physical_precise_round(fractional_scale) + zoom_pan,
+                    closing_rect
+                        .size
+                        .to_physical_precise_round(fractional_scale),
+                );
+                elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
+                    Id::new(),
+                    phys_closing,
+                    CommitCounter::default(),
+                    Color32F::new(
+                        palette.surface.r,
+                        palette.surface.g,
+                        palette.surface.b,
+                        0.55 * closing.alpha,
+                    ),
+                    Kind::Unspecified,
+                )));
+            }
+        }
+
+        let snap_alpha = state.step_snap_preview_alpha();
         if !has_fullscreen {
             // Render silky translucent luminous mist preview when snapping/docking a window
             if let Some(snap_rect) = state.snap_preview {
@@ -3830,7 +4464,12 @@ pub fn run_drm(
                     let mist_elem = manager.create_snap_preview_element(
                         inset_log,
                         12.0,
-                        [palette.primary.r, palette.primary.g, palette.primary.b, 1.0],
+                        [
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            snap_alpha,
+                        ],
                     );
                     elements.push(CustomRenderElement::from(mist_elem));
                 } else {
@@ -3842,7 +4481,7 @@ pub fn run_drm(
                         palette.primary.r,
                         palette.primary.g,
                         palette.primary.b,
-                        0.10,
+                        0.10 * snap_alpha,
                     );
                     elements.push(CustomRenderElement::from(SolidColorRenderElement::new(
                         Id::new(),
@@ -3970,7 +4609,6 @@ pub fn run_drm(
                 }
             }
 
-            // FAZ 25: Per-Window Dual-Kawase Background Blur & Acrylic Glass Pipeline
             // Per-window Dual-Kawase background blur & acrylic glass pipeline
             if let Some(pipeline) = blur_pipeline.as_mut().filter(|_| !state.game_mode) {
                 let mut glass_regions: Vec<GlassRegion> = Vec::new();
@@ -4059,8 +4697,44 @@ pub fn run_drm(
                     .unwrap_or(&state.output)
             };
             let out_tearing = state.is_tearing_allowed_for_output(output_ref);
-            if pending_crtcs.contains(&drm_output.crtc()) && !out_tearing {
+            if pending_crtcs.contains_key(&drm_output.crtc()) && !out_tearing {
                 continue;
+            }
+            if output_index == 0
+                && state.cas_sharpening_enabled
+                && let Some((ref fs_win, _)) = active_fullscreen
+                && let Some(surface) = crate::layout::window_wl_surface(fs_win)
+                && let Some(buf_size) =
+                    smithay::backend::renderer::utils::with_renderer_surface_state(&surface, |rs| {
+                        rs.buffer_size()
+                    })
+                    .flatten()
+                    .filter(|s| s.w > 16 && s.h > 16)
+            {
+                let out_size = state
+                    .output
+                    .current_mode()
+                    .map(|mode| mode.size)
+                    .unwrap_or_else(|| Size::from((1, 1)));
+                let cas_cfg = crate::glow_shader::CasUpscaleConfig {
+                    enabled: state.cas_sharpening_enabled,
+                    sharpness: state.cas_sharpness,
+                };
+                if crate::glow_shader::should_apply_cas_upscale(
+                    buf_size.w, buf_size.h, out_size.w, out_size.h, cas_cfg,
+                ) && let Some(cas_elem) = blur_pipeline.as_mut().and_then(|pipeline| {
+                    pipeline.generate_cas_sharpen_element(
+                        &mut renderer,
+                        &elements,
+                        true,
+                        out_size,
+                        fractional_scale,
+                        bg_color,
+                        state.cas_sharpness,
+                    )
+                }) {
+                    elements.insert(0, CustomRenderElement::from(cas_elem));
+                }
             }
             if output_index == 0
                 && state.night_light_enabled
@@ -4086,6 +4760,30 @@ pub fn run_drm(
                 } else {
                     elements.insert(0, crate::night_light_overlay(out_size));
                 }
+            }
+            let cf_mode =
+                crate::glow_shader::color_filter_shader_mode(state.accessibility.color_filter);
+            if output_index == 0
+                && cf_mode > 0
+                && !state.game_mode
+                && let Some(cf_elem) = blur_pipeline.as_mut().and_then(|pipeline| {
+                    let out_size = state
+                        .output
+                        .current_mode()
+                        .map(|mode| mode.size)
+                        .unwrap_or_else(|| Size::from((1, 1)));
+                    pipeline.generate_color_filter_element(
+                        &mut renderer,
+                        &elements,
+                        true,
+                        out_size,
+                        fractional_scale,
+                        bg_color,
+                        cf_mode,
+                    )
+                })
+            {
+                elements.insert(0, CustomRenderElement::from(cf_elem));
             }
             let mut secondary_scene = if output_index == 0 {
                 None
@@ -4123,6 +4821,32 @@ pub fn run_drm(
                     scene.insert(0, CustomRenderElement::from(nl_elem));
                 } else {
                     scene.insert(0, crate::night_light_overlay(size));
+                }
+            }
+            if cf_mode > 0
+                && !state.game_mode
+                && let Some(scene) = secondary_scene.as_mut()
+            {
+                let sec_output = state.additional_outputs.get(output_index - 1);
+                let size = sec_output
+                    .and_then(|output| output.current_mode())
+                    .map(|mode| mode.size)
+                    .unwrap_or_else(|| Size::from((1, 1)));
+                let sec_scale = sec_output
+                    .map(|output| output.current_scale().fractional_scale())
+                    .unwrap_or(fractional_scale);
+                if let Some(cf_elem) = blur_pipeline.as_mut().and_then(|pipeline| {
+                    pipeline.generate_color_filter_element(
+                        &mut renderer,
+                        scene,
+                        true,
+                        size,
+                        sec_scale,
+                        bg_color,
+                        cf_mode,
+                    )
+                }) {
+                    scene.insert(0, CustomRenderElement::from(cf_elem));
                 }
             }
             let scene = secondary_scene.as_deref().unwrap_or(&elements);
@@ -4167,9 +4891,7 @@ pub fn run_drm(
                     match drm_output.queue_frame(()) {
                         Ok(()) => {
                             let crtc = drm_output.crtc();
-                            if !pending_crtcs.contains(&crtc) {
-                                pending_crtcs.push(crtc);
-                            }
+                            pending_crtcs.insert(crtc, Instant::now());
                         }
                         Err(err) => {
                             // EmptyFrame (no damage) is normal: nothing will be scanned out, so no VBlank follows.
@@ -4209,7 +4931,12 @@ pub fn run_drm(
                 send_frames_surface_tree(cursor_surface, elapsed_ms);
             }
             for (window, _) in &layouts {
-                if let Some(surface) = crate::layout::window_wl_surface(window) {
+                let win_id = crate::layout::window_stable_id(window);
+                let is_active =
+                    active_window.as_ref() == Some(window) || state.layout.is_fullscreen(window);
+                if state.should_send_window_frame(win_id, is_active, has_fullscreen, elapsed_ms)
+                    && let Some(surface) = crate::layout::window_wl_surface(window)
+                {
                     send_frames_surface_tree(&surface, elapsed_ms);
                 }
             }
@@ -4226,12 +4953,17 @@ pub fn run_drm(
 
         // Flush client socket buffers again after frame callbacks so clients receive frame timing immediately
         let _ = display.flush_clients();
+        state.maybe_update_auto_night_light();
 
         // Adaptive frame pacing: responsive during active spring animations or dragging;
         // relax cleanly when idle to keep CPU/battery usage minimal.
         let is_animating = state.layout.is_animating(usable_area)
             || state.dragged_window.is_some()
-            || state.gesture_kinetic_active;
+            || state.gesture_kinetic_active
+            || state.gesture_active
+            || state.gesture_swipe_dx.abs() > 0.5
+            || state.gesture_swipe_dy.abs() > 0.5
+            || (state.snap_preview.is_some() && state.snap_preview_alpha < 0.99);
         let pace_ms = if state.screen_asleep {
             50
         } else if is_animating {
@@ -4255,7 +4987,35 @@ pub fn run_drm(
 fn handle_pointer_motion_interactions(
     state: &mut CortenCompositor,
     loc: Point<f64, smithay::utils::Logical>,
+    buttons_layout: &str,
 ) {
+    // When dragging a window in Live Spatial Overview, preview the hovered workspace slot without mutating window geometry.
+    if state.overview_mode && state.dragged_window.is_some() {
+        let target_output = state.output_at(loc);
+        if target_output == state.output {
+            let usable_area = {
+                let mut map = layer_map_for_output(&target_output);
+                map.arrange();
+                map.non_exclusive_zone()
+            };
+            let out_loc = target_output.current_location();
+            let out_rel_loc = Point::from((loc.x - out_loc.x as f64, loc.y - out_loc.y as f64));
+            let slots = crate::layout::compute_overview_workspace_slots(
+                usable_area,
+                state.active_workspace_for_output(&target_output),
+                &state
+                    .layout_for_output(&target_output)
+                    .workspace_window_counts(),
+            );
+            state.snap_preview =
+                crate::layout::hit_test_overview_workspace_slot(&slots, out_rel_loc)
+                    .and_then(|ws| slots.into_iter().find(|s| s.workspace == ws))
+                    .map(|s| s.rect);
+        } else {
+            state.snap_preview = None;
+        }
+        return;
+    }
     // If currently adjusting tiling split ratio
     if let Some((drag_start, initial_ratio)) = state.split_drag {
         let target_output = state.output_at(loc);
@@ -4500,14 +5260,25 @@ fn handle_pointer_motion_interactions(
             .rev()
             .find(|(_, r)| r.to_f64().contains(out_rel_loc))
         {
+            let eff_buttons_layout = if target_output == state.output {
+                buttons_layout
+            } else {
+                "hidden"
+            };
             let win_id = crate::layout::window_stable_id(&win);
-            if crate::layout::is_maximize_button_hovered(rect, out_rel_loc) {
+            if crate::layout::is_maximize_button_hovered(rect, out_rel_loc, eff_buttons_layout) {
                 state.snap_flyout_window = Some(win_id);
                 state.snap_preview = None;
             } else if state.snap_flyout_window == Some(win_id)
-                && crate::layout::is_maximize_or_flyout_hovered(rect, out_rel_loc)
+                && crate::layout::is_maximize_or_flyout_hovered(
+                    rect,
+                    out_rel_loc,
+                    eff_buttons_layout,
+                )
             {
-                if let Some(zone) = crate::layout::hit_test_snap_flyout(rect, out_rel_loc) {
+                if let Some(zone) =
+                    crate::layout::hit_test_snap_flyout(rect, out_rel_loc, eff_buttons_layout)
+                {
                     state.snap_preview = Some(crate::layout::compute_snap_zone_rect(
                         usable_area,
                         zone,

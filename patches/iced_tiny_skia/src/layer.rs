@@ -183,8 +183,20 @@ impl Layer {
             &previous.quads,
             &current.quads,
             |(quad, _)| {
-                quad.bounds
-                    .expand(1.0)
+                let bounds = if quad.shadow.color.a > 0.0 {
+                    let blur = quad.shadow.blur_radius.max(0.0);
+                    let shadow_rect = Rectangle {
+                        x: quad.bounds.x + quad.shadow.offset.x - blur,
+                        y: quad.bounds.y + quad.shadow.offset.y - blur,
+                        width: quad.bounds.width + blur * 2.0,
+                        height: quad.bounds.height + blur * 2.0,
+                    };
+                    quad.bounds.union(&shadow_rect)
+                } else {
+                    quad.bounds
+                };
+                bounds
+                    .expand(2.0)
                     .intersection(&current.bounds)
                     .into_iter()
                     .collect()

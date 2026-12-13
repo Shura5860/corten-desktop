@@ -1,7 +1,8 @@
 [Desktop Entry]
 Name=Corten Terminal
 GenericName=Terminal
-Comment=Corten Wayland yerel GPU-hızlandırmalı rust terminali
+Comment=Terminal launcher for Corten Desktop
+Comment[tr]=Corten Masaüstü terminal başlatıcısı
 Exec=corten-terminal
 Icon=corten-terminal
 Terminal=false

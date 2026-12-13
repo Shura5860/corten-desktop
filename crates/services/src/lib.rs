@@ -879,7 +879,7 @@ pub mod portal {
         file_uri_to_path(uri)
     }
 
-    fn file_uri_to_path(uri: &str) -> Result<String, String> {
+    pub fn file_uri_to_path(uri: &str) -> Result<String, String> {
         let encoded = uri
             .strip_prefix("file://")
             .ok_or_else(|| "capture output must be a local file URI".to_string())?;

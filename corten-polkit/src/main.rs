@@ -144,16 +144,6 @@ impl TryInto<LayershellCustomActions> for Message {
     }
 }
 
-fn secure_wipe(s: &mut String) {
-    unsafe {
-        let bytes = s.as_bytes_mut();
-        for b in bytes {
-            std::ptr::write_volatile(b, 0);
-        }
-    }
-    s.clear();
-}
-
 /// Authenticates using the system SUID-root `polkit-agent-helper-1` binary so `polkitd`
 /// accepts `AuthenticationAgentResponse` (which requires UID 0).
 /// Returns `Some(true)` on success, `Some(false)` on wrong password, or `None` if helper not found.
@@ -218,7 +208,7 @@ pub struct CortenPolkitApp {
 
 impl Drop for CortenPolkitApp {
     fn drop(&mut self) {
-        secure_wipe(&mut self.password_input);
+        corten_auth::zeroize_string(&mut self.password_input);
     }
 }
 
@@ -320,7 +310,7 @@ impl Application for CortenPolkitApp {
                                 self.language = Language::from_code(&app_cfg.get().language);
                             }
                             self.current_request = Some(req.clone());
-                            secure_wipe(&mut self.password_input);
+                            corten_auth::zeroize_string(&mut self.password_input);
                             self.error_message = None;
 
                             // Request appeared: activate fullscreen overlay on top of all windows
@@ -338,7 +328,7 @@ impl Application for CortenPolkitApp {
                         }
                     } else if self.current_request.is_some() {
                         self.current_request = None;
-                        secure_wipe(&mut self.password_input);
+                        corten_auth::zeroize_string(&mut self.password_input);
                         self.error_message = None;
 
                         // Request cleared: return to idle 1x1 footprint
@@ -387,7 +377,7 @@ impl Application for CortenPolkitApp {
                             };
                             (ok, false)
                         };
-                    secure_wipe(&mut pass);
+                    corten_auth::zeroize_string(&mut pass);
 
                     if authenticated {
                         info!(
@@ -398,7 +388,7 @@ impl Application for CortenPolkitApp {
                             *guard = None;
                         }
                         self.current_request = None;
-                        secure_wipe(&mut self.password_input);
+                        corten_auth::zeroize_string(&mut self.password_input);
 
                         // Only send direct D-Bus response if polkit-agent-helper-1 was not available
                         if !helper_handled_response {
@@ -451,7 +441,7 @@ impl Application for CortenPolkitApp {
                                 )
                                 .into(),
                         );
-                        secure_wipe(&mut self.password_input);
+                        corten_auth::zeroize_string(&mut self.password_input);
                     }
                 }
             }
@@ -460,7 +450,7 @@ impl Application for CortenPolkitApp {
                     *guard = None;
                 }
                 self.current_request = None;
-                secure_wipe(&mut self.password_input);
+                corten_auth::zeroize_string(&mut self.password_input);
                 self.error_message = None;
 
                 return Task::batch(vec![
@@ -740,20 +730,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn auth_request_creation() {
-        let req = AuthRequest {
-            action_id: "org.corten.test".into(),
-            message: "Test Auth".into(),
-            cookie: "test_cookie_123".into(),
-            target_user: "shura".into(),
-            target_uid: 1000,
-        };
-        assert_eq!(req.action_id, "org.corten.test");
-        assert_eq!(req.cookie, "test_cookie_123");
-        assert_eq!(req.target_user, "shura");
-        assert_eq!(req.target_uid, 1000);
+    fn password_zeroization_clears_secret_buffer() {
+        let mut secret = String::from("correct-horse-battery-staple");
+        corten_auth::zeroize_string(&mut secret);
+        assert!(secret.is_empty());
+        assert_eq!(secret.len(), 0);
     }
 }

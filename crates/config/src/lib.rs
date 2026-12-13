@@ -54,6 +54,23 @@ pub fn is_secure_file(path: &Path) -> bool {
     true
 }
 
+fn atomic_write_file(path: &Path, contents: &str) -> Result<(), ConfigError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config.toml");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    fs::write(&tmp_path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
 /// Generic configuration manager supporting typed load, save, and live watch
 pub struct ConfigManager<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> {
     path: PathBuf,
@@ -85,18 +102,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> ConfigM
                 Ok(cfg) => cfg,
                 Err(err) => {
                     warn!(
-                        "Failed to parse config file {:?}: {}. Falling back to default.",
+                        "Failed to parse config file {:?}: {}. Returning in-memory defaults without overwriting file.",
                         path, err
                     );
-                    let default_cfg = T::default();
-                    let serialized = toml::to_string_pretty(&default_cfg)?;
-                    fs::write(path, serialized)?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-                    }
-                    default_cfg
+                    T::default()
                 }
             }
         } else {
@@ -106,12 +115,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> ConfigM
             );
             let default_cfg = T::default();
             let serialized = toml::to_string_pretty(&default_cfg)?;
-            fs::write(path, serialized)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-            }
+            atomic_write_file(path, &serialized)?;
             default_cfg
         };
 
@@ -126,15 +130,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> ConfigM
         &self.current
     }
 
-    /// Saves the current configuration to disk
+    /// Saves the current configuration to disk atomically
     pub fn save(&self) -> Result<(), ConfigError> {
         let serialized = toml::to_string_pretty(&self.current)?;
-        fs::write(&self.path, serialized)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
-        }
+        atomic_write_file(&self.path, &serialized)?;
         info!("Saved configuration to {:?}", self.path);
         Ok(())
     }
@@ -153,7 +152,11 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> ConfigM
         let mut watcher = RecommendedWatcher::new(
             move |res: Result<Event, notify::Error>| match res {
                 Ok(event) => {
-                    if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
+                    let touches_target =
+                        event.paths.is_empty() || event.paths.iter().any(|p| p == &path);
+                    if touches_target
+                        && matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_))
+                    {
                         debug!("Config file modified: {:?}", path);
                         // Brief pause to prevent reading while writer is flushing
                         std::thread::sleep(Duration::from_millis(50));
@@ -174,7 +177,11 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + Send + 'static> ConfigM
             Config::default().with_poll_interval(Duration::from_secs(1)),
         )?;
 
-        watcher.watch(&self.path, RecursiveMode::NonRecursive)?;
+        if let Some(parent) = self.path.parent() {
+            watcher.watch(parent, RecursiveMode::NonRecursive)?;
+        } else {
+            watcher.watch(&self.path, RecursiveMode::NonRecursive)?;
+        }
         info!(
             "Watching configuration file {:?} for live changes",
             self.path
@@ -204,6 +211,7 @@ fn default_density() -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppearanceConfig {
     pub theme_mode: ThemeModeChoice,
     pub accent_color: String,
@@ -229,6 +237,14 @@ pub struct AppearanceConfig {
     pub window_gap: i32,
     #[serde(default = "default_window_border_style")]
     pub window_border_style: String,
+    #[serde(default = "default_auto")]
+    pub icon_theme: String,
+    #[serde(default = "default_auto")]
+    pub cursor_theme: String,
+    #[serde(default = "default_cursor_size")]
+    pub cursor_size: u32,
+    #[serde(default = "default_titlebar_buttons_layout")]
+    pub titlebar_buttons_layout: String,
 }
 
 fn default_window_corner_radius() -> u16 {
@@ -241,6 +257,18 @@ fn default_window_gap() -> i32 {
 
 fn default_window_border_style() -> String {
     "subtle".to_string()
+}
+
+fn default_auto() -> String {
+    "auto".to_string()
+}
+
+fn default_cursor_size() -> u32 {
+    24
+}
+
+fn default_titlebar_buttons_layout() -> String {
+    "right".to_string()
 }
 
 impl Default for AppearanceConfig {
@@ -261,6 +289,10 @@ impl Default for AppearanceConfig {
             window_corner_radius: default_window_corner_radius(),
             window_gap: default_window_gap(),
             window_border_style: default_window_border_style(),
+            icon_theme: default_auto(),
+            cursor_theme: default_auto(),
+            cursor_size: default_cursor_size(),
+            titlebar_buttons_layout: default_titlebar_buttons_layout(),
         }
     }
 }
@@ -338,6 +370,14 @@ impl WindowRuleConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomKeybindingConfig {
+    pub name: String,
+    pub chord: String,
+    pub command: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeybindingsConfig {
@@ -391,6 +431,8 @@ pub struct KeybindingsConfig {
     pub snap_down: String,
     pub split_horizontal: String,
     pub split_vertical: String,
+    #[serde(default)]
+    pub custom: Vec<CustomKeybindingConfig>,
 }
 
 impl Default for KeybindingsConfig {
@@ -446,31 +488,27 @@ impl Default for KeybindingsConfig {
             swap_next: "Super+Shift+J".into(),
             swap_previous: "Super+Shift+K".into(),
             swap_master: "Super+Shift+Return".into(),
+            custom: Vec::new(),
         }
     }
 }
 
 impl KeybindingsConfig {
-    /// Match a compositor key event against a named configured action.
-    /// Chords use the stable human-readable form `Super+Shift+S`.
-    pub fn matches(
-        &self,
-        action: &str,
+    /// Parses a chord string like `"Super+Shift+S"` and checks if it matches the key event.
+    pub fn matches_chord(
+        chord: &str,
         key: &str,
         logo: bool,
         ctrl: bool,
         alt: bool,
         shift: bool,
     ) -> bool {
-        let Some(binding) = self.binding(action) else {
-            return false;
-        };
         let mut expected_logo = false;
         let mut expected_ctrl = false;
         let mut expected_alt = false;
         let mut expected_shift = false;
         let mut expected_key: Option<String> = None;
-        for part in binding.split('+') {
+        for part in chord.split('+') {
             let normalized = part.trim().to_ascii_lowercase();
             match normalized.as_str() {
                 "super" | "logo" | "meta" => expected_logo = true,
@@ -486,6 +524,42 @@ impl KeybindingsConfig {
             && expected_ctrl == ctrl
             && expected_alt == alt
             && expected_shift == shift
+    }
+
+    /// Match a compositor key event against a named configured action.
+    /// Chords use the stable human-readable form `Super+Shift+S`.
+    pub fn matches(
+        &self,
+        action: &str,
+        key: &str,
+        logo: bool,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    ) -> bool {
+        let Some(binding) = self.binding(action) else {
+            return false;
+        };
+        Self::matches_chord(binding, key, logo, ctrl, alt, shift)
+    }
+
+    /// Returns the shell command of the first matching user-defined custom keybinding.
+    pub fn match_custom_command(
+        &self,
+        key: &str,
+        logo: bool,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    ) -> Option<&str> {
+        self.custom.iter().find_map(|entry| {
+            let cmd = entry.command.trim();
+            if !cmd.is_empty() && Self::matches_chord(&entry.chord, key, logo, ctrl, alt, shift) {
+                Some(cmd)
+            } else {
+                None
+            }
+        })
     }
 
     fn binding(&self, action: &str) -> Option<&str> {
@@ -554,6 +628,7 @@ impl KeybindingsConfig {
             "ai_assistant" => &mut self.ai_assistant,
             "power_menu" => &mut self.power_menu,
             "window_overview" => &mut self.window_overview,
+            "cheat_sheet" => &mut self.cheat_sheet,
             "settings" => &mut self.settings,
             "close_window" => &mut self.close_window,
             "focus_next" => &mut self.focus_next,
@@ -609,6 +684,10 @@ pub struct DisplaySettingsConfig {
     pub scale_pct: u32,
     pub night_light: bool,
     pub auto_night_light: bool,
+    #[serde(default = "default_night_light_start_hour")]
+    pub night_light_start_hour: u8,
+    #[serde(default = "default_night_light_end_hour")]
+    pub night_light_end_hour: u8,
     pub brightness_pct: u8,
     pub secondary_output: String,
     pub secondary_scale_pct: u32,
@@ -627,19 +706,37 @@ pub struct DisplaySettingsConfig {
     pub xwayland_force_zero_scaling: bool,
     #[serde(default = "default_true_bool")]
     pub auto_fullscreen_game_mode: bool,
+    #[serde(default)]
+    pub cas_sharpening: bool,
+    #[serde(default = "default_cas_sharpness")]
+    pub cas_sharpness: f32,
 }
 
 fn default_true_bool() -> bool {
     true
 }
 
+fn default_cas_sharpness() -> f32 {
+    0.65
+}
+
+fn default_night_light_start_hour() -> u8 {
+    19
+}
+
+fn default_night_light_end_hour() -> u8 {
+    7
+}
+
 impl Default for DisplaySettingsConfig {
     fn default() -> Self {
         Self {
-            resolution: "1920x1080@60Hz".into(),
+            resolution: "auto".into(),
             scale_pct: 100,
             night_light: false,
             auto_night_light: false,
+            night_light_start_hour: default_night_light_start_hour(),
+            night_light_end_hour: default_night_light_end_hour(),
             brightness_pct: 100,
             secondary_output: "None".into(),
             secondary_scale_pct: 100,
@@ -654,6 +751,27 @@ impl Default for DisplaySettingsConfig {
             max_luminance_nits: Some(400),
             xwayland_force_zero_scaling: true,
             auto_fullscreen_game_mode: true,
+            cas_sharpening: false,
+            cas_sharpness: 0.65,
+        }
+    }
+}
+
+impl DisplaySettingsConfig {
+    /// Returns whether night light should be active at local `hour` (0..=23).
+    pub fn is_night_light_active_at_hour(&self, hour: u32) -> bool {
+        if !self.auto_night_light {
+            return self.night_light;
+        }
+        let h = (hour % 24) as u8;
+        let start = self.night_light_start_hour.min(23);
+        let end = self.night_light_end_hour.min(23);
+        if start == end {
+            self.night_light
+        } else if start > end {
+            h >= start || h < end
+        } else {
+            h >= start && h < end
         }
     }
 }
@@ -664,6 +782,26 @@ pub struct PowerSettingsConfig {
     pub screen_sleep_mins: u32,
     pub suspend_mins: u32,
     pub power_profile: String,
+    #[serde(default = "default_true_bool")]
+    pub auto_power_ac_battery: bool,
+    #[serde(default = "default_ac_power_profile")]
+    pub ac_power_profile: String,
+    #[serde(default = "default_battery_power_profile")]
+    pub battery_power_profile: String,
+    #[serde(default = "default_battery_refresh_hz")]
+    pub battery_refresh_hz: u32,
+}
+
+fn default_ac_power_profile() -> String {
+    "performance".into()
+}
+
+fn default_battery_power_profile() -> String {
+    "power-saver".into()
+}
+
+fn default_battery_refresh_hz() -> u32 {
+    60
 }
 
 impl Default for PowerSettingsConfig {
@@ -672,6 +810,10 @@ impl Default for PowerSettingsConfig {
             screen_sleep_mins: 15,
             suspend_mins: 30,
             power_profile: "balanced".into(),
+            auto_power_ac_battery: true,
+            ac_power_profile: default_ac_power_profile(),
+            battery_power_profile: default_battery_power_profile(),
+            battery_refresh_hz: default_battery_refresh_hz(),
         }
     }
 }
@@ -686,7 +828,6 @@ pub struct AiSettingsConfig {
     pub backend_url: String,
     pub custom_model_path: String,
     pub auto_gpu_release_on_game: bool,
-    pub idle_unload_mins: u32,
 }
 
 impl Default for AiSettingsConfig {
@@ -698,8 +839,277 @@ impl Default for AiSettingsConfig {
             backend_url: "http://127.0.0.1:11435".into(),
             custom_model_path: String::new(),
             auto_gpu_release_on_game: true,
-            idle_unload_mins: 5,
         }
+    }
+}
+
+/// Loads the configured language code from `appearance.toml`, if readable.
+pub fn load_appearance_language_code() -> Option<String> {
+    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+        .ok()
+        .map(|mgr| mgr.get().language.clone())
+}
+
+/// Formats a byte count using compact binary-prefix labels (`B`, `KB`, `MB`, `GB`, `TB`).
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    const TB: f64 = GB * 1024.0;
+    let b = bytes as f64;
+    if b >= TB {
+        format!("{:.2} TB", b / TB)
+    } else if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelPosition {
+    Top,
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+impl PanelPosition {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelStyle {
+    #[default]
+    Floating,
+    Islands,
+    Flush,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomScriptConfig {
+    pub name: String,
+    pub command: String,
+    #[serde(default = "default_script_interval")]
+    pub interval_secs: u64,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub on_click: Option<String>,
+    #[serde(default)]
+    pub on_right_click: Option<String>,
+}
+
+fn default_script_interval() -> u64 {
+    30
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelConfig {
+    pub height: u32,
+    pub position: PanelPosition,
+    pub style: PanelStyle,
+    #[serde(default = "default_panel_time_format")]
+    pub time_format: String,
+    #[serde(default = "default_panel_date_format")]
+    pub date_format: String,
+    pub show_launcher_button: bool,
+    pub show_audio: bool,
+    pub show_network: bool,
+    pub show_battery: bool,
+    pub autohide: bool,
+    #[serde(default = "default_autohide_mode")]
+    pub autohide_mode: String,
+    #[serde(default = "default_pinned_apps")]
+    pub pinned_apps: Vec<String>,
+    #[serde(default)]
+    pub dual_panel: bool,
+    #[serde(default)]
+    pub custom_scripts: Vec<CustomScriptConfig>,
+}
+
+fn default_panel_time_format() -> String {
+    "%H:%M".into()
+}
+
+fn default_panel_date_format() -> String {
+    "%a, %d %b".into()
+}
+
+fn default_autohide_mode() -> String {
+    "none".into()
+}
+
+fn default_pinned_apps() -> Vec<String> {
+    vec!["files".into(), "settings".into(), "corten-forge".into()]
+}
+
+impl Default for PanelConfig {
+    fn default() -> Self {
+        Self {
+            height: 56,
+            position: PanelPosition::Bottom,
+            style: PanelStyle::Islands,
+            time_format: default_panel_time_format(),
+            date_format: default_panel_date_format(),
+            show_launcher_button: true,
+            show_audio: true,
+            show_network: true,
+            show_battery: false,
+            autohide: false,
+            autohide_mode: default_autohide_mode(),
+            pinned_apps: default_pinned_apps(),
+            dual_panel: false,
+            custom_scripts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WidgetPosition {
+    #[default]
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+pub const CANONICAL_WIDGET_SLOTS: &[&str] = &[
+    "clock_weather",
+    "sysinfo",
+    "music",
+    "pomodoro",
+    "weather_forecast",
+    "network",
+    "disk",
+    "quick_actions",
+    "scratchpad",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetsConfig {
+    #[serde(default)]
+    pub music_enabled: bool,
+    #[serde(default = "default_widget_true")]
+    pub sysinfo_enabled: bool,
+    #[serde(default = "default_widget_true")]
+    pub weather_enabled: bool,
+    #[serde(default)]
+    pub scratchpad_enabled: bool,
+    #[serde(default)]
+    pub network_enabled: bool,
+    #[serde(default = "default_widget_true")]
+    pub clock_enabled: bool,
+    #[serde(default)]
+    pub gpu_enabled: bool,
+    #[serde(default)]
+    pub weather_forecast_enabled: bool,
+    #[serde(default = "default_widget_true")]
+    pub quick_actions_enabled: bool,
+    #[serde(default)]
+    pub disk_enabled: bool,
+    #[serde(default)]
+    pub pomodoro_enabled: bool,
+    #[serde(default)]
+    pub position: WidgetPosition,
+    #[serde(default = "default_widget_margin")]
+    pub margin: (i32, i32, i32, i32),
+    #[serde(default = "default_widget_card_width")]
+    pub card_width: u32,
+    #[serde(default = "default_widget_card_opacity")]
+    pub card_opacity: f32,
+    #[serde(default = "default_widget_order")]
+    pub widget_order: Vec<String>,
+}
+
+fn default_widget_true() -> bool {
+    true
+}
+
+fn default_widget_margin() -> (i32, i32, i32, i32) {
+    (30, 24, 76, 24)
+}
+
+fn default_widget_card_width() -> u32 {
+    336
+}
+
+fn default_widget_card_opacity() -> f32 {
+    0.96
+}
+
+fn default_widget_order() -> Vec<String> {
+    CANONICAL_WIDGET_SLOTS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+impl Default for WidgetsConfig {
+    fn default() -> Self {
+        Self {
+            music_enabled: false,
+            sysinfo_enabled: true,
+            weather_enabled: true,
+            scratchpad_enabled: false,
+            network_enabled: false,
+            clock_enabled: true,
+            gpu_enabled: false,
+            weather_forecast_enabled: false,
+            quick_actions_enabled: true,
+            disk_enabled: false,
+            pomodoro_enabled: false,
+            position: WidgetPosition::TopRight,
+            margin: default_widget_margin(),
+            card_width: default_widget_card_width(),
+            card_opacity: default_widget_card_opacity(),
+            widget_order: default_widget_order(),
+        }
+    }
+}
+
+impl WidgetsConfig {
+    pub fn effective_card_width(&self) -> u32 {
+        self.card_width.clamp(280, 440)
+    }
+
+    pub fn effective_surface_width(&self) -> u32 {
+        self.effective_card_width() + 40
+    }
+
+    pub fn effective_opacity(&self) -> f32 {
+        if self.card_opacity.is_finite() {
+            self.card_opacity.clamp(0.35, 1.0)
+        } else {
+            0.96
+        }
+    }
+
+    pub fn normalized_order(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in &self.widget_order {
+            let trimmed = item.trim();
+            if CANONICAL_WIDGET_SLOTS.contains(&trimmed) && !out.iter().any(|x| x == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        for slot in CANONICAL_WIDGET_SLOTS {
+            if !out.iter().any(|x| x == slot) {
+                out.push((*slot).to_string());
+            }
+        }
+        out
     }
 }
 
@@ -833,5 +1243,114 @@ mod tests {
         let serialized = toml::to_string(&a11y).unwrap();
         let deserialized: AccessibilityConfig = toml::from_str(&serialized).unwrap();
         assert_eq!(a11y, deserialized);
+    }
+
+    #[test]
+    fn test_custom_keybindings_chord_matching_and_serde() {
+        let legacy: KeybindingsConfig = toml::from_str("terminal = \"Super+Return\"\n").unwrap();
+        assert!(legacy.custom.is_empty());
+
+        let mut bindings = KeybindingsConfig::default();
+        bindings.custom.push(CustomKeybindingConfig {
+            name: "Browser".into(),
+            chord: "Super+Shift+B".into(),
+            command: "firefox".into(),
+        });
+        assert_eq!(
+            bindings.match_custom_command("b", true, false, false, true),
+            Some("firefox")
+        );
+        assert_eq!(
+            bindings.match_custom_command("b", true, false, false, false),
+            None
+        );
+
+        let serialized = toml::to_string(&bindings).unwrap();
+        let roundtrip: KeybindingsConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(roundtrip.custom.len(), 1);
+        assert_eq!(roundtrip.custom[0].command, "firefox");
+    }
+
+    #[test]
+    fn test_appearance_visual_identity_defaults_and_legacy_toml() {
+        let legacy: AppearanceConfig = toml::from_str(
+            "accent_color = \"#DE6B48\"\nfont_family = \"Inter\"\nfont_size = 14\nblur_radius = 24\nwallpaper_path = \"\"\ntheme_mode = \"dark\"\n",
+        )
+        .unwrap();
+        assert_eq!(legacy.icon_theme, "auto");
+        assert_eq!(legacy.cursor_theme, "auto");
+        assert_eq!(legacy.cursor_size, 24);
+        assert_eq!(legacy.titlebar_buttons_layout, "right");
+    }
+
+    #[test]
+    fn test_power_settings_ac_battery_defaults_and_legacy_toml() {
+        let legacy: PowerSettingsConfig = toml::from_str(
+            "screen_sleep_mins = 10\nsuspend_mins = 25\npower_profile = \"balanced\"\n",
+        )
+        .unwrap();
+        assert!(legacy.auto_power_ac_battery);
+        assert_eq!(legacy.ac_power_profile, "performance");
+        assert_eq!(legacy.battery_power_profile, "power-saver");
+        assert_eq!(legacy.battery_refresh_hz, 60);
+    }
+
+    #[test]
+    fn test_default_widgets_clean_preset() {
+        let cfg = WidgetsConfig::default();
+        assert!(cfg.clock_enabled);
+        assert!(cfg.sysinfo_enabled);
+        assert!(cfg.weather_enabled);
+        assert!(cfg.quick_actions_enabled);
+        assert!(!cfg.pomodoro_enabled);
+        assert!(!cfg.disk_enabled);
+        assert!(!cfg.gpu_enabled);
+    }
+
+    #[test]
+    fn test_widget_freedom_width_opacity_and_order_defaults() {
+        let mut cfg = WidgetsConfig::default();
+        assert_eq!(cfg.effective_card_width(), 336);
+        assert_eq!(cfg.effective_surface_width(), 376);
+        assert!((cfg.effective_opacity() - 0.96).abs() < 1e-4);
+
+        cfg.card_width = 999;
+        cfg.card_opacity = 0.05;
+        cfg.widget_order = vec!["music".into(), "invalid_slot".into(), "sysinfo".into()];
+        assert_eq!(cfg.effective_card_width(), 440);
+        assert!((cfg.effective_opacity() - 0.35).abs() < 1e-4);
+        let order = cfg.normalized_order();
+        assert_eq!(order[0], "music");
+        assert_eq!(order[1], "sysinfo");
+        assert!(order.contains(&"clock_weather".to_string()));
+        assert!(!order.contains(&"invalid_slot".to_string()));
+    }
+
+    #[test]
+    fn test_format_bytes_scales() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024 * 512), "512 KB");
+        assert_eq!(format_bytes(1024 * 1024 * 128), "128.0 MB");
+        assert_eq!(format_bytes(1024 * 1024 * 1024 * 4), "4.00 GB");
+    }
+
+    #[test]
+    fn test_display_auto_night_light_schedule() {
+        let mut cfg = DisplaySettingsConfig {
+            auto_night_light: true,
+            night_light_start_hour: 19,
+            night_light_end_hour: 7,
+            ..Default::default()
+        };
+        assert!(cfg.is_night_light_active_at_hour(19));
+        assert!(cfg.is_night_light_active_at_hour(2));
+        assert!(!cfg.is_night_light_active_at_hour(7));
+        assert!(!cfg.is_night_light_active_at_hour(14));
+
+        cfg.night_light_start_hour = 21;
+        cfg.night_light_end_hour = 23;
+        assert!(!cfg.is_night_light_active_at_hour(20));
+        assert!(cfg.is_night_light_active_at_hour(21));
+        assert!(!cfg.is_night_light_active_at_hour(23));
     }
 }

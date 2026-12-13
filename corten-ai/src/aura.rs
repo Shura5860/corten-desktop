@@ -23,9 +23,7 @@ fn current_timestamp_secs() -> u64 {
         .unwrap_or(0)
 }
 
-// ============================================================================
-// 1. PERSISTENT USER PROFILE & LONG-TERM VECTOR MEMORY (`memory_router` parity)
-// ============================================================================
+// Persistent user profile & long-term vector memory
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryFact {
@@ -165,7 +163,7 @@ impl AuraMemoryEngine {
                     return Some(format!(
                         "**Saved to AURA Long-Term Memory (ID #{})**\n\
                         • **Fact:** \"{}\"\n\
-                        • **Persistence:** `user_profile.json` + `memory_vector.wal` (HNSW + WAL)",
+                        • **Persistence:** `user_profile.json` + `memory_vector.wal` (Vector Index + WAL)",
                         fact.id, fact.content
                     ));
                 }
@@ -287,9 +285,7 @@ impl AuraMemoryEngine {
     }
 }
 
-// ============================================================================
-// 2. PERSISTENT WORKSPACE RAG ENGINE (`rag_router` & `workspace_router` parity)
-// ============================================================================
+// Persistent workspace RAG engine
 
 pub struct AuraWorkspaceRag;
 
@@ -333,7 +329,6 @@ impl AuraWorkspaceRag {
             Self::index_dir_recursive(&idx, &dir, &mut doc_id, 0);
         }
 
-        let _ = idx.build_hnsw_index();
         let bin_path = aura_data_dir().join("workspace_vector.bin");
         if let Some(p) = bin_path.to_str() {
             let _ = idx.save_to_disk(p);
@@ -418,9 +413,7 @@ impl AuraWorkspaceRag {
     }
 }
 
-// ============================================================================
-// 3. HUMAN-IN-THE-LOOP (HITL) SECURITY GATE & AUDIT LOGGER (`hitl_audit.log`)
-// ============================================================================
+// Human-in-the-loop (HITL) security gate & audit logger (`hitl_audit.log`)
 
 pub struct HitlSecurityGate;
 
@@ -465,9 +458,7 @@ impl HitlSecurityGate {
     }
 }
 
-// ============================================================================
-// 4. 20-TOOL NATIVE RUST REGISTRY (`tools/registry.py` 100% Parity)
-// ============================================================================
+// Native Rust tool registry
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolSchema {
@@ -499,18 +490,18 @@ impl AuraToolRegistry {
                 requires_hitl: false,
             },
             ToolSchema {
-                name: "web_search".into(),
+                name: "workspace_search".into(),
                 category: "Builtin".into(),
-                description: "Searches technical documentation and the local knowledge base.".into(),
+                description: "Searches indexed local workspace files and the local knowledge base.".into(),
                 parameters: "query: str".into(),
                 requires_hitl: false,
             },
             ToolSchema {
-                name: "python_interpreter".into(),
+                name: "math_eval".into(),
                 category: "Builtin".into(),
-                description: "Evaluates short calculation or data processing expressions in a safe sandbox.".into(),
-                parameters: "code: str".into(),
-                requires_hitl: true,
+                description: "Evaluates mathematical expressions using the built-in Rust expression evaluator.".into(),
+                parameters: "expression: str".into(),
+                requires_hitl: false,
             },
             ToolSchema {
                 name: "read_file".into(),
@@ -866,7 +857,7 @@ impl AuraToolRegistry {
                 }
             }
             "read_web_page" => execute_read_web_page(clean_arg),
-            "web_search" => {
+            "workspace_search" => {
                 let results = AuraWorkspaceRag::retrieve_rag_context(clean_arg, 3, None);
                 if results.is_empty() {
                     format!(
@@ -892,9 +883,9 @@ impl AuraToolRegistry {
                     )
                 }
             }
-            "python_interpreter" => match eval_math_expr(clean_arg) {
+            "math_eval" => match eval_math_expr(clean_arg) {
                 Ok(v) => format!("Expression Evaluated: **{}**", v),
-                Err(_) => format!("Expression inspected in safe mode: `{}`", clean_arg),
+                Err(_) => format!("Could not evaluate math expression: `{}`", clean_arg),
             },
             "corten_set_volume" => {
                 let lvl: u8 = clean_arg.parse().unwrap_or(50).min(100);
@@ -1787,9 +1778,7 @@ fn strip_html_tags(html: &str) -> String {
     collapsed.trim().to_string()
 }
 
-// ============================================================================
-// 5. MULTI-STEP REACT AGENT ENGINE (`react_agent_service.py` 100% Parity)
-// ============================================================================
+// Multi-step ReAct agent engine
 
 #[derive(Debug, Clone)]
 pub struct ReActStep {
@@ -1973,9 +1962,7 @@ impl AuraReActAgent {
     }
 }
 
-// ============================================================================
-// 6. PURE RUST MATHEMATICAL EXPRESSION EVALUATOR (`calculator` tool)
-// ============================================================================
+// Pure Rust mathematical expression evaluator (`calculator` / `math_eval` tools)
 
 pub fn extract_math_candidate(text: &str) -> Option<String> {
     let lower = text.to_lowercase();

@@ -109,7 +109,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             layer: Layer::Bottom, // Desktop level: placed directly above wallpaper, beneath any open windows
             margin: initial_config.margin,
             exclusive_zone: 0,
-            size: Some((376, 0)), // Spans full available vertical height cleanly along desktop side
+            size: Some((initial_config.effective_surface_width(), 0)), // Spans full available vertical height cleanly along desktop side
             keyboard_interactivity: KeyboardInteractivity::OnDemand,
             binded_output_name: None,
         },
@@ -161,13 +161,13 @@ impl TryInto<LayershellCustomActions> for Message {
 }
 
 pub struct CortenWidgetsApp {
-    #[allow(dead_code)]
     config_manager: ConfigManager<WidgetsConfig>,
     config: WidgetsConfig,
     _config_watcher: Option<notify::RecommendedWatcher>,
     config_rx: Option<std::sync::mpsc::Receiver<WidgetsConfig>>,
     theme_mode: ThemeMode,
     active_patina: PatinaVariant,
+    custom_accent: String,
     current_track: MusicTrack,
     visualizer: WaveformVisualizer,
     sys_monitor: SysMonitor,
@@ -186,7 +186,6 @@ pub struct CortenWidgetsApp {
     editing_note: bool,
     is_visible: bool,
     edit_mode: bool,
-    #[allow(dead_code)]
     language: Language,
 }
 
@@ -243,6 +242,10 @@ impl CortenWidgetsApp {
             Task::done(Message::LayerAction(LayershellCustomActions::MarginChange(
                 self.config.margin,
             ))),
+            Task::done(Message::LayerAction(LayershellCustomActions::SizeChange((
+                self.config.effective_surface_width(),
+                0,
+            )))),
         ])
     }
 }
@@ -288,20 +291,22 @@ impl Application for CortenWidgetsApp {
 
         let note_content = ScratchpadService::load_note();
         let weather = WeatherService::load_cached_or_default();
-        let (active_patina, theme_mode, language) =
+        let (active_patina, custom_accent, theme_mode, language) =
             ConfigManager::<AppearanceConfig>::load_or_default("appearance")
                 .map(|c| {
                     let p = PatinaVariant::from_code(&c.get().patina);
+                    let a = c.get().accent_color.clone();
                     let m = match c.get().theme_mode {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
                     };
                     let l = Language::from_code(&c.get().language);
-                    (p, m, l)
+                    (p, a, m, l)
                 })
                 .unwrap_or_else(|_| {
                     (
                         PatinaVariant::Rust,
+                        String::new(),
                         ThemeMode::Dark,
                         Language::detect_system(),
                     )
@@ -327,6 +332,7 @@ impl Application for CortenWidgetsApp {
                 config_rx: rx,
                 theme_mode,
                 active_patina,
+                custom_accent,
                 current_track: track,
                 visualizer,
                 sys_monitor,
@@ -356,7 +362,9 @@ impl Application for CortenWidgetsApp {
     }
 
     fn style(&self, _theme: &Self::Theme) -> iced_layershell::Appearance {
-        let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
+        let palette = Palette::for_mode(self.theme_mode)
+            .with_patina(self.active_patina)
+            .with_custom_accent(&self.custom_accent);
         iced_layershell::Appearance {
             background_color: iced::Color::TRANSPARENT,
             text_color: palette.text_primary.to_iced(),
@@ -403,6 +411,7 @@ impl Application for CortenWidgetsApp {
                     ConfigManager::<AppearanceConfig>::load_or_default("appearance")
                 {
                     self.active_patina = PatinaVariant::from_code(&app_cfg.get().patina);
+                    self.custom_accent = app_cfg.get().accent_color.clone();
                     self.theme_mode = match app_cfg.get().theme_mode {
                         corten_config::ThemeModeChoice::Light => ThemeMode::Light,
                         corten_config::ThemeModeChoice::Dark => ThemeMode::Dark,
@@ -501,9 +510,9 @@ impl Application for CortenWidgetsApp {
                 Task::none()
             }
             Message::OpenDrawer => {
-                let _ = std::process::Command::new("corten-widgets")
-                    .arg("--drawer")
-                    .spawn();
+                let exe = std::env::current_exe()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("corten-widgets"));
+                let _ = std::process::Command::new(exe).arg("--drawer").spawn();
                 Task::none()
             }
             Message::ToggleEditMode => {
@@ -536,6 +545,7 @@ impl Application for CortenWidgetsApp {
                     "network" => self.config.network_enabled = false,
                     "disk" => self.config.disk_enabled = false,
                     "scratchpad" => self.config.scratchpad_enabled = false,
+                    "quick_actions" => self.config.quick_actions_enabled = false,
                     _ => {}
                 }
                 let _ = self.config_manager.update(self.config.clone());
@@ -550,12 +560,17 @@ impl Application for CortenWidgetsApp {
             return container(horizontal_space()).width(0.0).height(0.0).into();
         }
 
-        let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
+        let palette = Palette::for_mode(self.theme_mode)
+            .with_patina(self.active_patina)
+            .with_custom_accent(&self.custom_accent);
         let (_, secondary_patina) = self.active_patina.colors();
+
+        let card_w = self.config.effective_card_width() as f32;
+        let half_w = (card_w - corten_theme::Spacing::XS) / 2.0;
 
         let mut cards = iced::widget::column![]
             .spacing(corten_theme::Spacing::SM)
-            .width(Length::Fixed(336.0));
+            .width(Length::Fixed(card_w));
 
         // Plasma-style Edit Mode toolbar (only visible while editing)
         if self.edit_mode {
@@ -619,15 +634,23 @@ impl Application for CortenWidgetsApp {
             })
             .on_press(Message::ToggleEditMode);
 
+            let card_opacity = self.config.effective_opacity();
             let edit_bar = container(
                 row![side_btn, horizontal_space(), add_btn, done_btn]
                     .spacing(6)
                     .align_y(Alignment::Center)
                     .width(Length::Fill),
             )
-            .width(Length::Fixed(336.0))
+            .width(Length::Fixed(card_w))
             .padding([8, 10])
-            .style(move |_| corten_theme::iced_styles::m3_surface_card(palette, Radius::LG));
+            .style(move |_| {
+                let mut st = corten_theme::iced_styles::m3_surface_card(palette, Radius::LG);
+                if let Some(iced::Background::Color(mut bg)) = st.background {
+                    bg.a *= card_opacity;
+                    st.background = Some(iced::Background::Color(bg));
+                }
+                st
+            });
 
             cards = cards.push(edit_bar);
         }
@@ -671,115 +694,122 @@ impl Application for CortenWidgetsApp {
 
         let edit_mode = self.edit_mode;
 
-        // 1. Top Bento Row: Digital Clock (164px) + Weather (164px)
-        if self.config.clock_enabled && self.config.weather_enabled {
-            cards = cards.push(
-                row![
-                    wrap_editable(
-                        self.view_clock_half_card(palette),
-                        "clock",
-                        164.0,
+        for slot in self.config.normalized_order() {
+            match slot.as_str() {
+                "clock_weather" => {
+                    if self.config.clock_enabled && self.config.weather_enabled {
+                        cards = cards.push(
+                            row![
+                                wrap_editable(
+                                    self.view_clock_half_card(palette),
+                                    "clock",
+                                    half_w,
+                                    edit_mode,
+                                    palette
+                                ),
+                                wrap_editable(
+                                    self.view_weather_half_card(palette),
+                                    "weather",
+                                    half_w,
+                                    edit_mode,
+                                    palette
+                                ),
+                            ]
+                            .spacing(corten_theme::Spacing::XS)
+                            .width(Length::Fixed(card_w)),
+                        );
+                    } else if self.config.clock_enabled {
+                        cards = cards.push(wrap_editable(
+                            self.view_clock_card(palette),
+                            "clock",
+                            card_w,
+                            edit_mode,
+                            palette,
+                        ));
+                    } else if self.config.weather_enabled {
+                        cards = cards.push(wrap_editable(
+                            self.view_weather_card(palette),
+                            "weather",
+                            card_w,
+                            edit_mode,
+                            palette,
+                        ));
+                    }
+                }
+                "sysinfo" if self.config.sysinfo_enabled || self.config.gpu_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_sysinfo_card(palette, secondary_patina),
+                        "sysinfo",
+                        card_w,
                         edit_mode,
-                        palette
-                    ),
-                    wrap_editable(
-                        self.view_weather_half_card(palette),
-                        "weather",
-                        164.0,
+                        palette,
+                    ));
+                }
+                "music" if self.config.music_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_media_focus_card(palette),
+                        "music",
+                        card_w,
                         edit_mode,
-                        palette
-                    ),
-                ]
-                .spacing(corten_theme::Spacing::XS)
-                .width(Length::Fixed(336.0)),
-            );
-        } else if self.config.clock_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_clock_card(palette),
-                "clock",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        } else if self.config.weather_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_weather_card(palette),
-                "weather",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-
-        // 2. System Telemetry Card (336px, clickable to open corten-monitor)
-        if self.config.sysinfo_enabled || self.config.gpu_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_sysinfo_card(palette, secondary_patina),
-                "sysinfo",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-
-        // 3. Interactive Media Player Card (336px, real MPRIS controls, no fake track)
-        if self.config.music_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_media_focus_card(palette),
-                "music",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-
-        // 4. Standalone Pomodoro Card when explicitly enabled
-        if self.config.pomodoro_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_pomodoro_card(palette),
-                "pomodoro",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-
-        // Optional extra modules toggled via Widget Drawer (--drawer)
-        if self.config.weather_forecast_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_weather_card(palette),
-                "weather_forecast",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-        if self.config.network_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_network_card(palette),
-                "network",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-        if self.config.disk_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_disk_card(palette),
-                "disk",
-                336.0,
-                edit_mode,
-                palette,
-            ));
-        }
-        if self.config.scratchpad_enabled {
-            cards = cards.push(wrap_editable(
-                self.view_scratchpad_card(palette),
-                "scratchpad",
-                336.0,
-                edit_mode,
-                palette,
-            ));
+                        palette,
+                    ));
+                }
+                "pomodoro" if self.config.pomodoro_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_pomodoro_card(palette),
+                        "pomodoro",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                "weather_forecast" if self.config.weather_forecast_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_weather_card(palette),
+                        "weather_forecast",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                "network" if self.config.network_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_network_card(palette),
+                        "network",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                "disk" if self.config.disk_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_disk_card(palette),
+                        "disk",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                "scratchpad" if self.config.scratchpad_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_scratchpad_card(palette),
+                        "scratchpad",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                "quick_actions" if self.config.quick_actions_enabled => {
+                    cards = cards.push(wrap_editable(
+                        self.view_quick_actions_card(palette),
+                        "quick_actions",
+                        card_w,
+                        edit_mode,
+                        palette,
+                    ));
+                }
+                _ => {}
+            }
         }
 
         // Subtle M3 tonal Edit Mode pill at bottom (hidden while already in Edit Mode)
@@ -855,12 +885,30 @@ impl Application for CortenWidgetsApp {
         })
         .height(Length::Fill);
 
+        let (align_x, align_y) = match self.config.position {
+            WidgetPosition::TopLeft => (
+                iced::alignment::Horizontal::Left,
+                iced::alignment::Vertical::Top,
+            ),
+            WidgetPosition::TopRight => (
+                iced::alignment::Horizontal::Right,
+                iced::alignment::Vertical::Top,
+            ),
+            WidgetPosition::BottomLeft => (
+                iced::alignment::Horizontal::Left,
+                iced::alignment::Vertical::Bottom,
+            ),
+            WidgetPosition::BottomRight => (
+                iced::alignment::Horizontal::Right,
+                iced::alignment::Vertical::Bottom,
+            ),
+        };
         container(scroll_container)
             .width(Length::Fill)
             .height(Length::Fill)
             .padding([8, 8])
-            .align_x(iced::alignment::Horizontal::Right)
-            .align_y(iced::alignment::Vertical::Top)
+            .align_x(align_x)
+            .align_y(align_y)
             .into()
     }
 
@@ -913,12 +961,14 @@ impl CortenWidgetsApp {
         content: Element<'a, Message>,
         palette: Palette,
     ) -> Element<'a, Message> {
+        let card_w = self.config.effective_card_width() as f32;
+        let opacity = self.config.effective_opacity();
         container(content)
-            .width(Length::Fixed(336.0))
+            .width(Length::Fixed(card_w))
             .padding(corten_theme::Spacing::MD)
             .style(move |_| {
                 let mut bg = palette.surface_container_low().to_iced();
-                bg.a = 0.96;
+                bg.a = opacity;
                 container::Style {
                     background: Some(iced::Background::Color(bg)),
                     border: iced::Border {
@@ -1031,13 +1081,15 @@ impl CortenWidgetsApp {
         content: Element<'a, Message>,
         palette: Palette,
     ) -> Element<'a, Message> {
+        let half_w = (self.config.effective_card_width() as f32 - corten_theme::Spacing::XS) / 2.0;
+        let opacity = (self.config.effective_opacity() - 0.02).clamp(0.33, 1.0);
         container(content)
-            .width(Length::Fixed(164.0))
+            .width(Length::Fixed(half_w))
             .height(Length::Fixed(128.0))
             .padding(corten_theme::Spacing::MD)
             .style(move |_| {
                 let mut bg = palette.surface_container_low().to_iced();
-                bg.a = 0.94;
+                bg.a = opacity;
                 container::Style {
                     background: Some(iced::Background::Color(bg)),
                     border: iced::Border {
@@ -1725,7 +1777,6 @@ impl CortenWidgetsApp {
     }
 
     // 6. Quick Actions Card
-    #[allow(dead_code)]
     fn view_quick_actions_card(&self, palette: Palette) -> Element<'_, Message> {
         let lang = self.language;
         let header = self.card_header(
@@ -1871,7 +1922,6 @@ impl CortenWidgetsApp {
     }
 
     // 8. Pomodoro Chrono Card
-    #[allow(dead_code)]
     fn view_pomodoro_card(&self, palette: Palette) -> Element<'_, Message> {
         let lang = self.language;
         let mode_title = self.pomodoro.mode.title(lang);

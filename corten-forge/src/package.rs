@@ -1,4 +1,3 @@
-use corten_config::{AppearanceConfig, ConfigManager};
 use corten_i18n::Language;
 use futures::stream::{self, StreamExt};
 use std::collections::HashSet;
@@ -9,9 +8,10 @@ use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub fn current_language() -> Language {
-    ConfigManager::<AppearanceConfig>::load_or_default("appearance")
-        .map(|c| Language::from_code(&c.get().language))
-        .unwrap_or_else(|_| Language::detect_system())
+    corten_config::load_appearance_language_code()
+        .as_deref()
+        .map(Language::from_code)
+        .unwrap_or_else(Language::detect_system)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -157,7 +157,6 @@ pub const ICON_ACTIVITY: &str = "\u{e038}";
 pub const ICON_CPU: &str = "\u{e0a9}";
 pub const ICON_DOWNLOAD: &str = "\u{e0b2}";
 pub const ICON_ZAP: &str = "\u{e1b4}";
-#[allow(dead_code)]
 pub const ICON_SETTINGS: &str = "\u{e154}";
 
 #[derive(Debug, Clone, Default)]
@@ -2229,35 +2228,6 @@ mod tests {
         );
         let (r, g, b) = PackageSource::Flatpak.badge_color();
         assert!(r > 0.0 && g > 0.0 && b > 0.0);
-    }
-
-    #[test]
-    fn test_sandbox_safety_score_calculation() {
-        let clean_perm = SandboxPermissions {
-            network: false,
-            pulseaudio: true,
-            wayland: true,
-            x11_fallback: false,
-            dri: true,
-            filesystems: vec!["xdg-pictures:rw".into()],
-            dbus_talk: vec![],
-            safety_score: 95,
-            safety_summary: "Protected Sandbox".into(),
-        };
-        assert!(clean_perm.safety_score >= 90);
-
-        let wide_perm = SandboxPermissions {
-            network: true,
-            pulseaudio: true,
-            wayland: false,
-            x11_fallback: true,
-            dri: true,
-            filesystems: vec!["host:rw".into()],
-            dbus_talk: vec![],
-            safety_score: 45,
-            safety_summary: "Extended Permission".into(),
-        };
-        assert!(wide_perm.safety_score < 70);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 Name:           corten-desktop
-Version:        0.6.0
+Version:        0.7.5
 Release:        1%{?dist}
-Summary:        Pure-Rust Wayland desktop environment powered by Smithay, Iced & AURA-CORE
-License:        GPL-3.0-or-later AND MIT
+Summary:        Pure-Rust Wayland desktop environment powered by Smithay & Iced
+License:        GPL-3.0-only
 URL:            https://github.com/Shura5860/corten-desktop
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
 
@@ -59,7 +59,7 @@ for bin in corten-compositor corten-session corten-panel corten-launcher corten-
 done
 install -Dm755 scripts/corten-terminal %{buildroot}%{_bindir}/corten-terminal
 
-install -Dm644 corten-session/corten.desktop \
+install -Dm644 assets/corten.desktop \
     %{buildroot}%{_datadir}/wayland-sessions/corten.desktop
 install -Dm644 corten-portal/corten.portal \
     %{buildroot}%{_datadir}/xdg-desktop-portal/portals/corten.portal
@@ -75,6 +75,9 @@ install -Dm644 corten-portal/corten-portals.conf \
 %{_datadir}/xdg-desktop-portal/corten-portals.conf
 
 %changelog
-* Thu Nov 19 2026 Corten Desktop Contributors - 0.5.0-1
-- Corten Desktop v0.5.0 release with 39 community-requested features across 6 phases
+* Sun Dec 13 2026 Corten Desktop Maintainers - 0.7.5-1
+- Release v0.7.5 (tiny-skia/softbuffer ARGB fixes, NVIDIA DRM stability, corten-settings overhaul)
+
+* Mon Dec 07 2026 Corten Desktop Maintainers - 0.7.4-1
+- Update to v0.7.4 workspace release
 

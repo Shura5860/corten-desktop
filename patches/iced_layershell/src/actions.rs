@@ -38,6 +38,7 @@ pub enum LayershellCustomActionsWithInfo<INFO: Clone> {
     AnchorChange(Anchor),
     LayerChange(Layer),
     MarginChange((i32, i32, i32, i32)),
+    ExclusiveZoneChange(i32),
     SizeChange((u32, u32)),
     VirtualKeyboardPressed {
         time: u32,

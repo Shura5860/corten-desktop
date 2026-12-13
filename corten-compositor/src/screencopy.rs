@@ -135,19 +135,34 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for CortenCompositor {
 impl Dispatch<ZwlrScreencopyManagerV1, ()> for CortenCompositor {
     fn request(
         state: &mut Self,
-        _client: &Client,
+        client: &Client,
         _resource: &ZwlrScreencopyManagerV1,
         request: zwlr_screencopy_manager_v1::Request,
         _data: &(),
         _dhandle: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
+        let is_sandboxed = client
+            .get_data::<crate::handlers::ClientState>()
+            .is_some_and(|d| d.security_context.is_some());
         match request {
             zwlr_screencopy_manager_v1::Request::CaptureOutput {
                 frame,
                 overlay_cursor,
                 output,
             } => {
+                if is_sandboxed {
+                    tracing::warn!("Screencopy denied for sandboxed wp-security-context client");
+                    let frame_obj = data_init.init(
+                        frame,
+                        ScreencopyFrameState {
+                            rect: Rectangle::default(),
+                            overlay_cursor: false,
+                        },
+                    );
+                    frame_obj.failed();
+                    return;
+                }
                 let (phys_size, scale) = output_phys_and_scale(state, &output);
                 let rect = clamp_capture_region(phys_size, scale, None);
                 let frame_state = ScreencopyFrameState {
@@ -166,6 +181,18 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for CortenCompositor {
                 width,
                 height,
             } => {
+                if is_sandboxed {
+                    tracing::warn!("Screencopy denied for sandboxed wp-security-context client");
+                    let frame_obj = data_init.init(
+                        frame,
+                        ScreencopyFrameState {
+                            rect: Rectangle::default(),
+                            overlay_cursor: false,
+                        },
+                    );
+                    frame_obj.failed();
+                    return;
+                }
                 let (phys_size, scale) = output_phys_and_scale(state, &output);
                 let rect = clamp_capture_region(phys_size, scale, Some((x, y, width, height)));
                 let frame_state = ScreencopyFrameState {

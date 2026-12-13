@@ -353,7 +353,7 @@ impl graphics::geometry::Renderer for Renderer {
             } => {
                 layer.draw_primitive_group(
                     primitives,
-                    clip_bounds,
+                    clip_bounds * transformation,
                     transformation,
                 );
 
@@ -366,7 +366,7 @@ impl graphics::geometry::Renderer for Renderer {
             Geometry::Cache(cache) => {
                 layer.draw_primitive_cache(
                     cache.primitives,
-                    cache.clip_bounds,
+                    cache.clip_bounds * transformation,
                     transformation,
                 );
 

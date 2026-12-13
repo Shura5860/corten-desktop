@@ -10,7 +10,6 @@ members = [
     "crates/capture-session",
     "crates/i18n",
     "crates/vector",
-    "crates/llm",
     "examples/preview",
     "corten-notify",
     "corten-launcher",
@@ -34,7 +33,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.4"
+version = "0.7.5"
 edition = "2024"
 license = "GPL-3.0"
 authors = ["Corten Desktop Contributors"]
@@ -62,6 +61,7 @@ directories = "5.0"
 iced_layershell = { path = "patches/iced_layershell" }
 iced_sessionlock = { path = "patches/iced_sessionlock" }
 iced_tiny_skia = { path = "patches/iced_tiny_skia" }
+softbuffer = { path = "patches/softbuffer" }
 
 [profile.release]
 opt-level = 3

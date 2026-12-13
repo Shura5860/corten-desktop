@@ -16,7 +16,7 @@ This is an independent personal project under active development.
 
 - **Tested platforms:** Primarily daily-driven and tested on Arch Linux (DRM/KMS TTY sessions and VMs).
 - **GPU support:** Uses standard Linux DRM/KMS, GBM, EGL (`GlowRenderer`), and `zwp_linux_dmabuf_v1` with no vendor-specific environment hacks. Tested mainly on NVIDIA so far; single-GPU AMD (`amdgpu`) and Intel (`i915`/`xe`) setups use the standard Mesa path. Multi-GPU hybrid laptop output routing (`GpuManager`) is not wired yet.
-- **Localization:** UI strings are currently primarily in Turkish; full i18n coverage is ongoing.
+- **Localization:** Defaults to English with full English and Turkish (EN / TR) localization across the shell.
 - **Stability:** Expect rough edges and breaking config changes between minor releases.
 
 ---
@@ -69,7 +69,7 @@ sudo ./install.sh
 
 Other packaging definitions in [`packaging/`](packaging/):
 - Nix: `nix build github:Shura5860/corten-desktop`
-- Debian: `./packaging/debian/build-deb.sh 0.7.3`
+- Debian: `./packaging/debian/build-deb.sh 0.7.5`
 - Fedora: `rpmbuild -ba packaging/rpm/corten-desktop.spec`
 
 ### Starting a Session & Login Greeter
@@ -149,7 +149,7 @@ Any model exposed by the server (e.g., 1.5B, 3B, 14B, 30B+) is listed dynamicall
   - `cortenctl doctor` — checks `seatd`/logind, DRM nodes, Wayland, PipeWire, and runtime paths.
   - `cortenctl compositor gaming-status` — prints live `explicit_sync`, `direct_scanout`, `vrr_capable`, `vrr_enabled`, `tearing_allowed`, `content_type_game`, `xwayland_keyboard_grab_active`, and `game_mode` state.
 - **Process Isolation & Shell Stack:** Each shell utility is a standalone binary using Iced 0.13 (`tiny-skia`), `iced_layershell`, or `iced_sessionlock`. System integration runs over `zbus` D-Bus (`crates/services`) and shared TOML configs in `~/.config/corten/` (`crates/config`).
-- **Patched Dependencies (`patches/`):** Workspace `[patch.crates-io]` holds targeted fixes for `iced_layershell`, `iced_sessionlock` (boot font loading, keyboard routing before pointer enter, control-channel draining), and `iced_tiny_skia`.
+- **Patched Dependencies (`patches/`):** Workspace `[patch.crates-io]` holds targeted fixes for `iced_layershell` and `iced_sessionlock` (pure `tiny-skia` without `wgpu`, boot font loading, keyboard routing before pointer enter, control-channel draining), `softbuffer` (`Argb8888` Wayland SHM transparency and resize age reset), and `iced_tiny_skia` (shadow damage expansion and transformed geometry clipping).
 
 ### Workspace Components
 

@@ -89,10 +89,8 @@ impl CortenUpdater {
         }
 
         if tarball_url.is_empty() {
-            // Fallback to release tag tarball
-            tarball_url = format!(
-                "https://github.com/{}/archive/refs/tags/{}.tar.gz",
-                GITHUB_REPO, release.tag_name
+            return Err(
+                "No precompiled release binary archive (.tar.gz) found for this release".into(),
             );
         }
 
@@ -181,7 +179,7 @@ impl CortenUpdater {
             return Err("Failed to download update package (network error)".into());
         }
 
-        // Verify downloaded archive is non-empty and matches expected size if provided
+        // Verify downloaded archive is non-empty, matches expected size, and passes SHA256 if provided
         let dl_size = fs::metadata(&tarball_path).map(|m| m.len()).unwrap_or(0);
         if dl_size == 0
             || info
@@ -195,8 +193,68 @@ impl CortenUpdater {
             ));
         }
 
+        if let Some(ref sha_url) = info.sha256_url {
+            progress("Downloading and verifying SHA256 checksum...");
+            let sha_path = tmp_dir.join("update.tar.gz.sha256");
+            let sha_status = tokio::process::Command::new("curl")
+                .args([
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--max-time",
+                    "30",
+                    sha_url,
+                    "-o",
+                    sha_path.to_str().ok_or("Invalid temporary checksum path")?,
+                ])
+                .status()
+                .await
+                .map_err(|e| format!("Failed to download SHA256 checksum: {}", e))?;
+
+            if !sha_status.success() {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("Failed to download SHA256 checksum file".into());
+            }
+
+            let expected_raw = fs::read_to_string(&sha_path)
+                .map_err(|e| format!("Failed to read SHA256 checksum file: {}", e))?;
+            let expected_hex = expected_raw
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if expected_hex.len() != 64 || !expected_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("Invalid SHA256 checksum format in release asset".into());
+            }
+
+            let sum_out = tokio::process::Command::new("sha256sum")
+                .arg(tarball_path.to_str().ok_or("Invalid archive path")?)
+                .output()
+                .await
+                .map_err(|e| format!("Failed to run sha256sum: {}", e))?;
+            if !sum_out.status.success() {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("sha256sum failed on downloaded archive".into());
+            }
+            let actual_hex = String::from_utf8_lossy(&sum_out.stdout)
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if actual_hex != expected_hex {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err(format!(
+                    "SHA256 checksum verification failed (expected {}, got {})",
+                    expected_hex, actual_hex
+                ));
+            }
+        }
+
         // 2. Extract Tarball
-        progress("Extracting and verifying update package...");
+        progress("Extracting update package...");
         let extract_status = tokio::process::Command::new("tar")
             .args([
                 "-xzf",
@@ -230,6 +288,10 @@ impl CortenUpdater {
         }
 
         let bin_src = bin_dir.unwrap_or_else(|| tmp_dir.clone());
+        if !bin_src.join("corten-compositor").exists() && !bin_src.join("corten-session").exists() {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err("Extracted archive does not contain Corten release binaries".into());
+        }
 
         // 4. Detect Install Location & perform an ACTUAL write probe (metadata.readonly() is always false for /usr/local/bin!)
         let target_prefix = Self::detect_install_prefix();
@@ -335,12 +397,10 @@ impl CortenUpdater {
             info.latest_version
         ));
 
-        let lang =
-            corten_config::ConfigManager::<corten_config::AppearanceConfig>::load_or_default(
-                "appearance",
-            )
-            .map(|c| corten_i18n::Language::from_code(&c.get().language))
-            .unwrap_or_else(|_| corten_i18n::Language::detect_system());
+        let lang = corten_config::load_appearance_language_code()
+            .as_deref()
+            .map(corten_i18n::Language::from_code)
+            .unwrap_or_else(corten_i18n::Language::detect_system);
 
         // Desktop Notification
         let body = if lang == corten_i18n::Language::Tr {

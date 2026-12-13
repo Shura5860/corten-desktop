@@ -7,7 +7,7 @@ set -euo pipefail
 # and optionally enables Corten Greeter (greetd + cage).
 
 REPO="Shura5860/corten-desktop"
-FALLBACK_VERSION="v0.5.9"
+FALLBACK_VERSION="v0.7.5"
 ENABLE_GREETER=0
 
 for arg in "$@"; do
@@ -92,9 +92,13 @@ if [[ -f "${ROOT}/corten-portal/corten-portals.conf" ]]; then
 fi
 if [[ -d "${ROOT}/systemd" ]]; then
     install -dm755 /usr/lib/systemd/user
-    for unit in "${ROOT}/systemd/"*.service "${ROOT}/systemd/"*.target; do
+    for unit in "${ROOT}/systemd/"*.service "${ROOT}/systemd/"*.target "${ROOT}/systemd/"*.timer; do
         if [[ -f "${unit}" ]]; then
-            install -Dm644 "${unit}" "/usr/lib/systemd/user/$(basename "${unit}")"
+            dest="/usr/lib/systemd/user/$(basename "${unit}")"
+            install -Dm644 "${unit}" "${dest}"
+            if [[ "${unit}" == *.service ]]; then
+                sed -i 's#/usr/local/bin/#/usr/bin/#g' "${dest}"
+            fi
         fi
     done
 fi
@@ -111,10 +115,19 @@ EOF
 
 install -dm755 /etc/pam.d
 if [[ ! -f /etc/pam.d/corten-lock ]]; then
-    cat > /etc/pam.d/corten-lock << 'EOF'
+    if [[ -f /etc/pam.d/system-auth ]]; then
+        cat > /etc/pam.d/corten-lock << 'EOF'
 #%PAM-1.0
 auth include system-auth
+account include system-auth
 EOF
+    else
+        cat > /etc/pam.d/corten-lock << 'EOF'
+#%PAM-1.0
+auth include login
+account include login
+EOF
+    fi
 fi
 
 if [[ "${ENABLE_GREETER}" -eq 1 && -x /usr/bin/corten-enable-greeter ]]; then

@@ -1,8 +1,6 @@
 # Corten Notify (`corten-notify`)
 
-Lightweight, beautiful, and native Wayland notification daemon for the **Corten Desktop Environment**, built with Rust and `iced` (`wlr-layer-shell`).
-
-![Corten Notification](https://raw.githubusercontent.com/corten-desktop/corten-desktop/main/docs/assets/notify-preview.png)
+Wayland notification daemon for the **Corten Desktop Environment**, built with Rust and `iced` (`wlr-layer-shell`).
 
 ## Features
 - **Native Wayland (`wlr-layer-shell`):** Runs natively on Sway, Niri, Hyprland, and Wayland compositors with zero X11 dependency.

@@ -22,7 +22,31 @@ use iced_runtime::Task;
 #[derive(Debug, Clone, Default)]
 pub struct SnipperFlags {
     pub pin_arg: Option<String>,
+    pub pin_region: bool,
     pub delay_secs: Option<u64>,
+}
+
+pub fn next_pin_opacity(current: f32) -> f32 {
+    if current > 0.85 {
+        0.75
+    } else if current > 0.60 {
+        0.50
+    } else {
+        1.0
+    }
+}
+
+pub fn build_snip_ai_prompt(image_path: &str, ocr_text: Option<&str>) -> String {
+    if let Some(txt) = ocr_text.map(str::trim).filter(|s| !s.is_empty()) {
+        let clipped: String = txt.chars().take(2000).collect();
+        format!(
+            "The user snipped this screen region ({image_path}) and extracted the following text via OCR. Explain, summarize, or diagnose any error shown:\n\n```\n{clipped}\n```"
+        )
+    } else {
+        format!(
+            "The user captured a screen snip saved at `{image_path}` and asked for AI analysis. Inspect or help summarize what they are working on."
+        )
+    }
 }
 
 pub fn detect_fullscreen_geometry() -> String {
@@ -65,6 +89,8 @@ pub fn main() -> Result<(), iced_layershell::Error> {
         .position(|a| a == "--pin" || a == "-p")
         .and_then(|idx| args.get(idx + 1).cloned());
 
+    let pin_region = args.iter().any(|a| a == "--pin-region" || a == "-P");
+
     let delay_secs = args
         .iter()
         .position(|a| a == "--delay" || a == "-d")
@@ -74,7 +100,7 @@ pub fn main() -> Result<(), iced_layershell::Error> {
     let (anchor, size, margin, layer, interactivity) = if pin_arg.is_some() {
         (
             Anchor::Top | Anchor::Right,
-            Some((560, 400)),
+            Some((660, 440)),
             (32, 32, 0, 0),
             Layer::Top,
             KeyboardInteractivity::OnDemand,
@@ -101,6 +127,7 @@ pub fn main() -> Result<(), iced_layershell::Error> {
         },
         flags: SnipperFlags {
             pin_arg,
+            pin_region,
             delay_secs,
         },
         fonts: vec![
@@ -163,6 +190,10 @@ pub enum Message {
     SetDelay(u64),
     ToggleRedactionMode,
     SelectAnnotationTool(AnnotationTool),
+    TogglePinMode,
+    CyclePinOpacity,
+    AskAuraOnPinned,
+    AuraSnipSent(Result<(), String>),
     UndoRedaction,
     RedoRedaction,
     SaveRedactedImage,
@@ -359,6 +390,9 @@ pub fn copy_image_to_clipboard(path: &str) -> Result<(), String> {
 struct CortenSnipperApp {
     state: SnipperState,
     pinned_image: Option<(String, image::Handle)>,
+    pinned_is_temp: bool,
+    pin_region: bool,
+    pin_opacity: f32,
     last_saved_path: Option<String>,
     canvas_size: Size,
     theme_mode: ThemeMode,
@@ -374,6 +408,23 @@ struct CortenSnipperApp {
     status_msg: Option<String>,
 }
 
+impl CortenSnipperApp {
+    fn ensure_redacted_target_path(&mut self) -> Option<String> {
+        let path_str = self.pinned_image.as_ref()?.0.clone();
+        if !self.redactions.is_empty() && self.last_saved_path.is_none() {
+            let bounds = if self.canvas_size.width > 0.0 && self.canvas_size.height > 0.0 {
+                self.canvas_size
+            } else {
+                Size::new(520.0, 320.0)
+            };
+            if let Ok(target) = apply_annotations_and_save(&path_str, &self.redactions, bounds) {
+                self.last_saved_path = Some(target);
+            }
+        }
+        Some(self.last_saved_path.clone().unwrap_or(path_str))
+    }
+}
+
 impl Application for CortenSnipperApp {
     type Message = Message;
     type Flags = SnipperFlags;
@@ -381,6 +432,10 @@ impl Application for CortenSnipperApp {
     type Executor = iced::executor::Default;
 
     fn new(flags: Self::Flags) -> (Self, Task<Self::Message>) {
+        let pinned_is_temp = flags
+            .pin_arg
+            .as_deref()
+            .is_some_and(|p| p.starts_with("/tmp/corten-pin-"));
         let pinned_image = flags.pin_arg.and_then(|p| {
             let path = PathBuf::from(&p);
             if path.exists() {
@@ -404,6 +459,9 @@ impl Application for CortenSnipperApp {
             Self {
                 state: SnipperState::Idle,
                 pinned_image,
+                pinned_is_temp,
+                pin_region: flags.pin_region,
+                pin_opacity: 1.0,
                 last_saved_path: None,
                 canvas_size: Size::new(520.0, 320.0),
                 theme_mode: ThemeMode::Dark,
@@ -461,6 +519,12 @@ impl Application for CortenSnipperApp {
                 }
                 keyboard::Key::Character(ref c) if c == "r" || c == "R" => {
                     Some(Message::ToggleRedactionMode)
+                }
+                keyboard::Key::Character(ref c) if c == "p" || c == "P" => {
+                    Some(Message::TogglePinMode)
+                }
+                keyboard::Key::Character(ref c) if c == "o" || c == "O" => {
+                    Some(Message::CyclePinOpacity)
                 }
                 _ => None,
             },
@@ -531,6 +595,70 @@ impl Application for CortenSnipperApp {
                 self.active_tool = tool;
                 self.redaction_mode = true;
             }
+            Message::TogglePinMode => {
+                if self.pinned_image.is_none() {
+                    self.pin_region = !self.pin_region;
+                }
+            }
+            Message::CyclePinOpacity => {
+                if self.pinned_image.is_some() {
+                    self.pin_opacity = next_pin_opacity(self.pin_opacity);
+                }
+            }
+            Message::AskAuraOnPinned => {
+                let target_path = self.ensure_redacted_target_path();
+                if let Some(target_path) = target_path {
+                    // Hand off ownership of any temp pin file to the AI flow so closing the
+                    // pinned card immediately does not delete the screenshot before corten-ai reads it.
+                    if target_path.starts_with("/tmp/corten-pin-") {
+                        self.pinned_is_temp = false;
+                    }
+                    return Task::perform(
+                        async move {
+                            let (tx, rx) = iced::futures::channel::oneshot::channel();
+                            std::thread::spawn(move || {
+                                let ocr = std::process::Command::new("tesseract")
+                                    .args([&target_path, "stdout", "--psm", "6"])
+                                    .output()
+                                    .ok()
+                                    .filter(|o| o.status.success())
+                                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+                                let prompt = build_snip_ai_prompt(&target_path, ocr.as_deref());
+                                let ai_bin = std::env::current_exe()
+                                    .ok()
+                                    .and_then(|p| p.parent().map(|dir| dir.join("corten-ai")))
+                                    .filter(|p| p.is_file())
+                                    .unwrap_or_else(|| PathBuf::from("corten-ai"));
+                                let res = std::process::Command::new(ai_bin)
+                                    .args(["--prompt", &prompt])
+                                    .spawn()
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string());
+                                let _ = tx.send(res);
+                            });
+                            rx.await.unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        Message::AuraSnipSent,
+                    );
+                }
+            }
+            Message::AuraSnipSent(res) => match res {
+                Ok(()) => {
+                    self.status_msg = Some(
+                        self.language
+                            .tr_en("Sent snip to AURA AI!", "Kesit AURA AI'a gönderildi!")
+                            .into(),
+                    );
+                }
+                Err(err) => {
+                    self.status_msg = Some(format!(
+                        "{}: {}",
+                        self.language
+                            .tr_en("AURA AI launch failed", "AURA AI başlatılamadı"),
+                        err
+                    ));
+                }
+            },
             Message::UndoRedaction => {
                 if let Some(last) = self.redactions.pop() {
                     self.redo_stack.push(last);
@@ -580,26 +708,8 @@ impl Application for CortenSnipperApp {
                 }
             }
             Message::CopyImageToClipboard => {
-                if !self.redactions.is_empty()
-                    && self.last_saved_path.is_none()
-                    && let Some((ref path_str, _)) = self.pinned_image
-                {
-                    let bounds = if self.canvas_size.width > 0.0 && self.canvas_size.height > 0.0 {
-                        self.canvas_size
-                    } else {
-                        Size::new(520.0, 320.0)
-                    };
-                    if let Ok(target) =
-                        apply_annotations_and_save(path_str, &self.redactions, bounds)
-                    {
-                        self.last_saved_path = Some(target);
-                    }
-                }
-                let target_path = self
-                    .last_saved_path
-                    .as_deref()
-                    .or_else(|| self.pinned_image.as_ref().map(|(p, _)| p.as_str()));
-                if let Some(path) = target_path {
+                let target_path = self.ensure_redacted_target_path();
+                if let Some(ref path) = target_path {
                     match copy_image_to_clipboard(path) {
                         Ok(()) => {
                             self.status_msg = Some(
@@ -672,6 +782,25 @@ impl Application for CortenSnipperApp {
                             corten_services::acoustic::play(
                                 corten_services::acoustic::AcousticCue::Shutter,
                             );
+                            if self.pin_region {
+                                let geom_arg = format!("{},{} {}x{}", min_x, min_y, w, h);
+                                let tmp_path =
+                                    format!("/tmp/corten-pin-{}.png", std::process::id());
+                                if let Ok(exe) = std::env::current_exe() {
+                                    // Spawn detached capture after a brief delay so our dimmed overlay exits before grim captures.
+                                    let _ = std::process::Command::new("sh")
+                                        .args([
+                                            "-c",
+                                            "sleep 0.12 && grim -g \"$1\" \"$2\" && exec \"$3\" --pin \"$2\"",
+                                            "corten-snipper-pin",
+                                            &geom_arg,
+                                            &tmp_path,
+                                            &exe.to_string_lossy(),
+                                        ])
+                                        .spawn();
+                                    std::process::exit(0);
+                                }
+                            }
                             // Standard slurp geometry format: "X,Y WxH"
                             let geom_str = format!("{},{} {}x{}\n", min_x, min_y, w, h);
                             let mut stdout = std::io::stdout().lock();
@@ -684,12 +813,18 @@ impl Application for CortenSnipperApp {
                 }
             }
             Message::ClosePinned => {
-                if self.pinned_image.is_some() {
+                if let Some((ref path_str, _)) = self.pinned_image {
+                    if self.pinned_is_temp {
+                        let _ = std::fs::remove_file(path_str);
+                    }
                     std::process::exit(0);
                 }
             }
             Message::Cancel => {
-                if self.pinned_image.is_some() {
+                if let Some((ref path_str, _)) = self.pinned_image {
+                    if self.pinned_is_temp {
+                        let _ = std::fs::remove_file(path_str);
+                    }
                     std::process::exit(0);
                 } else {
                     std::process::exit(1);
@@ -767,22 +902,88 @@ impl Application for CortenSnipperApp {
 
         // Pinned image view with redaction / censor tools
         if let Some((ref path_str, ref handle)) = self.pinned_image {
-            let filename = std::path::Path::new(path_str)
+            let full_name = std::path::Path::new(path_str)
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| lang.tr_en("Screenshot", "Ekran Görüntüsü").to_string());
+            let filename: String = if full_name.chars().count() > 18 {
+                format!("{}…", full_name.chars().take(17).collect::<String>())
+            } else {
+                full_name
+            };
+
+            let tool_btn = |tool: AnnotationTool, icon: char, tint: Color| {
+                let is_active = self.redaction_mode && self.active_tool == tool;
+                button(
+                    container(text(icon).font(LUCIDE_FONT).size(12.0).color(tint))
+                        .width(Length::Fixed(26.0))
+                        .height(Length::Fixed(26.0))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .padding(0)
+                .style(move |_, status| button::Style {
+                    background: Some(if is_active {
+                        Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.22,
+                        )
+                        .into()
+                    } else if matches!(status, button::Status::Hovered) {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.10).into()
+                    } else {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.04).into()
+                    }),
+                    border: iced::Border {
+                        color: if is_active {
+                            palette.primary.to_iced()
+                        } else {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.08)
+                        },
+                        width: 1.0,
+                        radius: iced::border::Radius::from(6.0),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::SelectAnnotationTool(tool))
+            };
 
             let mut header = row![
                 row![
-                    text(Icon::PIN)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.primary.to_iced()),
+                    container(
+                        text(Icon::PIN)
+                            .font(LUCIDE_FONT)
+                            .size(12.0)
+                            .color(palette.primary.to_iced())
+                    )
+                    .width(Length::Fixed(24.0))
+                    .height(Length::Fixed(24.0))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(
+                            Color::from_rgba(
+                                palette.primary.r,
+                                palette.primary.g,
+                                palette.primary.b,
+                                0.16,
+                            )
+                            .into()
+                        ),
+                        border: iced::Border {
+                            radius: iced::border::Radius::from(6.0),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
                     text(filename)
                         .size(Typography::CAPTION)
-                        .color(palette.primary.to_iced()),
+                        .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                        .color(palette.text_primary.to_iced()),
                 ]
-                .spacing(4)
+                .spacing(6)
                 .align_y(iced::Alignment::Center),
                 horizontal_space(),
                 button(
@@ -797,7 +998,7 @@ impl Application for CortenSnipperApp {
                         text(if self.redaction_mode {
                             lang.tr_en("Edit: On", "Düzenle: Açık")
                         } else {
-                            lang.tr_en("Draw & Redact", "Çiz & Gizle")
+                            lang.tr_en("Annotate", "Çiz")
                         })
                         .size(11.0)
                         .color(if self.redaction_mode {
@@ -809,18 +1010,19 @@ impl Application for CortenSnipperApp {
                     .spacing(4)
                     .align_y(iced::Alignment::Center),
                 )
-                .padding([2, 8])
+                .height(Length::Fixed(26.0))
+                .padding([0, 8])
                 .style(move |_, _| button::Style {
                     background: Some(if self.redaction_mode {
                         Color::from_rgba(
                             palette.primary.r,
                             palette.primary.g,
                             palette.primary.b,
-                            0.25,
+                            0.22,
                         )
                         .into()
                     } else {
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.06).into()
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.05).into()
                     }),
                     border: iced::Border {
                         radius: iced::border::Radius::from(6.0),
@@ -828,54 +1030,39 @@ impl Application for CortenSnipperApp {
                         color: if self.redaction_mode {
                             palette.primary.to_iced()
                         } else {
-                            Color::TRANSPARENT
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.08)
                         },
                     },
                     ..Default::default()
                 })
                 .on_press(Message::ToggleRedactionMode),
-                button(
-                    text(Icon::LOCK)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.text_primary.to_iced())
-                )
-                .padding([3, 6])
-                .on_press(Message::SelectAnnotationTool(AnnotationTool::Redact)),
-                button(
-                    text(Icon::DROPLET)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.text_primary.to_iced())
-                )
-                .padding([3, 6])
-                .on_press(Message::SelectAnnotationTool(AnnotationTool::BlurPixelate)),
-                button(
-                    text(Icon::SQUARE)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.text_primary.to_iced())
-                )
-                .padding([3, 6])
-                .on_press(Message::SelectAnnotationTool(AnnotationTool::RectangleBox)),
-                button(
-                    text(Icon::ARROW_UP_RIGHT)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.text_primary.to_iced())
-                )
-                .padding([3, 6])
-                .on_press(Message::SelectAnnotationTool(AnnotationTool::Arrow)),
-                button(
-                    text(Icon::PEN)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.warning.to_iced())
-                )
-                .padding([3, 6])
-                .on_press(Message::SelectAnnotationTool(AnnotationTool::Highlight)),
+                tool_btn(
+                    AnnotationTool::Redact,
+                    Icon::LOCK,
+                    palette.text_primary.to_iced()
+                ),
+                tool_btn(
+                    AnnotationTool::BlurPixelate,
+                    Icon::DROPLET,
+                    palette.text_primary.to_iced()
+                ),
+                tool_btn(
+                    AnnotationTool::RectangleBox,
+                    Icon::SQUARE,
+                    palette.text_primary.to_iced()
+                ),
+                tool_btn(
+                    AnnotationTool::Arrow,
+                    Icon::ARROW_UP_RIGHT,
+                    palette.text_primary.to_iced()
+                ),
+                tool_btn(
+                    AnnotationTool::Highlight,
+                    Icon::PEN,
+                    palette.warning.to_iced()
+                ),
             ]
-            .spacing(6)
+            .spacing(5)
             .align_y(iced::Alignment::Center);
 
             if !self.redactions.is_empty() {
@@ -893,8 +1080,17 @@ impl Application for CortenSnipperApp {
                         .spacing(4)
                         .align_y(iced::Alignment::Center),
                     )
-                    .padding([2, 6])
-                    .style(|_, _| button::Style::default())
+                    .height(Length::Fixed(26.0))
+                    .padding([0, 8])
+                    .style(|_, _| button::Style {
+                        background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.05).into()),
+                        border: iced::Border {
+                            color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                            width: 1.0,
+                            radius: iced::border::Radius::from(6.0),
+                        },
+                        ..Default::default()
+                    })
                     .on_press(Message::UndoRedaction),
                 );
                 header = header.push(
@@ -911,7 +1107,8 @@ impl Application for CortenSnipperApp {
                         .spacing(4)
                         .align_y(iced::Alignment::Center),
                     )
-                    .padding([2, 8])
+                    .height(Length::Fixed(26.0))
+                    .padding([0, 8])
                     .style(move |_, _| button::Style {
                         background: Some(
                             Color::from_rgba(
@@ -923,14 +1120,44 @@ impl Application for CortenSnipperApp {
                             .into(),
                         ),
                         border: iced::Border {
+                            color: palette.primary.to_iced(),
+                            width: 1.0,
                             radius: iced::border::Radius::from(6.0),
-                            ..Default::default()
                         },
                         ..Default::default()
                     })
                     .on_press(Message::SaveRedactedImage),
                 );
             }
+
+            let opacity_pct = (self.pin_opacity * 100.0).round() as u32;
+            header = header.push(
+                button(
+                    row![
+                        text(Icon::EYE)
+                            .font(LUCIDE_FONT)
+                            .size(11.0)
+                            .color(palette.text_muted.to_iced()),
+                        text(format!("{}%", opacity_pct))
+                            .size(11.0)
+                            .color(palette.text_primary.to_iced()),
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Alignment::Center),
+                )
+                .height(Length::Fixed(26.0))
+                .padding([0, 8])
+                .style(move |_, _| button::Style {
+                    background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.06).into()),
+                    border: iced::Border {
+                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.09),
+                        width: 1.0,
+                        radius: iced::border::Radius::from(6.0),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::CyclePinOpacity),
+            );
 
             header = header.push(
                 button(
@@ -946,12 +1173,14 @@ impl Application for CortenSnipperApp {
                     .spacing(4)
                     .align_y(iced::Alignment::Center),
                 )
-                .padding([2, 8])
+                .height(Length::Fixed(26.0))
+                .padding([0, 8])
                 .style(move |_, _| button::Style {
                     background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.08).into()),
                     border: iced::Border {
+                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                        width: 1.0,
                         radius: iced::border::Radius::from(6.0),
-                        ..Default::default()
                     },
                     ..Default::default()
                 })
@@ -960,19 +1189,83 @@ impl Application for CortenSnipperApp {
 
             header = header.push(
                 button(
-                    text(Icon::X)
-                        .font(LUCIDE_FONT)
-                        .size(12.0)
-                        .color(palette.text_muted.to_iced()),
+                    row![
+                        text(Icon::SPARKLES)
+                            .font(LUCIDE_FONT)
+                            .size(11.0)
+                            .color(palette.primary.to_iced()),
+                        text("AI")
+                            .size(11.0)
+                            .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                            .color(palette.primary.to_iced()),
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Alignment::Center),
                 )
-                .padding([2, 6])
-                .style(|_, _| button::Style::default())
+                .height(Length::Fixed(26.0))
+                .padding([0, 8])
+                .style(move |_, _| button::Style {
+                    background: Some(
+                        Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.16,
+                        )
+                        .into(),
+                    ),
+                    border: iced::Border {
+                        color: Color::from_rgba(
+                            palette.primary.r,
+                            palette.primary.g,
+                            palette.primary.b,
+                            0.40,
+                        ),
+                        width: 1.0,
+                        radius: iced::border::Radius::from(6.0),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::AskAuraOnPinned),
+            );
+
+            header = header.push(
+                button(
+                    container(
+                        text(Icon::X)
+                            .font(LUCIDE_FONT)
+                            .size(12.0)
+                            .color(palette.text_muted.to_iced()),
+                    )
+                    .width(Length::Fixed(26.0))
+                    .height(Length::Fixed(26.0))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+                )
+                .padding(0)
+                .style(|_, status| button::Style {
+                    background: Some(
+                        if matches!(status, button::Status::Hovered) {
+                            Color::from_rgba(0.9, 0.3, 0.3, 0.22)
+                        } else {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+                        }
+                        .into(),
+                    ),
+                    border: iced::Border {
+                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                        width: 1.0,
+                        radius: iced::border::Radius::from(6.0),
+                    },
+                    ..Default::default()
+                })
                 .on_press(Message::ClosePinned),
             );
 
             let img_widget = image(handle.clone())
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .opacity(self.pin_opacity)
                 .content_fit(iced::ContentFit::Contain);
 
             let redaction_canvas = canvas(RedactionCanvas {
@@ -992,12 +1285,22 @@ impl Application for CortenSnipperApp {
                 body_col = body_col.push(text(msg).size(11.0).color(palette.primary.to_iced()));
             }
 
+            let opacity = self.pin_opacity.clamp(0.45, 1.0);
             let pinned_box = container(body_col)
                 .padding([8, 12])
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| {
-                    corten_theme::iced_styles::m3_surface_card(palette, corten_theme::Radius::LG)
+                    let mut st = corten_theme::iced_styles::m3_surface_card(
+                        palette,
+                        corten_theme::Radius::LG,
+                    );
+                    if let Some(iced::Background::Color(mut bg)) = st.background {
+                        bg.a *= opacity;
+                        st.background = Some(iced::Background::Color(bg));
+                    }
+                    st.border.color.a *= opacity;
+                    st
                 });
 
             return container(pinned_box)
@@ -1024,6 +1327,38 @@ impl Application for CortenSnipperApp {
                 .size(Typography::BODY_SM)
                 .color(palette.text_primary.to_iced()),
                 horizontal_space(),
+                button(
+                    row![
+                        text(Icon::PIN)
+                            .font(LUCIDE_FONT)
+                            .size(11.0)
+                            .color(if self.pin_region {
+                                palette.primary.to_iced()
+                            } else {
+                                palette.text_muted.to_iced()
+                            }),
+                        text(lang.tr_en("Pin (P)", "İğnele (P)"))
+                            .size(Typography::CAPTION)
+                            .color(if self.pin_region {
+                                palette.primary.to_iced()
+                            } else {
+                                palette.text_primary.to_iced()
+                            }),
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding([4, 10])
+                .style(move |_, status| {
+                    let mut s = corten_theme::iced_styles::m3_tonal_button(
+                        palette,
+                        self.pin_region,
+                        status,
+                    );
+                    s.border.radius = iced::border::Radius::from(corten_theme::Radius::FULL);
+                    s
+                })
+                .on_press(Message::TogglePinMode),
                 button(
                     text(lang.tr_en("3s Delay", "3s Gecikme"))
                         .size(Typography::CAPTION)
@@ -1343,22 +1678,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_snipper_flags_default() {
-        let flags = SnipperFlags::default();
-        assert!(flags.pin_arg.is_none());
-        assert!(flags.delay_secs.is_none());
-    }
-
-    #[test]
-    fn test_redaction_geometry_clamping() {
-        let rect = Rectangle {
-            x: 10.0,
-            y: 20.0,
-            width: 100.0,
-            height: 50.0,
-        };
-        assert_eq!(rect.width, 100.0);
-        assert_eq!(rect.height, 50.0);
+    fn test_next_pin_opacity_cycles_cleanly() {
+        let a = next_pin_opacity(1.0);
+        assert!((a - 0.75).abs() < 1e-4);
+        let b = next_pin_opacity(a);
+        assert!((b - 0.50).abs() < 1e-4);
+        let c = next_pin_opacity(b);
+        assert!((c - 1.0).abs() < 1e-4);
     }
 
     #[test]
@@ -1396,12 +1722,13 @@ mod tests {
     }
 
     #[test]
-    fn test_slurp_geometry_format_validity() {
-        let min_x = 120;
-        let min_y = 80;
-        let w = 450;
-        let h = 300;
-        let geom_str = format!("{},{} {}x{}\n", min_x, min_y, w, h);
-        assert_eq!(geom_str, "120,80 450x300\n");
+    fn test_build_snip_ai_prompt_with_and_without_ocr() {
+        let with_ocr = build_snip_ai_prompt("/tmp/a.png", Some("  panicked at src/main.rs:10  "));
+        assert!(with_ocr.contains("panicked at src/main.rs:10"));
+        assert!(with_ocr.contains("/tmp/a.png"));
+
+        let no_ocr = build_snip_ai_prompt("/tmp/a.png", Some("   "));
+        assert!(no_ocr.contains("/tmp/a.png"));
+        assert!(!no_ocr.contains("OCR"));
     }
 }

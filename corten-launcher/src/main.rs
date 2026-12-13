@@ -7,7 +7,7 @@ use tracing::{error, info};
 use zbus::connection::Builder;
 use zbus::interface;
 
-use corten_config::{AppearanceConfig, ConfigManager};
+use corten_config::{AppearanceConfig, ConfigManager, DisplaySettingsConfig, ThemeModeChoice};
 use corten_i18n::Language;
 use corten_theme::iced_styles::{acrylic_glass_style, input_style};
 use corten_theme::{
@@ -592,6 +592,33 @@ fn render_command_list<'a>(
     palette: Palette,
     lang: Language,
 ) -> Element<'a, Message> {
+    if commands.is_empty() {
+        return container(
+            column![
+                text(Icon::TERMINAL)
+                    .font(LUCIDE_FONT)
+                    .size(28.0)
+                    .color(palette.text_muted.to_iced()),
+                text(lang.tr_en("No matching system command", "Eşleşen sistem komutu yok"))
+                    .size(13.0)
+                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                    .color(palette.text_primary.to_iced()),
+                text(lang.tr_en(
+                    "Try: >mute, >layout, >power, >theme, >scale, >night",
+                    "Dene: >mute, >layout, >power, >theme, >scale, >night",
+                ))
+                .size(11.0)
+                .color(palette.text_muted.to_iced()),
+            ]
+            .spacing(6.0)
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([24, 16])
+        .center_x(Length::Fill)
+        .into();
+    }
+
     let mut list = column![].spacing(4).width(Length::Fill);
     for (idx, cmd) in commands.iter().enumerate() {
         let is_sel = idx == selected_index;
@@ -599,7 +626,7 @@ fn render_command_list<'a>(
 
         let active_strip = container(text(""))
             .width(Length::Fixed(3.0))
-            .height(Length::Fixed(20.0))
+            .height(Length::Fixed(22.0))
             .style(move |_| container::Style {
                 background: Some(iced::Background::Color(if is_sel {
                     palette.primary.to_iced()
@@ -619,16 +646,84 @@ fn render_command_list<'a>(
             (palette.surface.to_iced(), iced::Color::TRANSPARENT)
         };
 
+        let icon_bg = if is_sel {
+            iced::Color::from_rgba(
+                palette.primary.r,
+                palette.primary.g,
+                palette.primary.b,
+                0.16,
+            )
+        } else {
+            iced::Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+        };
+
         let icon_box = container(
             text(cmd.icon_char)
                 .font(LUCIDE_FONT)
-                .size(18.0)
+                .size(15.0)
                 .color(palette.primary.to_iced()),
         )
-        .width(Length::Fixed(28.0))
-        .height(Length::Fixed(28.0))
+        .width(Length::Fixed(30.0))
+        .height(Length::Fixed(30.0))
         .center_x(Length::Fill)
-        .center_y(Length::Fill);
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(icon_bg)),
+            border: iced::Border {
+                color: if is_sel {
+                    iced::Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.35,
+                    )
+                } else {
+                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.08)
+                },
+                width: 1.0,
+                radius: iced::border::Radius::from(Radius::SM),
+            },
+            ..Default::default()
+        });
+
+        let category_pill = container(
+            text(cmd.category_for(lang))
+                .size(10.0)
+                .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                .color(if is_sel {
+                    palette.primary.to_iced()
+                } else {
+                    palette.text_muted.to_iced()
+                }),
+        )
+        .padding([3, 9])
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(if is_sel {
+                iced::Color::from_rgba(
+                    palette.primary.r,
+                    palette.primary.g,
+                    palette.primary.b,
+                    0.14,
+                )
+            } else {
+                iced::Color::from_rgba(1.0, 1.0, 1.0, 0.04)
+            })),
+            border: iced::Border {
+                color: if is_sel {
+                    iced::Color::from_rgba(
+                        palette.primary.r,
+                        palette.primary.g,
+                        palette.primary.b,
+                        0.32,
+                    )
+                } else {
+                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.08)
+                },
+                width: 1.0,
+                radius: iced::border::Radius::from(Radius::FULL),
+            },
+            ..Default::default()
+        });
 
         let item = button(
             row![
@@ -645,15 +740,13 @@ fn render_command_list<'a>(
                 ]
                 .spacing(2.0)
                 .width(Length::Fill),
-                text(lang.tr_en("System Command", "Sistem Komutu"))
-                    .size(10.0)
-                    .color(palette.primary.to_iced()),
+                category_pill,
             ]
             .spacing(Spacing::SM)
             .align_y(Alignment::Center)
             .width(Length::Fill),
         )
-        .padding([6.0, 10.0])
+        .padding([7.0, 10.0])
         .width(Length::Fill)
         .style(move |_, _| button::Style {
             background: Some(iced::Background::Color(bg)),
@@ -673,7 +766,10 @@ fn render_command_list<'a>(
 }
 
 use calc::{eval_math_expression, format_calc_result_localized, parse_color_query_localized};
-use clipboard::{ClipboardEntry, ClipboardManager};
+use clipboard::{
+    ClipboardEntry, ClipboardItemKind, ClipboardManager, classify_clipboard_text,
+    copy_plain_text_to_clipboard, pretty_format_json,
+};
 use config::{LauncherConfig, LauncherStyle};
 use entries::{AppEntry, scan_desktop_entries_for};
 use files::{LauncherFileEntry, find_matching_files};
@@ -853,6 +949,12 @@ pub enum Message {
     LaunchSpecificFile(LauncherFileEntry),
     CopyCalcResult(String),
     CopySpecificClipboard(ClipboardEntry),
+    CopyPlainText(String),
+    CopyFormattedClipboardJson(ClipboardEntry),
+    OpenClipboardUrl(ClipboardEntry),
+    AskAiClipboardEntry(ClipboardEntry),
+    OpenUrl(String),
+    AskAiWithPrompt(String),
     SelectEmoji(String),
     SelectDesktopAction(DesktopAction),
     SelectCategory(AppCategory),
@@ -930,6 +1032,9 @@ pub struct QuickCommand {
     pub name: &'static str,
     pub description: &'static str,
     pub description_tr: &'static str,
+    pub category: &'static str,
+    pub category_tr: &'static str,
+    pub keywords: &'static str,
     pub icon_char: char,
     pub command: &'static str,
 }
@@ -938,6 +1043,92 @@ impl QuickCommand {
     pub fn description_for(&self, lang: Language) -> &'static str {
         lang.tr_en(self.description, self.description_tr)
     }
+
+    pub fn category_for(&self, lang: Language) -> &'static str {
+        lang.tr_en(self.category, self.category_tr)
+    }
+}
+
+fn sync_appearance_toolkits(cfg: &AppearanceConfig) {
+    let mode = match cfg.theme_mode {
+        ThemeModeChoice::Light => ThemeMode::Light,
+        ThemeModeChoice::Dark => ThemeMode::Dark,
+    };
+    let patina = PatinaVariant::from_code(&cfg.patina);
+    let palette = Palette::for_mode(mode).with_patina(patina);
+    let opts = corten_theme::toolkit_bridge::ToolkitVisualOptions {
+        icon_theme: (cfg.icon_theme != "auto").then_some(cfg.icon_theme.as_str()),
+        cursor_theme: (cfg.cursor_theme != "auto").then_some(cfg.cursor_theme.as_str()),
+        cursor_size: Some(cfg.cursor_size),
+        font_family: Some(cfg.font_family.as_str()),
+        font_size: Some(cfg.font_size),
+    };
+    let _ =
+        corten_theme::toolkit_bridge::sync_external_toolkits_with_options(&palette, mode, &opts);
+}
+
+fn execute_quick_command(cmd_str: &str) -> Result<(), String> {
+    if let Some(builtin) = cmd_str.strip_prefix("corten-builtin:") {
+        match builtin {
+            "theme-dark" | "theme-light" => {
+                let mut mgr = ConfigManager::<AppearanceConfig>::load_or_default("appearance")
+                    .map_err(|e| e.to_string())?;
+                let mut cfg = mgr.get().clone();
+                cfg.theme_mode = if builtin == "theme-light" {
+                    ThemeModeChoice::Light
+                } else {
+                    ThemeModeChoice::Dark
+                };
+                sync_appearance_toolkits(&cfg);
+                mgr.update(cfg).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            "night-light-toggle" => {
+                let mut mgr = ConfigManager::<DisplaySettingsConfig>::load_or_default("displays")
+                    .map_err(|e| e.to_string())?;
+                let mut cfg = mgr.get().clone();
+                cfg.auto_night_light = false;
+                cfg.night_light = !cfg.night_light;
+                mgr.update(cfg).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            "scale-100" | "scale-125" | "scale-150" => {
+                let target_pct = match builtin {
+                    "scale-125" => 125,
+                    "scale-150" => 150,
+                    _ => 100,
+                };
+                let mut mgr = ConfigManager::<DisplaySettingsConfig>::load_or_default("displays")
+                    .map_err(|e| e.to_string())?;
+                let mut cfg = mgr.get().clone();
+                cfg.scale_pct = target_pct;
+                mgr.update(cfg).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    launch_fallback_chain(cmd_str)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn filter_quick_commands(query: &str) -> Vec<QuickCommand> {
+    let cmd_query = query.trim_start_matches('>').trim().to_lowercase();
+    QUICK_COMMANDS
+        .iter()
+        .filter(|c| {
+            cmd_query.is_empty()
+                || c.name.to_lowercase().contains(&cmd_query)
+                || c.description.to_lowercase().contains(&cmd_query)
+                || c.description_tr.to_lowercase().contains(&cmd_query)
+                || c.category.to_lowercase().contains(&cmd_query)
+                || c.category_tr.to_lowercase().contains(&cmd_query)
+                || c.keywords.to_lowercase().contains(&cmd_query)
+        })
+        .cloned()
+        .collect()
 }
 
 pub static QUICK_COMMANDS: &[QuickCommand] = &[
@@ -945,6 +1136,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "lock",
         description: "Lock screen (Corten Lock)",
         description_tr: "Ekranı kilitle (Corten Lock)",
+        category: "Session",
+        category_tr: "Oturum",
+        keywords: "kilit ekran oturum security",
         icon_char: Icon::LOCK,
         command: "corten-lock",
     },
@@ -952,6 +1146,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "sleep",
         description: "Suspend system",
         description_tr: "Sistemi askıya al (Suspend)",
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "uyku askı suspend",
         icon_char: Icon::MOON,
         command: "systemctl suspend",
     },
@@ -959,6 +1156,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "screenshot",
         description: "Screenshot tool (Corten Snipper)",
         description_tr: "Ekran alıntısı aracı (Corten Snipper)",
+        category: "Tools",
+        category_tr: "Araçlar",
+        keywords: "ekran görüntüsü alıntı snipper capture",
         icon_char: Icon::CAMERA,
         command: "corten-snipper",
     },
@@ -966,6 +1166,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "settings",
         description: "System Settings (Corten Settings)",
         description_tr: "Sistem Ayarları (Corten Settings)",
+        category: "Apps",
+        category_tr: "Uygulamalar",
+        keywords: "ayarlar tercihler preferences",
         icon_char: Icon::SETTINGS,
         command: "corten-settings",
     },
@@ -973,6 +1176,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "files",
         description: "File Manager (Corten Files)",
         description_tr: "Dosya Yöneticisi (Corten Files)",
+        category: "Apps",
+        category_tr: "Uygulamalar",
+        keywords: "dosya klasör manager",
         icon_char: Icon::FOLDER,
         command: "corten-files",
     },
@@ -980,6 +1186,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "terminal",
         description: "Terminal Emulator",
         description_tr: "Terminal Öykünücüsü",
+        category: "Apps",
+        category_tr: "Uygulamalar",
+        keywords: "uçbirim konsol shell bash",
         icon_char: Icon::TERMINAL,
         command: "corten-terminal || alacritty || foot || kitty || xterm",
     },
@@ -987,6 +1196,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "cheatsheet",
         description: "Keyboard Shortcuts Guide",
         description_tr: "Klavye Kısayolları Rehberi",
+        category: "Tools",
+        category_tr: "Araçlar",
+        keywords: "kısayol rehber help keybindings",
         icon_char: Icon::KEYBOARD,
         command: "corten-launcher --cheat-sheet",
     },
@@ -994,6 +1206,9 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "color-picker",
         description: "Screen Color Picker / Eyedropper (Super+Shift+C)",
         description_tr: "Ekrandan Renk Seçici / Damlalık (Super+Shift+C)",
+        category: "Tools",
+        category_tr: "Araçlar",
+        keywords: "renk hex picker eyedropper",
         icon_char: Icon::DROPLET,
         command: "cortenctl action color-picker",
     },
@@ -1001,27 +1216,229 @@ pub static QUICK_COMMANDS: &[QuickCommand] = &[
         name: "game-mode",
         description: "Toggle Game Mode (VRR + Tearing + DND)",
         description_tr: "Oyun Modunu Aç / Kapat (VRR + Tearing + DND)",
-        icon_char: Icon::ZAP,
+        category: "Gaming",
+        category_tr: "Oyun",
+        keywords: "oyun vrr fps tearing performance",
+        icon_char: Icon::GAMEPAD,
         command: "cortenctl action toggle-game-mode",
     },
     QuickCommand {
         name: "emoji",
         description: "Emoji & Unicode Symbol Picker (Super+.)",
         description_tr: "Emoji ve Unicode Sembol Seçici (Super+.)",
-        icon_char: Icon::KEYBOARD,
+        category: "Tools",
+        category_tr: "Araçlar",
+        keywords: "emoji sembol unicode",
+        icon_char: Icon::SMILE,
         command: "corten-launcher --emoji",
+    },
+    QuickCommand {
+        name: "layout",
+        description: "Cycle Window Layout Mode (Floating / Master / BSP / Scrollable)",
+        description_tr: "Pencere Yerleşim Modunu Değiştir",
+        category: "Window",
+        category_tr: "Pencere",
+        keywords: "yerleşim döşeme tiling bsp monocle window",
+        icon_char: Icon::LAYERS,
+        command: "cortenctl action cycle-layout",
+    },
+    QuickCommand {
+        name: "scrollable",
+        description: "Switch to Horizontal Scrollable Strip Layout",
+        description_tr: "Yatay Kaydırılabilir Şerit Yerleşimine Geç",
+        category: "Window",
+        category_tr: "Pencere",
+        keywords: "şerit niri horizontal layout",
+        icon_char: Icon::LAYOUT_GRID,
+        command: "cortenctl action set-layout-scrollable",
+    },
+    QuickCommand {
+        name: "column-width",
+        description: "Cycle Scrollable Column Width (50% / 66% / 85% / 100%)",
+        description_tr: "Şerit Sütun Genişliğini Değiştir",
+        category: "Window",
+        category_tr: "Pencere",
+        keywords: "sütun genişlik width resize",
+        icon_char: Icon::SLIDERS,
+        command: "cortenctl action cycle-column-width",
+    },
+    QuickCommand {
+        name: "zoom-in",
+        description: "Desktop Accessibility Zoom In",
+        description_tr: "Masaüstü Yakınlaştırmayı Artır",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "büyüt yakınlaştır magnifier",
+        icon_char: Icon::ZOOM_IN,
+        command: "cortenctl action zoom-in",
+    },
+    QuickCommand {
+        name: "zoom-out",
+        description: "Desktop Accessibility Zoom Out",
+        description_tr: "Masaüstü Yakınlaştırmayı Azalt",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "küçült uzaklaştır magnifier",
+        icon_char: Icon::ZOOM_OUT,
+        command: "cortenctl action zoom-out",
+    },
+    QuickCommand {
+        name: "zoom-reset",
+        description: "Reset Desktop Zoom to 1.0x",
+        description_tr: "Masaüstü Yakınlaştırmasını Sıfırla (1.0x)",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "sıfırla reset zoom",
+        icon_char: Icon::MONITOR,
+        command: "cortenctl action zoom-reset",
+    },
+    QuickCommand {
+        name: "mute",
+        description: "Mute / Unmute Default Audio Output",
+        description_tr: "Varsayılan Ses Çıkışını Kapat / Aç",
+        category: "Audio",
+        category_tr: "Ses",
+        keywords: "ses sustur hoparlör audio speaker",
+        icon_char: Icon::VOLUME_X,
+        command: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    },
+    QuickCommand {
+        name: "mic-mute",
+        description: "Mute / Unmute Default Microphone",
+        description_tr: "Mikrofonu Kapat / Aç",
+        category: "Audio",
+        category_tr: "Ses",
+        keywords: "mikrofon sustur ses audio",
+        icon_char: Icon::MIC,
+        command: "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
+    },
+    QuickCommand {
+        name: "volume-up",
+        description: "Increase Volume by 5%",
+        description_tr: "Ses Seviyesini %5 Artır",
+        category: "Audio",
+        category_tr: "Ses",
+        keywords: "ses artır yüksek volume",
+        icon_char: Icon::VOLUME,
+        command: "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+",
+    },
+    QuickCommand {
+        name: "volume-down",
+        description: "Decrease Volume by 5%",
+        description_tr: "Ses Seviyesini %5 Azalt",
+        category: "Audio",
+        category_tr: "Ses",
+        keywords: "ses azalt kıs volume",
+        icon_char: Icon::VOLUME,
+        command: "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
+    },
+    QuickCommand {
+        name: "power-performance",
+        description: "Set Power Profile: Performance",
+        description_tr: "Güç Profilini Ayarla: Yüksek Performans",
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "performans turbo güç profili",
+        icon_char: Icon::GAUGE,
+        command: "powerprofilesctl set performance",
+    },
+    QuickCommand {
+        name: "power-balanced",
+        description: "Set Power Profile: Balanced",
+        description_tr: "Güç Profilini Ayarla: Dengeli",
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "dengeli güç profili normal",
+        icon_char: Icon::BATTERY,
+        command: "powerprofilesctl set balanced",
+    },
+    QuickCommand {
+        name: "power-saver",
+        description: "Set Power Profile: Power Saver",
+        description_tr: "Güç Profilini Ayarla: Güç Tasarrufu",
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "tasarruf pil batarya eco",
+        icon_char: Icon::BATTERY,
+        command: "powerprofilesctl set power-saver",
+    },
+    QuickCommand {
+        name: "night-light",
+        description: "Toggle Warm Night Light Display Filter",
+        description_tr: "Gece Işığı Mavi Işık Filtresini Aç / Kapat",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "gece ışığı mavi filtre sıcaklık",
+        icon_char: Icon::SUN,
+        command: "corten-builtin:night-light-toggle",
+    },
+    QuickCommand {
+        name: "theme-dark",
+        description: "Switch Desktop Theme to Dark Mode",
+        description_tr: "Masaüstü Temasını Koyu Moda Geçir",
+        category: "Appearance",
+        category_tr: "Görünüm",
+        keywords: "koyu karanlık tema dark theme",
+        icon_char: Icon::MOON,
+        command: "corten-builtin:theme-dark",
+    },
+    QuickCommand {
+        name: "theme-light",
+        description: "Switch Desktop Theme to Light Mode",
+        description_tr: "Masaüstü Temasını Açık Moda Geçir",
+        category: "Appearance",
+        category_tr: "Görünüm",
+        keywords: "açık aydınlık tema light theme",
+        icon_char: Icon::SUN,
+        command: "corten-builtin:theme-light",
+    },
+    QuickCommand {
+        name: "scale-100",
+        description: "Set Primary Display Scale to 100%",
+        description_tr: "Ana Ekran Ölçeğini %100 Yap",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "ölçek dpi scale 100",
+        icon_char: Icon::MONITOR,
+        command: "corten-builtin:scale-100",
+    },
+    QuickCommand {
+        name: "scale-125",
+        description: "Set Primary Display Scale to 125%",
+        description_tr: "Ana Ekran Ölçeğini %125 Yap",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "ölçek dpi scale 125 hidpi",
+        icon_char: Icon::MONITOR,
+        command: "corten-builtin:scale-125",
+    },
+    QuickCommand {
+        name: "scale-150",
+        description: "Set Primary Display Scale to 150%",
+        description_tr: "Ana Ekran Ölçeğini %150 Yap",
+        category: "Display",
+        category_tr: "Ekran",
+        keywords: "ölçek dpi scale 150 hidpi",
+        icon_char: Icon::MONITOR,
+        command: "corten-builtin:scale-150",
     },
     QuickCommand {
         name: "reboot",
         description: "Restart System",
         description_tr: "Sistemi Yeniden Başlat",
-        icon_char: Icon::ZAP,
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "yeniden başlat restart",
+        icon_char: Icon::REFRESH,
         command: "systemctl reboot",
     },
     QuickCommand {
         name: "shutdown",
         description: "Shut Down Computer",
         description_tr: "Bilgisayarı Kapat",
+        category: "Power",
+        category_tr: "Güç",
+        keywords: "kapat poweroff",
         icon_char: Icon::POWER,
         command: "systemctl poweroff",
     },
@@ -1720,6 +2137,7 @@ pub struct CortenLauncherApp {
     should_exit: bool,
     status_message: Option<String>,
     entrance: Transition,
+    closing_transition: Option<Transition>,
     mode_transition: Transition,
 }
 
@@ -1775,6 +2193,7 @@ impl Application for CortenLauncherApp {
             .cloned()
             .collect();
         let matcher = nucleo::Matcher::default();
+        files::warm_vector_index_async();
 
         let load_font_task =
             iced::font::load(LUCIDE_FONT_BYTES).map(|_| Message::SearchInputChanged(String::new()));
@@ -1810,6 +2229,7 @@ impl Application for CortenLauncherApp {
                 should_exit: false,
                 status_message: None,
                 entrance: Transition::new(Motion::DURATION_EMPHASIZED_DECELERATE),
+                closing_transition: None,
                 mode_transition: Transition::new(120),
             },
             load_font_task,
@@ -1838,7 +2258,10 @@ impl Application for CortenLauncherApp {
             }
             Some(Message::IcedEvent(event))
         });
-        let animation = if !self.entrance.is_complete() || !self.mode_transition.is_complete() {
+        let animation = if !self.entrance.is_complete()
+            || !self.mode_transition.is_complete()
+            || self.closing_transition.is_some()
+        {
             iced::time::every(Duration::from_millis(16)).map(|_| Message::AnimationTick)
         } else {
             Subscription::none()
@@ -1864,6 +2287,12 @@ impl Application for CortenLauncherApp {
             Message::AnimationTick => {
                 self.entrance.tick(16);
                 self.mode_transition.tick(16);
+                if let Some(closing) = &mut self.closing_transition {
+                    closing.tick(16);
+                    if closing.is_complete() {
+                        self.should_exit = true;
+                    }
+                }
             }
             Message::SearchInputChanged(query) => {
                 if query.starts_with(":clip") && self.mode != LauncherMode::Clipboard {
@@ -1992,7 +2421,7 @@ impl Application for CortenLauncherApp {
                 }
             }
             Message::CopyCalcResult(val) => {
-                let _ = Command::new("wl-copy").arg(&val).spawn();
+                let _ = copy_plain_text_to_clipboard(&val);
                 self.status_message = Some(format!(
                     "{}: {}",
                     self.language.tr_en(
@@ -2003,6 +2432,112 @@ impl Application for CortenLauncherApp {
                 ));
                 if !self.stay_open {
                     self.should_exit = true;
+                }
+            }
+            Message::CopyPlainText(val) => match copy_plain_text_to_clipboard(&val) {
+                Ok(()) => {
+                    self.status_message = Some(
+                        self.language
+                            .tr_en("Copied to clipboard!", "Panoya kopyalandı!")
+                            .to_string(),
+                    );
+                    if !self.stay_open {
+                        self.should_exit = true;
+                    }
+                }
+                Err(e) => {
+                    self.status_message =
+                        Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
+                }
+            },
+            Message::OpenUrl(url) => match Command::new("xdg-open").arg(&url).spawn() {
+                Ok(_) => {
+                    if !self.stay_open {
+                        self.should_exit = true;
+                    }
+                }
+                Err(e) => {
+                    self.status_message =
+                        Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
+                }
+            },
+            Message::AskAiWithPrompt(prompt) => {
+                let ai_bin = resolve_binary("corten-ai")
+                    .unwrap_or_else(|| std::path::PathBuf::from("corten-ai"));
+                match Command::new(&ai_bin).args(["--prompt", &prompt]).spawn() {
+                    Ok(_) => {
+                        if !self.stay_open {
+                            self.should_exit = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.status_message = Some(format!(
+                            "{}: {}",
+                            self.language
+                                .tr_en("Failed to start AURA AI", "AURA AI başlatılamadı"),
+                            e
+                        ));
+                    }
+                }
+            }
+            Message::CopyFormattedClipboardJson(entry) => {
+                let full_text = ClipboardManager::decode_entry_text(&entry)
+                    .unwrap_or_else(|| entry.preview.clone());
+                let payload = pretty_format_json(&full_text).unwrap_or(full_text);
+                match copy_plain_text_to_clipboard(&payload) {
+                    Ok(()) => {
+                        self.status_message = Some(
+                            self.language
+                                .tr_en("Copied to clipboard!", "Panoya kopyalandı!")
+                                .to_string(),
+                        );
+                        if !self.stay_open {
+                            self.should_exit = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.status_message =
+                            Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
+                    }
+                }
+            }
+            Message::OpenClipboardUrl(entry) => {
+                let full_url = ClipboardManager::decode_entry_text(&entry)
+                    .unwrap_or_else(|| entry.preview.clone());
+                let trimmed = full_url.trim().to_string();
+                match Command::new("xdg-open").arg(&trimmed).spawn() {
+                    Ok(_) => {
+                        if !self.stay_open {
+                            self.should_exit = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.status_message =
+                            Some(format!("{}: {}", self.language.tr_en("Error", "Hata"), e));
+                    }
+                }
+            }
+            Message::AskAiClipboardEntry(entry) => {
+                let full_text = ClipboardManager::decode_entry_text(&entry)
+                    .unwrap_or_else(|| entry.preview.clone());
+                let capped: String = full_text.trim().chars().take(8000).collect();
+                let prompt = format!("Explain or fix this log/snippet:\n{capped}");
+                let ai_bin = resolve_binary("corten-ai")
+                    .unwrap_or_else(|| std::path::PathBuf::from("corten-ai"));
+                match Command::new(&ai_bin).args(["--prompt", &prompt]).spawn() {
+                    Ok(_) => {
+                        if !self.stay_open {
+                            self.should_exit = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.status_message = Some(format!(
+                            "{}: {}",
+                            self.language
+                                .tr_en("Failed to start AURA AI", "AURA AI başlatılamadı"),
+                            e
+                        ));
+                    }
                 }
             }
             Message::LaunchSpecificFile(entry) => {
@@ -2120,9 +2655,20 @@ impl Application for CortenLauncherApp {
                 LauncherMode::Applications => {
                     if self.search_query.starts_with('>') {
                         if let Some(cmd) = self.filtered_commands.get(self.selected_index) {
-                            let _ = launch_fallback_chain(cmd.command);
-                            if !self.stay_open {
-                                self.should_exit = true;
+                            match execute_quick_command(cmd.command) {
+                                Ok(_) => {
+                                    if !self.stay_open {
+                                        self.should_exit = true;
+                                    }
+                                }
+                                Err(e) => {
+                                    error!("Failed to execute command '{}': {}", cmd.command, e);
+                                    self.status_message = Some(format!(
+                                        "{}: {}",
+                                        self.language.tr_en("Launch failed", "Başlatma başarısız"),
+                                        e
+                                    ));
+                                }
                             }
                         }
                         return Task::none();
@@ -2134,8 +2680,14 @@ impl Application for CortenLauncherApp {
                             .trim_start_matches('?')
                             .trim_start_matches("ai:")
                             .trim();
-                        let _ = Command::new("corten-ai").args(["--prompt", prompt]).spawn();
-                        if !self.stay_open {
+                        let ai_bin = resolve_binary("corten-ai")
+                            .unwrap_or_else(|| std::path::PathBuf::from("corten-ai"));
+                        if Command::new(&ai_bin)
+                            .args(["--prompt", prompt])
+                            .spawn()
+                            .is_ok()
+                            && !self.stay_open
+                        {
                             self.should_exit = true;
                         }
                         return Task::none();
@@ -2341,10 +2893,12 @@ impl Application for CortenLauncherApp {
                 }
             }
             Message::CloseRequested => {
-                self.should_exit = true;
+                if self.closing_transition.is_none() {
+                    self.closing_transition = Some(Transition::new(110));
+                }
             }
             Message::NoOp => {}
-            Message::LaunchCommand(cmd) => match launch_fallback_chain(&cmd) {
+            Message::LaunchCommand(cmd) => match execute_quick_command(&cmd) {
                 Ok(_) => {
                     if !self.stay_open {
                         self.should_exit = true;
@@ -2505,8 +3059,15 @@ impl Application for CortenLauncherApp {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let palette = Palette::for_mode(self.theme_mode).with_patina(self.active_patina);
-        let entrance_alpha = (0.20 + 0.80 * self.entrance.emphasized_decelerate()).clamp(0.0, 1.0);
+        let entrance_eased = self.entrance.emphasized_decelerate().clamp(0.0, 1.0);
+        let closing_eased = self
+            .closing_transition
+            .map(|c| c.eased().clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        let entrance_alpha =
+            ((0.20 + 0.80 * entrance_eased) * (1.0 - closing_eased)).clamp(0.0, 1.0);
         let content_alpha = (0.82 + 0.18 * self.mode_transition.eased()).clamp(0.0, 1.0);
+        let slide_offset_y = (1.0 - entrance_eased) * 12.0 + closing_eased * 10.0;
 
         if self.mode == LauncherMode::DesktopMenu {
             return self.view_desktop_context_menu(palette, entrance_alpha, content_alpha);
@@ -3242,10 +3803,24 @@ impl Application for CortenLauncherApp {
             .width(Length::Fixed(680.0))
             // Material 3 emphasized-decelerate upward reveal matching the dock popovers.
             .height(Length::Fixed(
-                (48.0 + 542.0 * self.entrance.emphasized_decelerate().clamp(0.0, 1.0)).round(),
+                (48.0 + 542.0 * (entrance_eased * (1.0 - 0.18 * closing_eased)).clamp(0.0, 1.0))
+                    .round(),
             ))
             .clip(true)
-            .style(move |_| acrylic_glass_style(palette, Radius::LG));
+            .style(move |_| {
+                let mut style = acrylic_glass_style(palette, Radius::LG);
+                if let Some(iced::Background::Color(c)) = style.background {
+                    style.background = Some(iced::Background::Color(iced::Color::from_rgba(
+                        c.r,
+                        c.g,
+                        c.b,
+                        c.a * entrance_alpha,
+                    )));
+                }
+                style.border.color.a *= entrance_alpha;
+                style.shadow.color.a *= entrance_alpha;
+                style
+            });
 
             let inner_card = mouse_area(menu_card).on_press(Message::NoOp);
 
@@ -3258,7 +3833,7 @@ impl Application for CortenLauncherApp {
                     .padding(iced::Padding {
                         top: 0.0,
                         right: 0.0,
-                        bottom: 84.0,
+                        bottom: (84.0 - slide_offset_y).max(0.0),
                         left: 0.0,
                     }),
             )
@@ -4097,70 +4672,77 @@ impl Application for CortenLauncherApp {
                             (palette.surface.to_iced(), iced::Color::TRANSPARENT)
                         };
 
-                        let preview_trim = entry.preview.trim();
-                        let type_badge: Element<'_, Self::Message> = if preview_trim
-                            .starts_with("http://")
-                            || preview_trim.starts_with("https://")
-                        {
-                            container(text("URL").size(10.0).color(palette.primary.to_iced()))
-                                .padding([2, 6])
-                                .style(move |_| container::Style {
-                                    background: Some(iced::Background::Color(
-                                        iced::Color::from_rgba(
-                                            palette.primary.r,
-                                            palette.primary.g,
-                                            palette.primary.b,
-                                            0.15,
-                                        ),
-                                    )),
-                                    border: iced::Border {
-                                        color: palette.primary.to_iced(),
-                                        width: 1.0,
-                                        radius: iced::border::Radius::from(Radius::SM),
-                                    },
-                                    ..Default::default()
-                                })
-                                .into()
-                        } else if preview_trim.starts_with('#')
-                            && (preview_trim.len() == 4
-                                || preview_trim.len() == 7
-                                || preview_trim.len() == 9)
-                        {
-                            container(text("COLOR").size(10.0).color(palette.warning.to_iced()))
-                                .padding([2, 6])
-                                .style(move |_| container::Style {
-                                    background: Some(iced::Background::Color(
-                                        iced::Color::from_rgba(
-                                            palette.warning.r,
-                                            palette.warning.g,
-                                            palette.warning.b,
-                                            0.15,
-                                        ),
-                                    )),
-                                    border: iced::Border {
-                                        color: palette.warning.to_iced(),
-                                        width: 1.0,
-                                        radius: iced::border::Radius::from(Radius::SM),
-                                    },
-                                    ..Default::default()
-                                })
-                                .into()
-                        } else {
-                            container(text("TEXT").size(10.0).color(palette.text_muted.to_iced()))
-                                .padding([2, 6])
-                                .style(move |_| container::Style {
-                                    background: Some(iced::Background::Color(
-                                        palette.surface_hover.to_iced(),
-                                    )),
-                                    border: iced::Border {
-                                        color: palette.border.to_iced(),
-                                        width: 1.0,
-                                        radius: iced::border::Radius::from(Radius::SM),
-                                    },
-                                    ..Default::default()
-                                })
-                                .into()
+                        let kind = classify_clipboard_text(&entry.preview, entry.is_image);
+                        let (badge_label, badge_accent) = match kind {
+                            ClipboardItemKind::Image => ("IMG", palette.primary.to_iced()),
+                            ClipboardItemKind::ColorHex(_) => ("COLOR", palette.warning.to_iced()),
+                            ClipboardItemKind::Json => ("JSON", palette.primary.to_iced()),
+                            ClipboardItemKind::Url => ("URL", palette.primary.to_iced()),
+                            ClipboardItemKind::CodeOrError => ("LOG", palette.warning.to_iced()),
+                            ClipboardItemKind::Text => ("TEXT", palette.text_muted.to_iced()),
                         };
+
+                        let pill_content: Element<'_, Self::Message> = match kind {
+                            ClipboardItemKind::ColorHex([r, g, b]) => row![
+                                container(text(""))
+                                    .width(Length::Fixed(10.0))
+                                    .height(Length::Fixed(10.0))
+                                    .style(move |_| container::Style {
+                                        background: Some(iced::Background::Color(
+                                            iced::Color::from_rgb8(r, g, b)
+                                        )),
+                                        border: iced::Border {
+                                            color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.45),
+                                            width: 1.0,
+                                            radius: iced::border::Radius::from(Radius::FULL),
+                                        },
+                                        ..Default::default()
+                                    }),
+                                text(badge_label)
+                                    .size(10.0)
+                                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                                    .color(badge_accent),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center)
+                            .into(),
+                            _ => text(badge_label)
+                                .size(10.0)
+                                .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                                .color(badge_accent)
+                                .into(),
+                        };
+
+                        let type_badge: Element<'_, Self::Message> = container(pill_content)
+                            .padding([3, 8])
+                            .style(move |_| container::Style {
+                                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                                    badge_accent.r,
+                                    badge_accent.g,
+                                    badge_accent.b,
+                                    if matches!(kind, ClipboardItemKind::Text) {
+                                        0.08
+                                    } else {
+                                        0.14
+                                    },
+                                ))),
+                                border: iced::Border {
+                                    color: iced::Color::from_rgba(
+                                        badge_accent.r,
+                                        badge_accent.g,
+                                        badge_accent.b,
+                                        if matches!(kind, ClipboardItemKind::Text) {
+                                            0.20
+                                        } else {
+                                            0.35
+                                        },
+                                    ),
+                                    width: 1.0,
+                                    radius: iced::border::Radius::from(Radius::FULL),
+                                },
+                                ..Default::default()
+                            })
+                            .into();
 
                         let row_item = button(
                             row![
@@ -4740,13 +5322,19 @@ impl Application for CortenLauncherApp {
                     && let Some(cmd) = self.filtered_commands.get(self.selected_index)
                 {
                     let cmd_exec = cmd.command.to_string();
+                    let cmd_display =
+                        if let Some(action) = cmd.command.strip_prefix("corten-builtin:") {
+                            format!("corten-config :: {}", action)
+                        } else {
+                            cmd.command.to_string()
+                        };
                     return container(
                         column![
-                            Space::new(Length::Fill, Length::Fixed(16.0)),
+                            Space::new(Length::Fill, Length::Fixed(12.0)),
                             container(
                                 text(cmd.icon_char)
                                     .font(LUCIDE_FONT)
-                                    .size(36.0)
+                                    .size(34.0)
                                     .color(palette.primary.to_iced()),
                             )
                             .width(Length::Fixed(64.0))
@@ -4764,22 +5352,50 @@ impl Application for CortenLauncherApp {
                                 },
                                 ..Default::default()
                             }),
-                            Space::new(Length::Fill, Length::Fixed(6.0)),
+                            Space::new(Length::Fill, Length::Fixed(8.0)),
+                            container(
+                                text(cmd.category_for(self.language))
+                                    .size(10.0)
+                                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                                    .color(palette.primary.to_iced()),
+                            )
+                            .padding([3, 10])
+                            .style(move |_| container::Style {
+                                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                                    palette.primary.r,
+                                    palette.primary.g,
+                                    palette.primary.b,
+                                    0.14,
+                                ))),
+                                border: iced::Border {
+                                    color: iced::Color::from_rgba(
+                                        palette.primary.r,
+                                        palette.primary.g,
+                                        palette.primary.b,
+                                        0.32,
+                                    ),
+                                    width: 1.0,
+                                    radius: iced::border::Radius::from(Radius::FULL),
+                                },
+                                ..Default::default()
+                            }),
                             text(format!("> {}", cmd.name))
                                 .size(Typography::TITLE_SM)
+                                .font(corten_theme::NOTO_SANS_BOLD)
                                 .color(palette.text_primary.to_iced()),
-                            text(cmd.description)
+                            text(cmd.description_for(self.language))
                                 .size(Typography::CAPTION)
                                 .color(palette.text_muted.to_iced()),
-                            Space::new(Length::Fill, Length::Fixed(12.0)),
+                            Space::new(Length::Fill, Length::Fixed(10.0)),
                             container(
-                                text(cmd.command)
+                                text(cmd_display)
                                     .size(11.0)
                                     .font(iced::Font::MONOSPACE)
                                     .color(palette.primary.to_iced()),
                             )
-                            .padding([6, 10])
+                            .padding([8, 10])
                             .width(Length::Fill)
+                            .center_x(Length::Fill)
                             .style(move |_| container::Style {
                                 background: Some(iced::Background::Color(
                                     palette.stage().to_iced()
@@ -4796,12 +5412,14 @@ impl Application for CortenLauncherApp {
                                 row![
                                     text(Icon::TERMINAL).font(LUCIDE_FONT).size(12.0),
                                     text(self.language.tr_en("Run Command ↵", "Komutu Çalıştır ↵"))
-                                        .size(12.0),
+                                        .size(12.0)
+                                        .font(corten_theme::NOTO_SANS_SEMIBOLD),
                                 ]
                                 .spacing(6)
                                 .align_y(Alignment::Center),
                             )
-                            .padding([6, 14])
+                            .width(Length::Fill)
+                            .padding([8, 14])
                             .style(move |_, _| button::Style {
                                 background: Some(iced::Background::Color(
                                     palette.primary.to_iced()
@@ -5463,43 +6081,64 @@ impl Application for CortenLauncherApp {
             }
             LauncherMode::Clipboard => {
                 if let Some(entry) = self.filtered_clipboard.get(self.selected_index) {
-                    let content_preview = scrollable(
-                        text(&entry.preview)
-                            .size(Typography::BODY)
-                            .color(palette.text_primary.to_iced()),
-                    )
-                    .height(Length::Fixed(220.0))
-                    .width(Length::Fill);
+                    let kind = classify_clipboard_text(&entry.preview, entry.is_image);
+                    let formatted_json = pretty_format_json(&entry.preview);
 
-                    let info_row = row![
-                        text(format!("{} chars", entry.preview.len()))
-                            .size(Typography::CAPTION)
-                            .color(palette.text_muted.to_iced()),
-                        text(
-                            self.language
-                                .tr_en("↵ Copy & paste", "↵ Kopyala ve yapıştır")
-                        )
-                        .size(Typography::CAPTION)
-                        .color(palette.primary.to_iced()),
-                    ]
-                    .spacing(Spacing::MD);
+                    let header_label = match kind {
+                        ClipboardItemKind::ColorHex(_) => {
+                            self.language.tr_en("Color Swatch", "Renk Örneği")
+                        }
+                        ClipboardItemKind::Json => self
+                            .language
+                            .tr_en("Formatted JSON", "Biçimlendirilmiş JSON"),
+                        ClipboardItemKind::Url => self.language.tr_en("Web Link", "Web Bağlantısı"),
+                        ClipboardItemKind::CodeOrError => self
+                            .language
+                            .tr_en("Log / Code Snippet", "Hata / Kod Parçası"),
+                        ClipboardItemKind::Image => {
+                            self.language.tr_en("Image Binary", "Görsel Öğe")
+                        }
+                        ClipboardItemKind::Text => {
+                            self.language.tr_en("Clipboard Content", "Pano İçeriği")
+                        }
+                    };
 
-                    container(
-                        column![
-                            row![
-                                text(Icon::CLIPBOARD)
-                                    .font(LUCIDE_FONT)
-                                    .size(Typography::BODY)
-                                    .color(palette.primary.to_iced()),
-                                text(self.language.tr_en("Clipboard Content", "Pano İçeriği"))
-                                    .size(Typography::CAPTION)
-                                    .color(palette.primary.to_iced()),
-                            ]
-                            .spacing(Spacing::XS)
-                            .align_y(Alignment::Center),
-                            container(content_preview)
-                                .padding(Spacing::SM)
+                    let preview_body: Element<'_, Self::Message> = match kind {
+                        ClipboardItemKind::ColorHex([r, g, b]) => {
+                            let hex_text = entry.preview.trim().to_uppercase();
+                            let rgb_text = format!("rgb({}, {}, {})", r, g, b);
+                            column![
+                                container(text(""))
+                                    .width(Length::Fill)
+                                    .height(Length::Fixed(64.0))
+                                    .style(move |_| container::Style {
+                                        background: Some(iced::Background::Color(
+                                            iced::Color::from_rgb8(r, g, b)
+                                        )),
+                                        border: iced::Border {
+                                            color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.25),
+                                            width: 1.0,
+                                            radius: iced::border::Radius::from(Radius::MD),
+                                        },
+                                        ..Default::default()
+                                    }),
+                                container(
+                                    column![
+                                        text(hex_text)
+                                            .size(16.0)
+                                            .font(corten_theme::NOTO_SANS_BOLD)
+                                            .color(palette.text_primary.to_iced()),
+                                        text(rgb_text)
+                                            .size(12.0)
+                                            .font(iced::Font::MONOSPACE)
+                                            .color(palette.text_muted.to_iced()),
+                                    ]
+                                    .spacing(4)
+                                    .align_x(Alignment::Center),
+                                )
                                 .width(Length::Fill)
+                                .padding([12, 10])
+                                .center_x(Length::Fill)
                                 .style(move |_| container::Style {
                                     background: Some(iced::Background::Color(
                                         palette.surface_hover.to_iced(),
@@ -5509,12 +6148,285 @@ impl Application for CortenLauncherApp {
                                         width: 1.0,
                                         radius: iced::border::Radius::from(Radius::SM),
                                     },
-                                    shadow: iced::Shadow::default(),
                                     ..Default::default()
                                 }),
+                            ]
+                            .spacing(Spacing::SM)
+                            .width(Length::Fill)
+                            .into()
+                        }
+                        _ => {
+                            let body_text = formatted_json
+                                .as_deref()
+                                .unwrap_or(&entry.preview)
+                                .to_string();
+                            let use_mono = matches!(
+                                kind,
+                                ClipboardItemKind::Json
+                                    | ClipboardItemKind::CodeOrError
+                                    | ClipboardItemKind::Url
+                            );
+                            container(
+                                scrollable(
+                                    text(body_text)
+                                        .size(if use_mono { 12.0 } else { Typography::BODY })
+                                        .font(if use_mono {
+                                            iced::Font::MONOSPACE
+                                        } else {
+                                            NOTO_SANS
+                                        })
+                                        .color(palette.text_primary.to_iced()),
+                                )
+                                .height(Length::Fixed(185.0))
+                                .width(Length::Fill),
+                            )
+                            .padding(Spacing::SM)
+                            .width(Length::Fill)
+                            .style(move |_| container::Style {
+                                background: Some(iced::Background::Color(
+                                    palette.surface_hover.to_iced(),
+                                )),
+                                border: iced::Border {
+                                    color: palette.border.to_iced(),
+                                    width: 1.0,
+                                    radius: iced::border::Radius::from(Radius::SM),
+                                },
+                                shadow: iced::Shadow::default(),
+                                ..Default::default()
+                            })
+                            .into()
+                        }
+                    };
+
+                    let secondary_btn_style =
+                        move |_: &iced::Theme, status: button::Status| button::Style {
+                            background: Some(iced::Background::Color(
+                                if matches!(status, button::Status::Hovered) {
+                                    palette.surface_hover.to_iced()
+                                } else {
+                                    palette.stage().to_iced()
+                                },
+                            )),
+                            text_color: palette.text_primary.to_iced(),
+                            border: iced::Border {
+                                color: palette.border.to_iced(),
+                                width: 1.0,
+                                radius: iced::border::Radius::from(Radius::SM),
+                            },
+                            ..Default::default()
+                        };
+
+                    let primary_btn_style =
+                        move |_: &iced::Theme, status: button::Status| button::Style {
+                            background: Some(iced::Background::Color(
+                                if matches!(status, button::Status::Hovered) {
+                                    palette.primary_hover.to_iced()
+                                } else {
+                                    palette.primary.to_iced()
+                                },
+                            )),
+                            text_color: palette.on_primary().to_iced(),
+                            border: iced::Border {
+                                radius: iced::border::Radius::from(Radius::SM),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        };
+
+                    let actions_row: Element<'_, Self::Message> = match kind {
+                        ClipboardItemKind::ColorHex([r, g, b]) => {
+                            let hex_val = entry.preview.trim().to_uppercase();
+                            let rgb_val = format!("rgb({}, {}, {})", r, g, b);
+                            row![
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Copy HEX", "HEX Kopyala"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(primary_btn_style)
+                                .on_press(Message::CopyPlainText(hex_val)),
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Copy RGB", "RGB Kopyala"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(secondary_btn_style)
+                                .on_press(Message::CopyPlainText(rgb_val)),
+                            ]
+                            .spacing(Spacing::SM)
+                            .width(Length::Fill)
+                            .into()
+                        }
+                        ClipboardItemKind::Json => {
+                            let entry_format = entry.clone();
+                            let entry_raw = entry.clone();
+                            row![
+                                button(
+                                    container(
+                                        text(
+                                            self.language
+                                                .tr_en("Format & Copy", "Biçimle & Kopyala")
+                                        )
+                                        .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(primary_btn_style)
+                                .on_press(Message::CopyFormattedClipboardJson(entry_format)),
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Copy Raw", "Ham Kopyala"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(secondary_btn_style)
+                                .on_press(Message::CopySpecificClipboard(entry_raw)),
+                            ]
+                            .spacing(Spacing::SM)
+                            .width(Length::Fill)
+                            .into()
+                        }
+                        ClipboardItemKind::Url => {
+                            let entry_open = entry.clone();
+                            let entry_copy = entry.clone();
+                            row![
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Open Link", "Bağlantıyı Aç"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(primary_btn_style)
+                                .on_press(Message::OpenClipboardUrl(entry_open)),
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Copy URL", "URL Kopyala"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(secondary_btn_style)
+                                .on_press(Message::CopySpecificClipboard(entry_copy)),
+                            ]
+                            .spacing(Spacing::SM)
+                            .width(Length::Fill)
+                            .into()
+                        }
+                        ClipboardItemKind::CodeOrError => {
+                            let entry_ai = entry.clone();
+                            let entry_copy = entry.clone();
+                            row![
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Ask AURA AI", "AURA AI'a Sor"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(primary_btn_style)
+                                .on_press(Message::AskAiClipboardEntry(entry_ai)),
+                                button(
+                                    container(
+                                        text(self.language.tr_en("Copy Snippet", "Kopyala"))
+                                            .size(12.0)
+                                    )
+                                    .width(Length::Fill)
+                                    .center_x(Length::Fill)
+                                )
+                                .width(Length::FillPortion(1))
+                                .padding([7, 10])
+                                .style(secondary_btn_style)
+                                .on_press(Message::CopySpecificClipboard(entry_copy)),
+                            ]
+                            .spacing(Spacing::SM)
+                            .width(Length::Fill)
+                            .into()
+                        }
+                        ClipboardItemKind::Image | ClipboardItemKind::Text => {
+                            let entry_clone = entry.clone();
+                            button(
+                                container(
+                                    text(
+                                        self.language
+                                            .tr_en("Copy to Clipboard ↵", "Panoya Kopyala ↵"),
+                                    )
+                                    .size(12.0),
+                                )
+                                .width(Length::Fill)
+                                .center_x(Length::Fill),
+                            )
+                            .width(Length::Fill)
+                            .padding([7, 10])
+                            .style(primary_btn_style)
+                            .on_press(Message::CopySpecificClipboard(entry_clone))
+                            .into()
+                        }
+                    };
+
+                    let char_count = entry.preview.chars().count();
+                    let info_row = row![
+                        text(format!(
+                            "{} {}",
+                            char_count,
+                            self.language.tr_en("chars", "karakter")
+                        ))
+                        .size(Typography::CAPTION)
+                        .color(palette.text_muted.to_iced()),
+                        horizontal_space(),
+                        text(self.language.tr_en("↵ Quick copy", "↵ Hızlı kopyala"))
+                            .size(Typography::CAPTION)
+                            .color(palette.primary.to_iced()),
+                    ]
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill);
+
+                    container(
+                        column![
+                            row![
+                                text(Icon::CLIPBOARD)
+                                    .font(LUCIDE_FONT)
+                                    .size(Typography::BODY)
+                                    .color(palette.primary.to_iced()),
+                                text(header_label)
+                                    .size(Typography::CAPTION)
+                                    .font(corten_theme::NOTO_SANS_SEMIBOLD)
+                                    .color(palette.primary.to_iced()),
+                            ]
+                            .spacing(Spacing::XS)
+                            .align_y(Alignment::Center),
+                            preview_body,
                             info_row,
+                            Space::new(Length::Fill, Length::Fill),
+                            actions_row,
                         ]
-                        .spacing(Spacing::SM)
+                        .spacing(Spacing::XS)
                         .width(Length::Fill),
                     )
                     .padding(Spacing::SM)
@@ -5914,7 +6826,7 @@ impl Application for CortenLauncherApp {
                     if self.mode == LauncherMode::DesktopMenu {
                         300.0
                     } else {
-                        (self.config.width as f32).max(740.0)
+                        (self.config.width as f32).max(560.0)
                     },
                 )
             }
@@ -6074,7 +6986,7 @@ impl Application for CortenLauncherApp {
             iced::Padding {
                 top: 0.0,
                 right: 0.0,
-                bottom: 48.0,
+                bottom: (48.0 - slide_offset_y).max(0.0),
                 left: 0.0,
             },
         );
@@ -6212,7 +7124,13 @@ impl CortenLauncherApp {
     }
 
     fn load_clipboard(&mut self) {
-        if let Ok(entries) = ClipboardManager::list_entries_localized(self.language) {
+        if !self.config.enable_clipboard_history {
+            self.clipboard_entries.clear();
+            self.filtered_clipboard.clear();
+            return;
+        }
+        if let Ok(mut entries) = ClipboardManager::list_entries_localized(self.language) {
+            entries.truncate(self.config.clipboard_history_limit.max(1));
             self.clipboard_entries = entries;
         } else {
             self.clipboard_entries.clear();
@@ -6257,21 +7175,7 @@ impl CortenLauncherApp {
 
     fn filter_entries(&mut self) {
         if self.search_query.starts_with('>') {
-            let cmd_query = self
-                .search_query
-                .trim_start_matches('>')
-                .trim()
-                .to_lowercase();
-            self.filtered_commands = QUICK_COMMANDS
-                .iter()
-                .filter(|c| {
-                    cmd_query.is_empty()
-                        || c.name.to_lowercase().contains(&cmd_query)
-                        || c.description.to_lowercase().contains(&cmd_query)
-                        || c.description_tr.to_lowercase().contains(&cmd_query)
-                })
-                .cloned()
-                .collect();
+            self.filtered_commands = filter_quick_commands(&self.search_query);
             self.filtered_entries.clear();
             self.filtered_files.clear();
             self.calc_result = None;
@@ -7171,5 +8075,35 @@ mod tests {
             score.is_some(),
             "Multi-byte Turkish UTF-8 and emoji should score successfully"
         );
+    }
+
+    #[test]
+    fn test_quick_commands_catalog_completeness() {
+        assert!(QUICK_COMMANDS.len() >= 25);
+        for cmd in QUICK_COMMANDS {
+            assert!(!cmd.name.is_empty());
+            assert!(!cmd.description.is_empty());
+            assert!(!cmd.description_tr.is_empty());
+            assert!(!cmd.category.is_empty());
+            assert!(!cmd.category_tr.is_empty());
+            assert!(!cmd.command.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_filter_quick_commands_matches_tr_en_and_keywords() {
+        let audio = filter_quick_commands(">ses");
+        assert!(audio.iter().any(|c| c.name == "mute"));
+        assert!(audio.iter().any(|c| c.name == "mic-mute"));
+
+        let power = filter_quick_commands(">power");
+        assert!(power.iter().any(|c| c.name == "power-performance"));
+        assert!(power.iter().any(|c| c.name == "power-saver"));
+
+        let scale = filter_quick_commands(">hidpi");
+        assert!(scale.iter().any(|c| c.name == "scale-125"));
+
+        let layout = filter_quick_commands(">yerleşim");
+        assert!(layout.iter().any(|c| c.name == "layout"));
     }
 }

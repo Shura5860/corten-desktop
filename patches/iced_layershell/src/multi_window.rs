@@ -345,6 +345,15 @@ where
                             };
                             window.set_margin(margin);
                         }
+                        LayershellCustomActionsWithInfo::ExclusiveZoneChange(zone) => {
+                            let Some(id) = id else {
+                                break 'out;
+                            };
+                            let Some(window) = ev.get_window_with_id(id) else {
+                                break 'out;
+                            };
+                            window.set_exclusive_zone(zone);
+                        }
                         LayershellCustomActionsWithInfo::SizeChange((width, height)) => {
                             let Some(id) = id else {
                                 break 'out;
