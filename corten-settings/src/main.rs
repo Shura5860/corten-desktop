@@ -9432,47 +9432,46 @@ impl CortenSettingsApp {
             }
         }
 
-        let custom_form =
-            row![
-                text_input(
-                    lang.tr_en("Name (e.g. Browser)", "Ad (ör. Tarayıcı)"),
-                    &self.custom_shortcut_name,
-                )
-                .on_input(Message::CustomShortcutNameChanged)
+        let custom_form = row![
+            text_input(
+                lang.tr_en("Name (e.g. Browser)", "Ad (ör. Tarayıcı)"),
+                &self.custom_shortcut_name,
+            )
+            .on_input(Message::CustomShortcutNameChanged)
+            .padding([6, 10])
+            .size(13.0)
+            .width(Length::FillPortion(2))
+            .style(move |_, status| {
+                corten_theme::iced_styles::corten_text_input_style(palette, status)
+            }),
+            text_input("Super+Shift+B", &self.custom_shortcut_chord)
+                .on_input(Message::CustomShortcutChordChanged)
                 .padding([6, 10])
                 .size(13.0)
                 .width(Length::FillPortion(2))
-                .style(move |_, status| {
-                    corten_theme::iced_styles::corten_text_input_style(palette, status)
-                }),
-                text_input("Super+Shift+B", &self.custom_shortcut_chord)
-                    .on_input(Message::CustomShortcutChordChanged)
-                    .padding([6, 10])
-                    .size(13.0)
-                    .width(Length::FillPortion(2))
-                    .style(
-                        move |_, status| corten_theme::iced_styles::corten_text_input_style(
-                            palette, status
-                        )
-                    ),
-                text_input(
-                    lang.tr_en("Command (e.g. firefox)", "Komut (ör. firefox)"),
-                    &self.custom_shortcut_command,
-                )
-                .on_input(Message::CustomShortcutCommandChanged)
-                .padding([6, 10])
-                .size(13.0)
-                .width(Length::FillPortion(3))
-                .style(move |_, status| {
-                    corten_theme::iced_styles::corten_text_input_style(palette, status)
-                }),
-                button(text(lang.tr_en("Add", "Ekle")).size(Typography::CAPTION))
-                    .padding([7, 14])
-                    .style(move |_, status| primary_button_style(palette, status))
-                    .on_press(Message::AddCustomShortcut),
-            ]
-            .spacing(Spacing::XS)
-            .align_y(Alignment::Center);
+                .style(
+                    move |_, status| corten_theme::iced_styles::corten_text_input_style(
+                        palette, status
+                    )
+                ),
+            text_input(
+                lang.tr_en("Command (e.g. firefox)", "Komut (ör. firefox)"),
+                &self.custom_shortcut_command,
+            )
+            .on_input(Message::CustomShortcutCommandChanged)
+            .padding([6, 10])
+            .size(13.0)
+            .width(Length::FillPortion(3))
+            .style(move |_, status| {
+                corten_theme::iced_styles::corten_text_input_style(palette, status)
+            }),
+            button(text(lang.tr_en("Add", "Ekle")).size(Typography::CAPTION))
+                .padding([7, 14])
+                .style(move |_, status| primary_button_style(palette, status))
+                .on_press(Message::AddCustomShortcut),
+        ]
+        .spacing(Spacing::XS)
+        .align_y(Alignment::Center);
 
         let custom_shortcuts_card = Self::bento_card(
             Icon::TERMINAL,
