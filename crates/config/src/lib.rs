@@ -54,20 +54,27 @@ pub fn is_secure_file(path: &Path) -> bool {
     true
 }
 
+static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn atomic_write_file(path: &Path, contents: &str) -> Result<(), ConfigError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("config.toml");
-    let tmp_path = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
     fs::write(&tmp_path, contents)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
     }
-    fs::rename(&tmp_path, path)?;
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -1352,5 +1359,27 @@ mod tests {
         assert!(!cfg.is_night_light_active_at_hour(20));
         assert!(cfg.is_night_light_active_at_hour(21));
         assert!(!cfg.is_night_light_active_at_hour(23));
+    }
+
+    #[test]
+    fn test_concurrent_atomic_load_or_default_does_not_race() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("corten_test_atomic_race_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let path = tmp_dir.join("panel.toml");
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let p = path.clone();
+            handles.push(std::thread::spawn(move || {
+                ConfigManager::<SampleConfig>::load_or_default_from_path(&p).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert!(path.exists());
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

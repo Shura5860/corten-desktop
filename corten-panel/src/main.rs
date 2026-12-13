@@ -9984,7 +9984,12 @@ mod tests {
     #[test]
     fn test_dock_context_menu_view_rendering() {
         use super::*;
-        let config_manager = ConfigManager::<PanelConfig>::load_or_default("panel").unwrap();
+        let tmp_dir =
+            std::env::temp_dir().join(format!("corten_panel_test_ctx_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let cfg_path = tmp_dir.join("panel.toml");
+        let config_manager =
+            ConfigManager::<PanelConfig>::load_or_default_from_path(&cfg_path).unwrap();
         let flags = PanelAppFlags {
             config_manager,
             ipc_rx: None,
@@ -10006,12 +10011,18 @@ mod tests {
         app.show_calendar = true;
         app.dock_context_menu = None;
         let _ = app.view();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_dock_width_stability_and_instant_control_center() {
         use super::*;
-        let config_manager = ConfigManager::<PanelConfig>::load_or_default("panel").unwrap();
+        let tmp_dir =
+            std::env::temp_dir().join(format!("corten_panel_test_width_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let cfg_path = tmp_dir.join("panel.toml");
+        let config_manager =
+            ConfigManager::<PanelConfig>::load_or_default_from_path(&cfg_path).unwrap();
         let flags = PanelAppFlags {
             config_manager,
             ipc_rx: None,
@@ -10040,6 +10051,7 @@ mod tests {
         assert!(app.show_control_center);
         assert_eq!(app.calculate_dock_width(), base_width);
         let _ = app.view();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
